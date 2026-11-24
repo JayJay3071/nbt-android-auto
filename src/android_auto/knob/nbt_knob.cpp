@@ -130,10 +130,32 @@ long long nowMs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); retur
 // --- BACK after a tilt right (split-screen mode), see the header ---
 pthread_mutex_t g_backMx = PTHREAD_MUTEX_INITIALIZER;
 uint16_t g_ccsSrc = 0, g_ccsDst = 0;   // addresses of the controller's last C20
+// Controller messages in iDrive (HmiMain3D CHmiCCSController::onCCSPushButton, disassembled 2026-11-19): the counter is
+// not checked for sequence. A C20 is dropped when its counter is ff or when the controller is not "alive" yet (no
+// message since HMI start); either case marks it alive and makes iDrive send the rotary encoder config again. Other
+// drops: sender / receiver not 01 / 1D, HMI power state not 3..5, key state unchanged (press while pressed).
+// nbt_knob asks the controller for its counter at start (Get, E5/01 fkt C20, to 3002 from our own device), only to
+// know whether the controller has sent anything yet (answer ff: nothing since boot).
+uint16_t g_selfDev = 0;
+bool g_counterKnown = false;
 uint8_t g_ccsCounter = 0;              // its last counter
 bool g_tiltRightDown = false;
 bool g_backPending = false;            // tilt right released: the main loop sends BACK
 long long g_ignoreBackUntil = 0;       // our own BACK coming back: not for the phone
+// NAV on request (2026-11-19, parking assistant): switched off with its button while it had come up over Android Auto,
+// iDrive stays on its inactive parking screen and ignores the HMI plugin's focus events there (car log: 5 events, none
+// taken); the driver's NAV there brings Android Auto back (iDrive leaves the screen, our NAV handler sends the show
+// request). The plugin creates /fs/ram3/nbt-aa-hmi-nav; nbt_knob sends one NAV (C20 hard key bit 0x20, as the
+// controller would), which comes back here and is handled exactly like the driver's NAV.
+bool g_navKeyPending = false;
+// our own C20 (BACK guard, BACK, NAV) comes back here with our own device as its source (car 2026-11-19: 2032): while
+// they can still come back, a C20 does not change the controller's addresses or counter
+long long g_ownC20Until = 0;
+// Our own NAV to iDrive (sendNavIfPending: after the parking assistant, iDrive's call screens) comes back to onKnob like
+// the driver's. Car 2026-11-20: during a call (on another phone over Bluetooth) the call screen's NAV was taken for NAV
+// in Android Auto, which toggled play / pause: the music paused for the call played again when the call was answered.
+// Until this time a NAV is ours: the show request still, never the audio action.
+volatile long long g_ownNavUntil = 0;
 // BACK guard (2026-11-17, test): iDrive's BACK goes back in its history and leaves Android Auto; bringing the page back
 // with a focus event per BACK made iDrive ignore the event after a burst (car log 2026-11-17, as on 2026-11-07). A BACK
 // pressed while iDrive's focus is in the split screen only brings the focus back (car: our BACK after a tilt right).
@@ -164,8 +186,18 @@ bool aaActive() { return access("/fs/ram3/nbt-aa-hidden", F_OK) != 0 && sessionR
 void onC20(const nbt::most::View& m, void*) {
     if (m.len < 7) return;
     pthread_mutex_lock(&g_backMx);
-    if (m.data[2] != 0xFF) { g_ccsSrc = m.src; g_ccsDst = m.dst; g_ccsCounter = m.data[2]; }
+    if (g_selfDev && m.dst == g_selfDev) {   // the answer to our Get: only its counter
+        const bool fresh = !g_counterKnown;
+        if (m.data[2] != 0xFF) { g_ccsCounter = m.data[2]; g_counterKnown = true; }
+        pthread_mutex_unlock(&g_backMx);
+        if (fresh) printf("[Knob] controller answered the Get (from %04X): counter %02x%s\n", m.src, m.data[2],
+                          m.data[2] == 0xFF ? " (none)" : "");
+        return;
+    }
     const long long tm = nowMs();
+    if (m.data[2] != 0xFF && tm >= g_ownC20Until) {
+        g_ccsSrc = m.src; g_ccsDst = m.dst; g_ccsCounter = m.data[2]; g_counterKnown = true;
+    }
     if (g_backGuard && m.data[5] == 0x00 && m.data[3] == 1 && (m.data[6] & 0x02) && tm >= g_ignoreBackUntil &&
         aaActive())
         g_guardPending = true;                                         // the driver's BACK press: tilt right now
@@ -191,13 +223,23 @@ void onC20(const nbt::most::View& m, void*) {
 
 uint8_t nextCounter(uint8_t c) { c = (uint8_t)(c + 1); return c == 0xFF ? 0 : c; }   // 0xFF = "ignore" (firmware)
 
-nbt::most::Msg backMsg(uint16_t src, uint16_t dst, uint8_t counter, bool down) {
+// hard key message as the controller sends it; sensor bit = slot of ccs_decoder.hpp (0x01 MENU, 0x02 BACK, ...)
+nbt::most::Msg hardKeyMsg(uint16_t src, uint16_t dst, uint8_t counter, bool down, uint8_t bit) {
     nbt::most::Msg m;
     m.txType = 0; m.varTag = 1; m.varVal = 0;      // as nbt_hwvideo sends (vehicle-tested)
     m.dst = dst; m.src = src; m.fblock = 0xE5; m.inst = 0x01; m.fkt = 0xC20; m.opType = 0xC; m.hdrTag = 0xFFFFu;
-    const uint8_t d[7] = { 0x01, 0x1D, counter, (uint8_t)(down ? 1 : 0), 0x00, 0x00, 0x02 };   // hard key, sensor BACK
+    const uint8_t d[7] = { 0x01, 0x1D, counter, (uint8_t)(down ? 1 : 0), 0x00, 0x00, bit };
     m.data.assign(d, d + 7);
     return m;
+}
+// counter ff, status 3 (no change): dropped by iDrive, which marks the controller alive (see g_selfDev)
+nbt::most::Msg rebaseMsg(uint16_t src, uint16_t dst) {
+    nbt::most::Msg m = hardKeyMsg(src, dst, 0xFF, false, 0x00);
+    m.data[3] = 0x03;
+    return m;
+}
+nbt::most::Msg backMsg(uint16_t src, uint16_t dst, uint8_t counter, bool down) {
+    return hardKeyMsg(src, dst, counter, down, 0x02);   // hard key, sensor BACK
 }
 
 // --- steering wheel roller -> media keys (see the header) ---
@@ -206,7 +248,10 @@ unsigned wheelKey(const char* name, unsigned dflt) {
     return v && *v ? (unsigned)strtoul(v, 0, 10) : dflt;
 }
 unsigned g_wheelUp = 87, g_wheelDown = 88, g_wheelPush = 85;
-bool g_wheelPushDown = false;
+bool g_wheelPushDown = false;     // under g_backMx (callback thread and main loop)
+bool g_wheelPushLong = false;     // this press was long (handled), its release does nothing
+long long g_wheelPushDownMs = 0;
+int g_pushLongMs = 700;
 uint16_t g_wheelLastFkt = 0;
 uint8_t g_wheelLastVal = 0;
 long long g_wheelLastMs = 0;
@@ -232,7 +277,9 @@ bool wheelAllowed(const char* what) {
 long long g_listUntil = 0;      // roller for iDrive's phone list until then
 unsigned g_listHoldMs = 4000;
 
+void onVoiceButton(const nbt::most::View& m);   // below, with the audio source
 void onWheel(const nbt::most::View& m, void*) {
+    if (m.fkt == 0x512) { onVoiceButton(m); return; }                    // voice button (PTTButton1)
     if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && g_listHoldMs) {   // phone button pressed
         const bool copy = g_listUntil - (nowMs() + g_listHoldMs) > -200;   // the same press, once per HMI receiver
         g_listUntil = nowMs() + g_listHoldMs;
@@ -262,10 +309,46 @@ void onWheel(const nbt::most::View& m, void*) {
         if (!key || !wheelAllowed(v > 0x7f ? "WHEEL_UP" : "WHEEL_DOWN")) return;
         wheelKeyLine(key, 1, v > 0x7f ? "WHEEL_UP" : "WHEEL_DOWN");
         wheelKeyLine(key, 0, v > 0x7f ? "WHEEL_UP" : "WHEEL_DOWN");
-    } else if (g_wheelPush) {
-        if (v == 1 && !g_wheelPushDown) { if (!wheelAllowed("WHEEL_PUSH")) return; g_wheelPushDown = true; wheelKeyLine(g_wheelPush, 1, "WHEEL_PUSH"); }
-        else if (v == 0 && g_wheelPushDown) { g_wheelPushDown = false; wheelKeyLine(g_wheelPush, 0, "WHEEL_PUSH"); }
+    } else {
+        // roller push (car 2026-11-23: 01 pressed, 00 released, 3.4 s apart when held; the roller reports 7f once a
+        // second meanwhile). Short: play / pause on the release. Held NBT_PUSH_LONG_MS (700): the short-term average
+        // speed on / off (wheelLongIfNeeded, main thread); its release does nothing then.
+        pthread_mutex_lock(&g_backMx);
+        if (v == 1 && !g_wheelPushDown) {
+            g_wheelPushDown = true;
+            g_wheelPushDownMs = t;
+            g_wheelPushLong = false;
+            pthread_mutex_unlock(&g_backMx);
+            return;
+        }
+        if (v != 0 || !g_wheelPushDown) { pthread_mutex_unlock(&g_backMx); return; }
+        g_wheelPushDown = false;
+        const bool wasLong = g_wheelPushLong;
+        pthread_mutex_unlock(&g_backMx);
+        if (wasLong || !g_wheelPush || !wheelAllowed("WHEEL_PUSH")) return;
+        wheelKeyLine(g_wheelPush, 1, "WHEEL_PUSH");
+        wheelKeyLine(g_wheelPush, 0, "WHEEL_PUSH");
     }
+}
+
+// --- long roller push: short-term average speed (user 2026-11-23) ---
+// Toggles /fs/ram3/nbt-aa-avgspeed (RAM). On: the file holds the start time (ms, monotonic) and nbt_decoder's trip
+// computer box averages driving.speedActual from then on, shown on its title line; off: the file is removed.
+void wheelLongIfNeeded() {
+    pthread_mutex_lock(&g_backMx);
+    const bool go = g_wheelPushDown && !g_wheelPushLong && nowMs() - g_wheelPushDownMs >= g_pushLongMs;
+    if (go) g_wheelPushLong = true;
+    pthread_mutex_unlock(&g_backMx);
+    if (!go) return;
+    const char* const file = "/fs/ram3/nbt-aa-avgspeed";
+    if (unlink(file) == 0) { printf("[Wheel] long push: average speed off\n"); return; }
+    const int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    char buf[32];
+    const int n = snprintf(buf, sizeof(buf), "%lld\n", nowMs());
+    if (write(fd, buf, (size_t)n) != n) printf("[Wheel] average speed file not written\n");
+    close(fd);
+    printf("[Wheel] long push: average speed on\n");
 }
 
 // --- pause / resume Android Auto when the audio source leaves / returns to AUX (see the header) ---
@@ -354,12 +437,27 @@ bool startPromptRoute(bool remove) {
     return true;
 }
 
+// The Google Assistant (2026-11-20): from the phone's voice session START to its STOP (the session creates and removes
+// kVoice; aa_mic creates kMicOpen while the microphone is open), while another source plays (radio, Bluetooth, ...),
+// b8 is built as for a prompt: the main source is muted, so the Assistant hears the driver and its answer is heard,
+// however long listening, thinking and answering take. Not on Android Auto's own source: the phone handles its music.
+const char* const kVoice = "/fs/ram3/nbt-aa-voice";
+const char* const kMicOpen = "/fs/ram3/nbt-aa-mic";
+bool g_voiceMute = false;
+
 void promptRouteIfNeeded() {
     if (!g_promptConn) return;
     const long long now = nowMs();
     if (now < g_promptNext) return;
     g_promptNext = now + 50;
-    const bool want = access(kPromptReq, F_OK) == 0 && sessionRunning();
+    const bool voice = (access(kVoice, F_OK) == 0 || access(kMicOpen, F_OK) == 0) && g_lastSource >= 0 &&
+                       g_lastSource != (int)g_auxSource && sessionRunning();
+    if (voice != g_voiceMute) {
+        g_voiceMute = voice;
+        if (voice) printf("[Prompt] Google Assistant while the source is %02X: mute it (%02X)\n", g_lastSource, g_promptConn);
+        else printf("[Prompt] Google Assistant over\n");
+    }
+    const bool want = (access(kPromptReq, F_OK) == 0 || voice) && sessionRunning();
     if (!want) g_promptDisabled = false;
     if (g_promptChild) {
         int status = 0;
@@ -405,6 +503,152 @@ void onSourceResult(const nbt::most::View& m, void*) {
     printf("\n");
 }
 
+// --- BMW's voice control over Android Auto music (2026-11-20) ---
+// A short press of the steering-wheel voice button starts the car's own voice dialog, which mutes the music; the phone
+// would keep playing into the mute. While Android Auto's source plays and the phone plays, the short press pauses the
+// phone (PLAY_PAUSE), and it plays again when the dialog is over: when Android Auto's source, muted by the dialog's
+// interrupting connection (state 04 in the 100E table), plays again (state 00). If the source is not muted within 4 s
+// of the press, the dialog did not take the sound and the phone plays again then. Leaving Android Auto's source in the
+// meantime drops the resume. A long press is the Google Assistant (CcsInput, NBT_PTT_ASSISTANT): nothing here.
+// Calls (user 2026-11-20: pause on a call made / answered in iDrive, play again after it). Car 2026-11-20: a call
+// does not mute Android Auto's source with state 04; it adds connection 090 to the 100E table (00 f6 01 00 90 01, then
+// 00 f6 00 00 90 00). While 090 (or 093, the second phone's in the same category: a guess) is in the table, the
+// phone is paused if it played on Android Auto's source; it plays again when the call connection is gone.
+// NBT_CALL_PAUSE=0 off.
+bool g_callPause = true;
+bool g_callActive = false, g_callPaused = false;   // under g_voiceMx
+bool isCallConnection(unsigned id) { return id == 0x090 || id == 0x093; }
+bool g_voiceHeld = false;
+long long g_voiceDownMs = 0;
+bool g_voicePaused = false, g_voiceMuted = false;
+long long g_voicePausedMs = 0;
+int g_auxState = -1;            // Android Auto's source in the 100E table: 0 playing, 4 muted, -1 not in it
+pthread_mutex_t g_voiceMx = PTHREAD_MUTEX_INITIALIZER;   // the button and the table come on the MOST thread, the timer on main
+
+void voiceResume(const char* why) {
+    g_voicePaused = false;
+    const int st = mediaState();
+    const bool play = sessionRunning() && g_lastSource == (int)g_auxSource && st != 2;
+    printf("[Voice] %s: phone media state %d%s\n", why, st, play ? ", play again" : ", nothing to do");
+    if (play) { wheelKeyLine(85, 1, "VOICE_RESUME"); wheelKeyLine(85, 0, "VOICE_RESUME"); }
+}
+
+void onVoiceButton(const nbt::most::View& m) {
+    if (m.len < 1) return;
+    const uint8_t v = m.data[0];
+    const long long t = nowMs();
+    if (v == 1) {                                  // pressed (copies for the other receivers: already held)
+        if (!g_voiceHeld) { g_voiceHeld = true; g_voiceDownMs = t; }
+        return;
+    }
+    if ((v != 0 && v != 3) || !g_voiceHeld) return; // 2 ignored; a release copy after the first one
+    g_voiceHeld = false;
+    if (v == 3 || t - g_voiceDownMs >= 750) return; // cancelled, or a long press (the Assistant)
+    const int st = mediaState();
+    pthread_mutex_lock(&g_voiceMx);
+    if (g_voicePaused || !sessionRunning() || g_lastSource != (int)g_auxSource || st != 2) {
+        printf("[Voice] short press: BMW voice control (source %02X, phone media state %d: no pause)\n",
+               g_lastSource < 0 ? 0xFF : g_lastSource, st);
+    } else {
+        printf("[Voice] short press: BMW voice control, pause the phone until it is over\n");
+        wheelKeyLine(85, 1, "VOICE_PAUSE");
+        wheelKeyLine(85, 0, "VOICE_PAUSE");
+        g_voicePaused = true;
+        g_voiceMuted = g_auxState == 4;
+        g_voicePausedMs = t;
+    }
+    pthread_mutex_unlock(&g_voiceMx);
+}
+
+// main thread: the dialog did not mute Android Auto's source within 4 s
+void voiceIfNeeded() {
+    pthread_mutex_lock(&g_voiceMx);
+    if (g_voicePaused && !g_voiceMuted && nowMs() - g_voicePausedMs > 4000) voiceResume("source not muted within 4 s");
+    pthread_mutex_unlock(&g_voiceMx);
+}
+
+// Call end (user 2026-11-20: an incoming call paused the music, picking it up played it again; it must stay paused
+// until the call is over). Ringing and talking need not be one unbroken connection 090 in the table. So the call ends
+// only once the table has had no call connection and no other interrupting connection (not a main source, not our b8)
+// for 2 s; the [Source] table lines show what the car did.
+long long g_callGoneMs = 0;                    // under g_voiceMx: the call connection left the table (0 = still there)
+
+// under g_voiceMx: the call is over
+void callOver() {
+    g_callActive = false;
+    g_callGoneMs = 0;
+    unlink("/fs/ram3/nbt-aa-call");
+    const int st = mediaState();
+    if (g_callPaused) {
+        g_callPaused = false;
+        const bool play = sessionRunning() && g_lastSource == (int)g_auxSource && st != 2;
+        printf("[Call] call over: phone media state %d%s\n", st, play ? ", play again" : ", nothing to do");
+        if (play) { wheelKeyLine(85, 1, "CALL_RESUME"); wheelKeyLine(85, 0, "CALL_RESUME"); }
+    } else {
+        printf("[Call] call over\n");
+    }
+}
+
+// from onSource: a call connection in the table (call = its id, -1 none); other: another interrupting connection is
+// in it (not a main source, not our b8)
+void callState(int call, bool other) {
+    pthread_mutex_lock(&g_voiceMx);
+    if (g_callActive) {
+        if (call >= 0 || other) {
+            if (g_callGoneMs) printf("[Call] call still on (connection %03X)\n", call >= 0 ? call : 0xfff);
+            g_callGoneMs = 0;
+        } else if (!g_callGoneMs) {
+            g_callGoneMs = nowMs();
+            printf("[Call] call connection gone: the call is over if it stays gone for 2 s\n");
+        }
+        pthread_mutex_unlock(&g_voiceMx);
+        return;
+    }
+    if (call < 0) { pthread_mutex_unlock(&g_voiceMx); return; }
+    g_callActive = true;
+    g_callGoneMs = 0;
+    // the HMI plugin sends iDrive's call screen back while Android Auto was on screen (aa_entry_plugin, kCall)
+    if (FILE* cf = fopen("/fs/ram3/nbt-aa-call", "w")) fclose(cf);
+    const int st = mediaState();
+    if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
+        printf("[Call] call (connection %03X): pause the phone until it is over\n", call);
+        wheelKeyLine(85, 1, "CALL_PAUSE");
+        wheelKeyLine(85, 0, "CALL_PAUSE");
+        g_callPaused = true;
+    } else {
+        printf("[Call] call (connection %03X), source %02X, phone media state %d: nothing to pause\n", call,
+               g_lastSource < 0 ? 0xFF : g_lastSource, st);
+    }
+    pthread_mutex_unlock(&g_voiceMx);
+}
+
+// main thread: the call connection has stayed gone for 2 s
+void callIfNeeded() {
+    pthread_mutex_lock(&g_voiceMx);
+    if (g_callActive && g_callGoneMs && nowMs() - g_callGoneMs >= 2000) callOver();
+    pthread_mutex_unlock(&g_voiceMx);
+}
+
+// from onSource: Android Auto's source muted / playing again / gone; other = the first connection in the table that is
+// not a main source, -1 none
+void voiceSourceState(int auxState, int other, const nbt::most::View& m) {
+    pthread_mutex_lock(&g_voiceMx);
+    if (auxState == g_auxState) { pthread_mutex_unlock(&g_voiceMx); return; }
+    printf("[Voice] Android Auto source %02X: %s", g_auxSource,
+           auxState == 0 ? "playing" : auxState == 4 ? "muted (interrupting connection)" : auxState < 0 ? "not in the table" : "other state");
+    if (other >= 0) printf(", other connection %03X", other);
+    printf(" (table:");
+    for (size_t i = 2; i < m.len && i < 26; ++i) printf(" %02x", m.data[i]);
+    printf(")\n");
+    g_auxState = auxState;
+    if (g_voicePaused) {
+        if (auxState == 4) g_voiceMuted = true;
+        else if (auxState == 0 && g_voiceMuted) voiceResume("voice dialog over");
+        else if (auxState < 0) { g_voicePaused = false; printf("[Voice] Android Auto source left: no resume\n"); }
+    }
+    pthread_mutex_unlock(&g_voiceMx);
+}
+
 // Main audio sources: the connection IDs of category 01 in HmiMain3D's connection table (0x9877344, car 2026-11-18).
 // The C03 table can list more than one connection: an interrupting one (traffic news, a prompt, the browser b8) sits
 // next to the main source and mutes it. The source is the first main-source entry; none = -2 (car 2026-11-18: CD/DVD
@@ -426,11 +670,28 @@ bool isMainSource(unsigned id) {
 void onSource(const nbt::most::View& m, void*) {
     if (m.fkt != 0xC03 || m.len < 2) return;
     // {00 00} then per connection {id hi, id lo, state}: state 00 playing, 04 muted by an interrupting connection
-    int s = -2;
+    int s = -2, aux = -1, other = -1, call = -1;
+    bool interrupting = false;
     for (size_t i = 2; i + 2 < (size_t)m.len && i < 2 + 3 * 8; i += 3) {
         const unsigned id = (unsigned)m.data[i] << 8 | m.data[i + 1];
-        if (isMainSource(id)) { s = (int)id; break; }
+        if (id == g_auxSource && aux < 0) aux = m.data[i + 2];
+        if (s == -2 && isMainSource(id)) s = (int)id;
+        if (other < 0 && !isMainSource(id)) other = (int)id;
+        if (call < 0 && isCallConnection(id)) call = (int)id;
+        if (!isMainSource(id) && id != 0xb8 && id != g_auxSource) interrupting = true;
     }
+    static uint8_t lastTable[24];
+    static size_t lastLen = 0;
+    const size_t n = m.len - 2 < sizeof(lastTable) ? m.len - 2 : sizeof(lastTable);
+    if (n != lastLen || memcmp(lastTable, m.data + 2, n)) {       // every change, for calls and announcements
+        memcpy(lastTable, m.data + 2, n);
+        lastLen = n;
+        printf("[Source] table:");
+        for (size_t i = 0; i < n; ++i) printf(" %02x", lastTable[i]);
+        printf("\n");
+    }
+    voiceSourceState(aux, other, m);
+    callState(call, interrupting);
     if (s == g_lastSource) return;                        // the same status once per receiver
     const int prev = g_lastSource;
     g_lastSource = s;
@@ -475,12 +736,121 @@ void playSwitchIfNeeded(nbt::most::Client& most) {
     const long long now = nowMs();
     if (now < g_mediaNextCheck) return;
     g_mediaNextCheck = now + 200;
+    // Google Assistant (2026-11-20): its reply plays over b8 (aa_media_out) without a source switch; a "playing" that
+    // starts during the voice session (music asked for) is taken once the session is over
+    if (access(kVoice, F_OK) == 0) return;
     const int st = mediaState(), prev = g_prevMedia;
     g_prevMedia = st;
     if (prev < 0 || st != 2 || prev == 2) return;                // only the change to "playing"
     if (g_lastSource == -1 || g_lastSource == (int)g_auxSource || !sessionRunning()) return;   // -2 (no source): switch
     printf("[Source] phone plays while the source is %02X\n", g_lastSource < 0 ? 0xFF : g_lastSource);
     requestSource(most, g_auxSource);
+}
+
+// --- trip computer from the cluster (user 2026-11-23: a box over Android Auto, drawn by nbt_decoder) ---
+// iDrive's own trip computer page gets it from the cluster over MOST: HmiMain3D's CPxyKombiInterface = FBlock E0/00 at
+// 0101 (nbt_key trip, car 2026-11-23, against iDrive's page: start 12:04, 44 min, 30 km, 7.4 l/100 km, 42.1 km/h).
+// Status payloads (big endian; the first u16 was 0 in every E0 status, not traced):
+//   509 BordcomputerAverage      00 00 01bd 01a5 0043 004a 01 01: u16, speed 1 / speed 2 / consumption 1 /
+//                                consumption 2 (x0.1; 2 = the trip computer's), speed unit, consumption unit
+//   510 BordcomputerTravelStart  00 00 07ea 17 0c 04 0b: u16, year, day, hour, minute, month (start 12:04)
+//   511 BordcomputerTravelData   00 00 0000 2c 001e 0000: u16, hours (assumed: 0 here), minutes, km, s16 (not traced)
+// The cluster also sends them to iDrive's notification registrations; the route sees those copies too. A Get from our
+// own device every 30 s keeps them fresh (the cluster answers us and iDrive's registrations alike, as on the car).
+// Latest values go to /fs/ram3/nbt-aa-tripkombi (key=value lines) whenever one changes. NBT_TRIP=0 off.
+const char* const kTripKombi = "/fs/ram3/nbt-aa-tripkombi";
+pthread_mutex_t g_tripMx = PTHREAD_MUTEX_INITIALIZER;
+int g_tripStartH = -1, g_tripStartM = -1, g_tripHours = -1, g_tripMin = -1, g_tripKm = -1, g_tripCons = -1, g_tripSpeed = -1;
+bool g_tripDirty = false;
+bool g_trip = true;
+long long g_tripNextGet = 0;
+unsigned be16(const uint8_t* p) { return (unsigned)p[0] << 8 | p[1]; }
+void setTrip(int& v, int x) { if (v != x) { v = x; g_tripDirty = true; } }
+
+void onTripStatus(const nbt::most::View& m, void*) {
+    if (m.src != 0x0101 || m.op != 0xC) return;
+    pthread_mutex_lock(&g_tripMx);
+    if (m.fkt == 0x509 && m.len >= 10) {
+        setTrip(g_tripSpeed, (int)be16(m.data + 4));
+        setTrip(g_tripCons, (int)be16(m.data + 8));
+    } else if (m.fkt == 0x510 && m.len >= 8) {
+        setTrip(g_tripStartH, m.data[5] < 24 ? m.data[5] : -1);
+        setTrip(g_tripStartM, m.data[6] < 60 ? m.data[6] : -1);
+    } else if (m.fkt == 0x511 && m.len >= 7) {
+        setTrip(g_tripHours, (int)be16(m.data + 2));
+        setTrip(g_tripMin, m.data[4] < 60 ? m.data[4] : -1);
+        setTrip(g_tripKm, (int)be16(m.data + 5));
+    }
+    pthread_mutex_unlock(&g_tripMx);
+}
+
+void tripIfNeeded(nbt::most::Client& most) {
+    if (!g_trip || most.state() != nbt::most::kUp) return;
+    const long long now = nowMs();
+    if (now >= g_tripNextGet) {
+        g_tripNextGet = now + 30000;
+        static const uint16_t fkts[] = { 0x509, 0x510, 0x511 };
+        for (size_t i = 0; i < 3; ++i) {
+            nbt::most::Msg q;
+            q.txType = 0; q.varTag = 1; q.varVal = 0;
+            q.dst = 0x0101; q.src = (uint16_t)most.deviceId(); q.fblock = 0xE0; q.inst = 0x00; q.fkt = fkts[i]; q.opType = 0x1;
+            q.hdrTag = 0xFFFFu;
+            most.send(q);
+        }
+    }
+    pthread_mutex_lock(&g_tripMx);
+    if (!g_tripDirty) { pthread_mutex_unlock(&g_tripMx); return; }
+    g_tripDirty = false;
+    char buf[200];
+    const int n = snprintf(buf, sizeof(buf), "start=%d:%02d\nhours=%d\nminutes=%d\nkm=%d\ncons=%d\nspeed=%d\n", g_tripStartH,
+                           g_tripStartM < 0 ? 0 : g_tripStartM, g_tripHours, g_tripMin, g_tripKm, g_tripCons, g_tripSpeed);
+    pthread_mutex_unlock(&g_tripMx);
+    const int fd = open("/fs/ram3/nbt-aa-tripkombi.new", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    const bool ok = write(fd, buf, (size_t)n) == n;
+    close(fd);
+    if (ok) rename("/fs/ram3/nbt-aa-tripkombi.new", kTripKombi);
+}
+
+// --- long NAV in Android Auto: the trip computer box on / off (user 2026-11-23) ---
+// NAV's audio action (navAudioIfNeeded) now comes with the release of a short press; held for NBT_NAV_LONG_MS (default
+// 700) it toggles /fs/ram3/nbt-aa-panel-off instead (nbt_decoder hides the box while it exists; RAM: on after a boot).
+// The show request still goes out on the press.
+bool g_navHeld = false;          // NAV down in Android Auto, not yet released / not yet long; under g_backMx
+bool g_navHeldAudio = false;     // its release is the audio action
+long long g_navDownMs = 0;
+int g_navLongMs = 700;
+
+void navLongIfNeeded() {
+    pthread_mutex_lock(&g_backMx);
+    const bool go = g_navHeld && nowMs() - g_navDownMs >= g_navLongMs;
+    if (go) g_navHeld = false;                                  // its release does nothing now
+    pthread_mutex_unlock(&g_backMx);
+    if (!go) return;
+    const char* const off = "/fs/ram3/nbt-aa-panel-off";
+    // "Widget size: Small" (user 2026-11-23, the default: decoder.panelsize missing or "small"): page 1, page 2, off;
+    // /fs/ram3/nbt-aa-panel-page2 = page 2. The other sizes ("full", "trip", "car"): on / off.
+    const char* const page2 = "/fs/ram3/nbt-aa-panel-page2";
+    bool paged = true;
+    if (FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.panelsize", "r")) {
+        char size[16] = "";
+        if (fgets(size, sizeof(size), f))
+            paged = !strncmp(size, "small", 5);
+        fclose(f);
+    }
+    if (access(off, F_OK) == 0) {
+        unlink(page2);                                          // back on, on the first page
+        unlink(off);
+        printf("[Knob] long NAV: trip computer box on\n");
+    } else if (paged && access(page2, F_OK) != 0) {
+        const int fd = open(page2, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) close(fd);
+        printf("[Knob] long NAV: trip computer box, page 2\n");
+    } else {
+        const int fd = open(off, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) close(fd);
+        printf("[Knob] long NAV: trip computer box off\n");
+    }
 }
 
 // main thread: NAV pressed while Android Auto was on screen -> Android Auto audio / play-pause (see the header)
@@ -517,6 +887,32 @@ void favouritesIfNeeded(nbt::most::Client& most) {
     fclose(f);
     buf[n] = 0;
     if (!strstr(buf, "state=running")) return;
+    // Decoder mode (2026-11-19): brought to the front automatically while iDrive was still starting, nbt_decoder's
+    // window got stuck for good (picture up at 22.8, 31.5, 32.0, 33.3 s after boot: stuck; 34.3 s: worked; opened by
+    // hand later: always worked). With decoder.mode the show waits until the head unit
+    // has run for decoder.showdelay seconds (default 40); the session itself starts as early as before.
+    if (access("/fs/ram3/nbt-aa-native/decoder.mode", F_OK) == 0) {
+        static long long minUp = -1;
+        if (minUp < 0) {
+            minUp = 40;
+            if (FILE* d = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.showdelay", "r")) {
+                long v;
+                if (fscanf(d, "%ld", &v) == 1 && v >= 0 && v <= 300) minUp = v;
+                fclose(d);
+            }
+        }
+        struct timespec up;
+        clock_gettime(CLOCK_MONOTONIC, &up);
+        if (up.tv_sec < minUp) {
+            static bool told = false;
+            if (!told) {
+                told = true;
+                printf("[Knob] start at boot: decoder mode, waiting until %lld s after boot (now %ld s)\n", minUp,
+                       (long)up.tv_sec);
+            }
+            return;   // checked again in 200 ms
+        }
+    }
     g_favDone = true;
     if (access(kFavDone, F_OK) == 0) { printf("[Knob] start at boot: already done in this boot\n"); return; }
     if (FILE* m = fopen(kFavDone, "w")) fclose(m);
@@ -542,6 +938,7 @@ void sendGuardIfPending(nbt::most::Client& most) {
     const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
     g_ccsCounter = c2;
     g_ignoreTiltUntil = nowMs() + 600;
+    g_ownC20Until = nowMs() + 600;
     g_ownTiltStage = 2; g_ownTiltUntil = nowMs() + 300;
     pthread_mutex_unlock(&g_backMx);
     if (!src || !dst) { pthread_mutex_lock(&g_backMx); g_ownTiltStage = 0; pthread_mutex_unlock(&g_backMx); return; }
@@ -550,6 +947,45 @@ void sendGuardIfPending(nbt::most::Client& most) {
     usleep(30000);
     most.send(tiltRightMsg(src, dst, c2, false));
     printf("[Knob] BACK guard: tilt right to iDrive (%04X->%04X, counters %02x %02x)\n", src, dst, c1, c2);
+}
+
+// HMI address and controller-side sender, from the controller's periodic E5/0F C06 (sendNavIfPending's fallback)
+uint16_t g_hmiDev = 0, g_hmiSrc = 0;
+void onE5Periodic(const nbt::most::View& m, void*) {
+    pthread_mutex_lock(&g_backMx);
+    g_hmiDev = m.dst; g_hmiSrc = m.src;
+    pthread_mutex_unlock(&g_backMx);
+}
+
+// main thread: the NAV asked for by the HMI plugin (parking assistant off).
+// Addresses (car 2026-11-19, nbt_key --watch right after boot): the controller sends to the HMI at 2021 (C20 3002 ->
+// 2021, and its periodic E5/0F C06 too). Until then nbt_knob had sent NAV to 2025 when no controller key had been seen
+// since boot, and iDrive never got it; after one real press it had learned 3002 -> 2021 and NAV worked. So without a
+// controller key seen yet, the addresses of the periodic C06 (every 2 s) are used, as for the favourite buttons.
+// The first controller message after an HMI start is dropped by iDrive (HmiMain3D onCCSPushButton: it only marks the
+// controller "alive"), and so is any with counter ff: one ff message goes first while the controller is silent.
+void sendNavIfPending(nbt::most::Client& most) {
+    pthread_mutex_lock(&g_backMx);
+    if (!g_navKeyPending) { pthread_mutex_unlock(&g_backMx); return; }
+    g_navKeyPending = false;
+    uint16_t src = g_ccsSrc, dst = g_ccsDst;
+    const char* from = "last controller key";
+    if (!src || !dst) {
+        src = g_hmiSrc; dst = g_hmiDev; from = "periodic C06";
+        if (!src || !dst) { src = 0x3002; dst = 0x2021; from = "default"; }
+    }
+    const bool known = g_counterKnown;
+    const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
+    g_ccsCounter = c2;
+    g_ownC20Until = nowMs() + 1000;
+    g_ownNavUntil = nowMs() + 1500;
+    pthread_mutex_unlock(&g_backMx);
+    printf("[Knob] NAV to iDrive for the HMI plugin (%04X->%04X from the %s, counters %02x %02x%s)\n", src, dst, from,
+           c1, c2, known ? "" : ", controller silent since boot: ff first");
+    if (!known) { most.send(rebaseMsg(src, dst)); usleep(100000); }
+    most.send(hardKeyMsg(src, dst, c1, true, 0x20));
+    usleep(100000);
+    most.send(hardKeyMsg(src, dst, c2, false, 0x20));
 }
 
 // main thread: never send from the DSI callback thread
@@ -561,6 +997,7 @@ void sendBackIfPending(nbt::most::Client& most) {
     const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
     g_ccsCounter = c2;
     g_ignoreBackUntil = nowMs() + 600;
+    g_ownC20Until = nowMs() + 600;
     pthread_mutex_unlock(&g_backMx);
     if (!src || !dst) return;
     printf("[Knob] tilt right: BACK to iDrive (%04X->%04X, counters %02x %02x)\n", src, dst, c1, c2);
@@ -593,13 +1030,25 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
     // NAV opens Android Auto (user 2026-11-17): iDrive still gets the key and opens its navigation, the show request
     // (HMI plugin, checked every 250 ms) brings Android Auto back over it. NBT_NAV_OPENS_AA=0: NAV stays with iDrive.
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && g_navOpensAa && !strcmp(ev.what, "NAV") && sessionRunning()) {
-        if (g_navAudio && aaActive()) {                             // already in Android Auto: its audio (main thread)
+        const bool own = nowMs() < g_ownNavUntil;
+        if (own) printf("[Knob] NAV: our own (HMI plugin), no audio action\n");
+        else if (aaActive()) {               // already in Android Auto: short = its audio (on release), long = the box
             pthread_mutex_lock(&g_backMx);
-            g_navAudioPending = true;
+            g_navHeld = true;
+            g_navHeldAudio = g_navAudio;
+            g_navDownMs = nowMs();
             pthread_mutex_unlock(&g_backMx);
         }
         if (FILE* s = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(s);
         printf("[Knob] NAV: Android Auto to the front (show request)\n");
+        return;
+    }
+    // NAV released after a short press in Android Auto: its audio action (main thread)
+    if (!ev.keycode && ev.kind == 1 && !ev.down && !strcmp(ev.what, "NAV")) {
+        pthread_mutex_lock(&g_backMx);
+        if (g_navHeld && !ev.cancel && g_navHeldAudio) g_navAudioPending = true;
+        g_navHeld = false;
+        pthread_mutex_unlock(&g_backMx);
         return;
     }
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
@@ -831,6 +1280,7 @@ int main(int argc, char** argv) {
         if (!most.addRoute(0x15, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onMfl, NULL))
             printf("[Knob] no room for the steering wheel route\n");
     }
+    if (!most.addRoute(0xE5, 0x0F, 0xC06, 0xC, &onE5Periodic, NULL)) printf("[Knob] no room for the HMI address route\n");
     if (!trace && !most.addRoute(0x20, nbt::most::kAny, 0xC08, nbt::most::kOpStatus, &onVolume, NULL))
         printf("[Knob] no room for the volume route\n");
     g_aaButton = wheelKey("NBT_AA_FAVORITE", 1);        // now only on (show request) / 0 = off
@@ -838,6 +1288,12 @@ int main(int argc, char** argv) {
     g_playAux = wheelKey("NBT_PLAY_AUX", 1) != 0 && !trace;
     g_navOpensAa = wheelKey("NBT_NAV_OPENS_AA", 1) != 0 && !trace;
     g_navAudio = wheelKey("NBT_NAV_AUDIO", 1) != 0 && !trace;
+    g_navLongMs = wheelKey("NBT_NAV_LONG_MS", 700);
+    g_pushLongMs = wheelKey("NBT_PUSH_LONG_MS", 700);
+    g_trip = wheelKey("NBT_TRIP", 1) != 0 && !trace;
+    if (g_trip && !most.addRoute(0xE0, 0x00, nbt::most::kAny, 0xC, &onTripStatus, NULL))
+        printf("[Knob] no room for the trip computer route\n");
+    g_callPause = wheelKey("NBT_CALL_PAUSE", 1) != 0 && !trace;
     g_backGuard = wheelKey("NBT_BACK_GUARD", 1) != 0 && !trace;
     g_tiltGuard = wheelKey("NBT_TILT_GUARD", 1) != 0 && !trace;
     {
@@ -857,6 +1313,7 @@ int main(int argc, char** argv) {
     }
     unlink(kPromptReady);
     unlink(kSourceFile);
+    if (!trace) unlink("/fs/ram3/nbt-aa-call");
     if (trace && !most.setTap(&onTap, NULL)) return 3;
     if (!most.start("NBTPROJ_KNOB")) return 3;
     printf("nbt_knob: observing the iDrive controller, forwarding to %s%s\n", g_fifo, seconds ? "" : " until SIGTERM");
@@ -874,15 +1331,43 @@ int main(int argc, char** argv) {
         g_mydev = most.deviceId();
     }
     bool subscribed = false;
+    int counterAsks = 0;
+    long long nextCounterAsk = 0;
     while (!g_stop) {
         usleep(20000);
         if (most.state() != nbt::most::kUp) subscribed = false;
         else if (!subscribed) subscribed = sourceNotification(most, true);   // answered with the current source
-        if (!trace) { sendGuardIfPending(most); sendBackIfPending(most); }
+        // ask the controller for its counter (see g_selfDev): at start, again after 5 s and 30 s if no answer
+        if (!trace && most.state() == nbt::most::kUp && counterAsks < 3 && nowMs() >= nextCounterAsk) {
+            pthread_mutex_lock(&g_backMx);
+            const bool known = g_counterKnown;
+            pthread_mutex_unlock(&g_backMx);
+            if (known) counterAsks = 3;
+            else {
+                g_selfDev = (uint16_t)most.deviceId();
+                nbt::most::Msg q;
+                q.txType = 0; q.varTag = 1; q.varVal = 0;
+                q.dst = 0x3002; q.src = g_selfDev; q.fblock = 0xE5; q.inst = 0x01; q.fkt = 0xC20; q.opType = 0x1;
+                q.hdrTag = 0xFFFFu;
+                const bool ok = most.send(q);
+                printf("[Knob] Get E5/01 C20 to the controller 3002 (counter): %s\n", ok ? "sent" : "FAILED");
+                ++counterAsks;
+                nextCounterAsk = nowMs() + (counterAsks == 1 ? 5000 : 25000);
+            }
+        }
+        if (!trace && unlink("/fs/ram3/nbt-aa-hmi-nav") == 0) {
+            pthread_mutex_lock(&g_backMx);
+            g_navKeyPending = true;
+            pthread_mutex_unlock(&g_backMx);
+        }
+        if (!trace) { sendGuardIfPending(most); sendBackIfPending(most); sendNavIfPending(most); }
         favouritesIfNeeded(most);
         playSwitchIfNeeded(most);
         navAudioIfNeeded(most);
+        if (!trace) { navLongIfNeeded(); wheelLongIfNeeded(); tripIfNeeded(most); }
         if (!trace) promptRouteIfNeeded();
+        voiceIfNeeded();
+        callIfNeeded();
         clock_gettime(CLOCK_MONOTONIC, &t);
         long el = (long)(t.tv_sec - t0.tv_sec);
         if (seconds && el >= seconds) break;

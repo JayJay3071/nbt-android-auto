@@ -15,13 +15,13 @@ for name in ('NbtAndroidAuto.xml', 'NbtAndroidAuto.manifest'):
     shutil.copyfile(source / name, output / name)
 # keep every line short: the page shows about 25 characters per line (car 2026-11-08)
 ENGLISH = {
-    1: 'Android Auto',
+    1: 'CarPlay / Android Auto',
     2: 'Connect phone via USB',
     3: 'No phone connected',
-    4: 'Starting Android Auto ...',
-    5: 'Android Auto connected',
+    4: 'Starting ...',
+    5: 'Device connected',
     6: 'Reconnect the phone',
-    7: 'No Android Auto device',
+    7: 'Unsupported device',
     8: 'Service not running',
     9: 'Connect only the phone',
     10: 'Picture mode',
@@ -33,8 +33,8 @@ ENGLISH = {
     16: 'Split screen (active)',
     17: 'Full width (active)',
     18: 'Picture mode saved',
-    19: 'Restart Android Auto',
-    20: 'Android Auto restarting',
+    19: 'Restart service',
+    20: 'Service restarting',
     21: 'Restart system',
     22: 'Restart the head unit now?',
     23: 'Restart now',
@@ -49,6 +49,18 @@ ENGLISH = {
     32: 'Start at boot: off',
     33: 'Setting saved',
     34: 'Start at boot',
+    35: 'Show widget at startup: on',
+    36: 'Show widget at startup: off',
+    37: 'Show widget at startup',
+    38: 'Decoder: Software',
+    39: 'Decoder: Hardware',
+    40: 'Decoder',
+    41: 'Widget size: Full width',
+    42: 'Widget size: Small',
+    43: 'Widget size: Trip only',
+    44: 'Widget size: Car only',
+    45: 'Widget size',
+    46: 'Please restart the system',
 }
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

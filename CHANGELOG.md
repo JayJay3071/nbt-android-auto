@@ -16,6 +16,27 @@ a released installer payload.
   Valinet's `f6` main source. `touch .../NbtAndroidAutoRT/bt-audio` forces Bluetooth.
   Details, findings and rollback: `docs/AA-AUDIO-PLAN.md`.
 
+## Unreleased (fork valinet/nbt-android-auto)
+
+- **Decoder mode (default):** the picture decoded with FFmpeg and shown through the car's own video path; no more lag
+  when the USB sound runs, up to 60 pictures/s. Used whenever `nbt_decoder` is installed (`decoder.off` = the old path); see
+  [docs/DECODER.md](docs/DECODER.md).
+- **Parking assistant:** while it is on, Android Auto stays out of the way; when it closes, Android Auto comes back
+  (NAV), also right after boot before the controller has been touched.
+- **Decoder:** each picture is shown as soon as it has arrived, not when the next one comes (the knob reacted late in
+  apps that send few pictures, such as YouTube Music).
+- **Car microphone:** Google Assistant and voice search hear the car's microphone (endpoint `/output_multich_0`,
+  converted to 16 kHz mono); `NBT_MIC=0` turns it off. A long press of the steering-wheel voice button starts the
+  Assistant while Android Auto is on screen; a short press stays with BMW's voice control. While the Assistant
+  listens and answers, another playing source (radio, Bluetooth) is muted and the answer plays in its place; BMW's voice control pauses Android Auto music and
+  plays it again afterwards.
+- **Calls:** a call made or answered in iDrive pauses Android Auto music; it plays again when the call ends
+  (`NBT_CALL_PAUSE=0` off). iDrive's call screen, which took the screen from Android Auto, is sent back.
+- **Session:** 15 s without data from the phone before a session counts as dead (was 5 s), so a short stall freezes
+  the picture instead of disconnecting; pauses are logged (`AA_USB_PAUSE`).
+- **Video flow control:** the phone sends video only as fast as the decoder takes it.
+- **USB sound:** three 4096-byte packages queued, writer threads at a higher priority.
+
 ## 2026.11.17 (fork valinet/nbt-android-auto)
 
 Tested on a BMW F30 with NBT. Technical details: [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md).

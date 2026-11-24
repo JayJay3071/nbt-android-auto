@@ -70,6 +70,10 @@ a failed installation may be partial.
 5. Reboot the head unit: Multimedia → Android Auto → **Restart system**, or from the laptop:
 ```sh
 python3 scripts/nbt_reset.py
+
+5. Reboot the head unit: Multimedia → CarPlay / Android Auto → **Restart system**, or from the laptop:
+```
+python scripts\nbt_reset.py
 ```
 
 Undo the last patch before it is pushed: `git reset --hard HEAD~1`. Undo a pushed commit: `git revert <commit>`.
@@ -111,7 +115,7 @@ car "cat /fs/ram3/trace.txt" > trace.txt
 
 ## Hardware decoder
 
-Off by default (software decoding). Applies from the next session: replug the phone or use **Restart Android Auto**.
+Off by default (software decoding). Applies from the next session: replug the phone or use **Restart service**.
 
 | What | Command |
 | --- | --- |
@@ -130,7 +134,7 @@ supported; factory AUX is unchanged. Create `aa-audio` in the package directory 
 | f6 (default) | `car "rm -f /var/opt/hmi/data/rw/NbtAndroidAutoRT/aa-audio"` |
 | What the session does with the sound | `car "grep -h AA_MEDIA_OUT /fs/ram3/nbt-aa-native/capture-*.log"` |
 
-Applies after **Restart Android Auto** (the service reads the file when it starts).
+Applies after **Restart service** (the service reads the file when it starts).
 
 Software volume is applied to media on both routes. `f6` may also be attenuated by the car, producing double
 attenuation; create `aa-volume-off` in the package directory to disable it. This integration is not car-tested.

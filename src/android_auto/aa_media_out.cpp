@@ -4,6 +4,7 @@
 
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -149,6 +150,13 @@ const long long kPromptWaitMs = 2500, kPromptTailMs = 800;
 unsigned g_aaSource = 0xf6;        // NBT_AUX_SOURCE: Android Auto's source
 bool g_elsewhere = false;          // prompts go to the prompt output (decided between prompts), under g_mx
 bool g_ready = false;              // b8 built: the prompt output may take them, under g_mx
+// Google Assistant while another source plays (car 2026-11-20: its reply came on the media stream, so it went to the
+// main output, which the car does not play then). From the phone's VoiceSessionRequest START (session patch
+// voice-session: kVoice) the media stream goes to the prompt output with the guidance; after STOP it stays there until
+// no media sound has come for kVoiceQuietMs, so a reply that starts or ends after STOP is heard in full.
+const char* const kVoice = "/fs/ram3/nbt-aa-voice";
+const long long kVoiceQuietMs = 0;
+bool g_voiceMedia = false;         // media goes to the prompt output, under g_mx
 
 int streamFor(uint8_t ch) { return ch == 9 ? S_MEDIA : ch == 8 ? S_GUIDE : ch == 16 ? S_SYSTEM : -1; }
 
@@ -159,7 +167,7 @@ void mixMain(int16_t* o, size_t frames) {
     pthread_mutex_lock(&g_mx);
     for (size_t i = 0; i < frames; ++i) {
         int ml = 0, mr = 0, gl = 0, gr = 0, sl = 0, sr = 0;
-        const bool m = g_s[S_MEDIA].take(ml, mr);
+        const bool m = !(g_voiceMedia && g_elsewhere) && g_s[S_MEDIA].take(ml, mr);   // else on the prompt output
         bool g = false, s = false;
         if (!g_elsewhere) { g = g_s[S_GUIDE].take(gl, gr); s = g_s[S_SYSTEM].take(sl, sr); }
         const bool prompt = !g_elsewhere && (g || s || !g_s[S_GUIDE].waiting || !g_s[S_SYSTEM].waiting);
@@ -173,14 +181,17 @@ void mixMain(int16_t* o, size_t frames) {
     pthread_mutex_unlock(&g_mx);
 }
 
-// prompt output: guidance + system once b8 is built, else silence
+// prompt output: guidance + system (+ media during the Assistant) once b8 is built, else silence
 void mixPrompt(int16_t* o, size_t frames) {
     pthread_mutex_lock(&g_mx);
     const bool go = g_elsewhere && g_ready;
     for (size_t i = 0; i < frames; ++i) {
-        int gl = 0, gr = 0, sl = 0, sr = 0;
-        if (go) { g_s[S_GUIDE].take(gl, gr); g_s[S_SYSTEM].take(sl, sr); }
-        int l = gl + sl, r = gr + sr;
+        int gl = 0, gr = 0, sl = 0, sr = 0, ml = 0, mr = 0;
+        if (go) {
+            g_s[S_GUIDE].take(gl, gr); g_s[S_SYSTEM].take(sl, sr);
+            if (g_voiceMedia) g_s[S_MEDIA].take(ml, mr);
+        }
+        int l = gl + sl + ml, r = gr + sr + mr;
         clamp(l); clamp(r);
         o[2 * i] = (int16_t)l; o[2 * i + 1] = (int16_t)r;
     }
@@ -198,27 +209,62 @@ void reportConsumed() {
 }
 
 // ---- one A2I output -------------------------------------------------------------------------------------------------
+// Package size (2026-11-18): 1024-byte packages (5.3 ms) meant ~190 packages a second, and the writer polled
+// GetNotification every millisecond in between: about 1000 wakeups a second per output, competing with the session
+// and the decoder for the CPU (knob input on the Android Auto picture became slow). Now 4096-byte packages (21 ms), and
+// the writer sleeps until shortly before the next
+// package is due. NBT_A2I_BUF / NBT_A2I_PACKAGES override; if the input refuses the size, the car-tested 1024 x 2.
 struct Out {
     const char* name;
     char endpoint[48];
     void* h;
     unsigned primed;
+    unsigned pkgBytes, pkgs;       // what the input was opened with
+    long long pkgMs;               // play time of one package
+    long long lastWrite;           // ms of the last Out_Write
+    unsigned long long polls, writes;   // GetNotification calls / packages written (stats)
 };
-Out g_main = {"main", "", 0, 0}, g_prompt = {"prompt", "", 0, 0};
+Out g_main = {"main", "", 0, 0, 0, 0, 0, 0, 0, 0}, g_prompt = {"prompt", "", 0, 0, 0, 0, 0, 0, 0, 0};
+// Car 2026-11-18 with the decoder mode: our queue never ran dry and the phone was paced by the acks, yet the sound was
+// choppy at times while the CPU peaked (94 % over 0.1 s): with 2 packages io-amp has only one package (21 ms) of slack,
+// so a writer thread that runs late leaves a gap. Now 3 packages (one more in reserve, 64 ms in all) and the writer
+// threads run above the normal application priorities (NBT_A2I_PRIO, default 21, SCHED_RR; 0 = leave as is).
+unsigned g_pkgBytes = 4096, g_pkgs = 3;
+int g_prio = 21;
+
+void raisePriority(const char* who) {
+    if (g_prio <= 0) return;
+    struct sched_param sp;
+    int policy = 0;
+    pthread_getschedparam(pthread_self(), &policy, &sp);
+    const int was = sp.sched_priority;
+    sp.sched_priority = g_prio;
+    const int rc = pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
+    printf("AA_MEDIA_OUT %s writer priority %d -> %d%s\n", who, was, g_prio, rc ? " FAILED" : "");
+}
 pthread_t g_mainThread, g_promptThread;
 bool g_promptThreadOn = false;
 
-bool openOut(Out& o) {
+bool openWith(Out& o, unsigned bytes, unsigned pkgs) {
     A2ICfg cfg;
     memset(&cfg, 0, sizeof(cfg));
-    cfg.magic = 0x02000000; cfg.direction = 0; cfg.field_08 = 1; cfg.mode = 2; cfg.buffer_size = 0x400;
+    cfg.magic = 0x02000000; cfg.direction = 0; cfg.field_08 = 1; cfg.mode = pkgs; cfg.buffer_size = bytes;
     cfg.channels = 2; cfg.bytes_per_sample = 2; cfg.sample_rate = kRate; cfg.endpoint_name = o.endpoint;
     cfg.channel_type = 1; cfg.sample_bits = 0; cfg.field_34 = 0x05555555; cfg.timeout_ms = 2000;
-    o.h = 0; o.primed = 0;
+    o.h = 0; o.primed = 0; o.lastWrite = 0;
     const int rc = a_open(&o.h, &cfg);
-    printf("AA_MEDIA_OUT %s: A2I_Client_Open('%s') rc=%d %s\n", o.name, o.endpoint, rc, rc && a_err ? a_err(rc) : "");
+    printf("AA_MEDIA_OUT %s: A2I_Client_Open('%s', %u bytes x%u) rc=%d %s\n", o.name, o.endpoint, bytes, pkgs, rc,
+           rc && a_err ? a_err(rc) : "");
     if (rc || !o.h) { o.h = 0; return false; }
+    o.pkgBytes = bytes; o.pkgs = pkgs;
+    o.pkgMs = (long long)bytes / 4 * 1000 / kRate;
     return true;
+}
+
+bool openOut(Out& o) {
+    if (openWith(o, g_pkgBytes, g_pkgs)) return true;
+    if (g_pkgBytes == 1024 && g_pkgs == 2) return false;
+    return openWith(o, 1024, 2);   // car-tested 2026-11-18
 }
 
 void closeOut(Out& o) {
@@ -229,7 +275,13 @@ void closeOut(Out& o) {
 bool pump(Out& o, void (*fill)(int16_t*, size_t)) {
     void* buf = 0;
     size_t size = 0;
-    if (o.primed >= 2 && a_notify(o.h) != 0) { usleep(1000); return false; }
+    if (o.primed >= 2) {
+        // the next package is due about one package time after the last write; sleep until 2 ms before, then poll
+        const long long due = o.lastWrite + o.pkgMs - 2, now = nowMs();
+        if (due - now > 1) { usleep((useconds_t)(due - now) * 1000); return false; }
+        ++o.polls;
+        if (a_notify(o.h) != 0) { usleep(1000); return false; }
+    }
     int rc = a_getbuf(o.h, &buf, &size);
     if (rc == kNoBuffer && o.primed < 2) { usleep(2000); return false; }
     if (rc || !buf || !size) { usleep(2000); return false; }
@@ -242,10 +294,19 @@ bool pump(Out& o, void (*fill)(int16_t*, size_t)) {
         return false;
     }
     ++o.primed;
+    ++o.writes;
+    o.lastWrite = nowMs();
     return true;
 }
 
 void logStats() {
+    static unsigned long long lastPolls = 0, lastWrites = 0;
+    static long long lastAt = 0;
+    const long long now = nowMs();
+    if (lastAt && now > lastAt)
+        printf("AA_MEDIA_OUT main: %u bytes x%u, %llu polls / %llu packages in %lld s\n", g_main.pkgBytes, g_main.pkgs,
+               g_main.polls - lastPolls, g_main.writes - lastWrites, (now - lastAt) / 1000);
+    lastPolls = g_main.polls; lastWrites = g_main.writes; lastAt = now;
     pthread_mutex_lock(&g_mx);
     for (int i = 0; i < S_N; ++i) {
         const Stream& t = g_s[i];
@@ -257,6 +318,7 @@ void logStats() {
 }
 
 void* mainWriter(void*) {
+    raisePriority("main");
     unsigned long long writes = 0;
     long long nextLog = nowMs() + 10000;
     while (!g_stop) {
@@ -281,18 +343,29 @@ int carSource() {
 
 // prompt control + prompt output (opened only while a prompt goes over b8)
 void* promptWriter(void*) {
+    raisePriority("prompt");
     bool requested = false, gaveUp = false;
-    long long requestedAt = 0, lastPrompt = 0, nextCheck = 0;
+    long long requestedAt = 0, lastPrompt = 0, nextCheck = 0, lastVoiceMedia = 0;
     while (!g_stop) {
         const long long now = nowMs();
         if (now >= nextCheck) {
             nextCheck = now + 50;
             const int src = carSource();
             const bool onAa = src == -1 || src == (int)g_aaSource;   // unknown: keep everything on the main output
+            bool* bbbb = (bool*)&onAa; *bbbb = false; const bool voice = access(kVoice, F_OK) == 0;
             pthread_mutex_lock(&g_mx);
             const Stream& g = g_s[S_GUIDE];
             const Stream& s = g_s[S_SYSTEM];
-            const bool pending = g.count || g.active || s.count || s.active;
+            const Stream& m = g_s[S_MEDIA];
+            if (voice || m.count) lastVoiceMedia = now;   // sound queued, not just a started stream
+            if (voice && !onAa && !g_voiceMedia) {
+                g_voiceMedia = true;
+                printf("AA_MEDIA_OUT Google Assistant while source %04x plays: media over b8 too\n", src < 0 ? 0xffff : src);
+            } else if (g_voiceMedia && (onAa || now - lastVoiceMedia >= kVoiceQuietMs)) {
+                g_voiceMedia = false;     // back to the main output
+                printf("AA_MEDIA_OUT Google Assistant over: media back on the main output\n");
+            }
+            const bool pending = g.count || g.active || s.count || s.active || g_voiceMedia;
             if (pending) lastPrompt = now;
             if (!pending && !requested && now - lastPrompt >= kPromptTailMs) {
                 g_elsewhere = !onAa;      // only between prompts, never in the middle of one
@@ -301,7 +374,8 @@ void* promptWriter(void*) {
             const bool want = g_elsewhere && !gaveUp && (pending || now - lastPrompt < kPromptTailMs);
             pthread_mutex_unlock(&g_mx);
             if (want && !requested) {
-                unlink(kPromptReady);
+                // kPromptReady is not removed here (car 2026-11-20): nbt_knob may already have built b8 for the
+                // Assistant and then never writes it again; nbt_knob removes it itself whenever b8 goes
                 if (FILE* f = fopen(kPromptReq, "w")) fclose(f);
                 requested = true;
                 requestedAt = now;
@@ -368,6 +442,12 @@ bool start(const char* endpoint) {
         printf("AA_MEDIA_OUT A2I symbols missing\n");
         return false;
     }
+    if (const char* b = getenv("NBT_A2I_BUF")) if (*b) g_pkgBytes = (unsigned)strtoul(b, 0, 0);
+    if (const char* n = getenv("NBT_A2I_PACKAGES")) if (*n) g_pkgs = (unsigned)strtoul(n, 0, 0);
+    if (g_pkgBytes < 256 || g_pkgBytes > 65536 || (g_pkgBytes & 3)) g_pkgBytes = 4096;
+    if (g_pkgs < 2 || g_pkgs > 16) g_pkgs = 3;
+    if (const char* q = getenv("NBT_A2I_PRIO")) if (*q) g_prio = atoi(q);
+    if (g_prio > 60) g_prio = 60;
     snprintf(g_main.endpoint, sizeof(g_main.endpoint), "%s", endpoint);
     if (!openOut(g_main)) return false;
     // reserve before playing / queue limit / level after a cut (frames at 48 kHz). Prompts may wait up to ~2 s for b8.

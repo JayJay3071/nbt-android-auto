@@ -17,7 +17,7 @@
 //   - BACK (or a tilt iDrive treats as back) pops iDrive from 13 to the entry page 10: while Android Auto runs the press
 //     belonged to the phone, so iDrive is put straight back on 13 (the presenter waits 300 ms before hiding: no blink).
 //   - MENU / MEDIA / NAV / COM / MAP / OPTION leave the page the iDrive way: the overlay hides, the session keeps running
-//     in the background. Multimedia -> Android Auto then brings the running session to the front at once.
+//     in the background. Multimedia -> CarPlay / Android Auto then brings the running session to the front at once.
 //   - "Start at boot: on/off" (inert page 35): switches the flag file start-at-boot.off in the package; nbt_knob reads it
 //     when the first session of a boot runs and then brings the picture to the front (show request) - or not.
 //   - "Restart system" (page 33 asks, its button leads to the inert page 34): reboots the head unit with nbt_reset
@@ -46,7 +46,9 @@
 extern char** environ;
 namespace bmw {
 class IDispatcher; class Bundle; class IPluginApp;
-class Parcel { public: bool readBool(bool&) const; };
+// Parcel (libCoreFramework): 0x14 bytes {data, size, capacity, allocator, position} (Parcel() @0xbd46). Parcel(bool)
+// is only used for setProperty below; those parcels are created once and kept (no exported destructor).
+class Parcel { public: Parcel(bool); bool readBool(bool&) const; private: uint32_t storage_[5]; };
 template<class R,class A1,class A2,class A3,class A4> struct Delegate {
     void* object;
     R (*stub)(void*,A1);
@@ -72,6 +74,9 @@ public:
     // post()ed runnables is served from then on); the HMI calls it only when the page is first opened.
     bool start();
     void cdsAddPropertyChangedEventHandler(BasicString<char>&,unsigned,const CdsDelegate&);
+    // _ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE: component, RHMI property id (1 enabled, 2 selectable, 3 visible,
+    // as in BimmerGestalt's RHMIProperty), value
+    void setProperty(unsigned,unsigned,const Parcel&);
 private:
     uint32_t opaque_[1024];
 };
@@ -92,10 +97,43 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 // picture mode selection (2026-11-08): buttons on page 10 lead to the inert states 30 (16:9) / 31 (widescreen); their
 // focus handler stores the mode, restarts the service and sends focus event 53 back to page 10
 const unsigned kMode169State=30, kModeWideState=31, kEvEntry=53, kModel169=6, kModelWide=7;
-const unsigned kRestartState=32;                     // "Android Auto neu starten" -> inert page 32, back to 10
+const unsigned kRestartState=32;                     // "Restart service" -> inert page 32, back to 10
 const unsigned kBootState=35, kBootModel=91;         // "Start at boot" -> inert page 35, back to 10
 const char* const kBootOff="/var/opt/hmi/data/rw/NbtAndroidAutoRT/start-at-boot.off";
 bool bootOn() { return access(kBootOff,F_OK)!=0; }   // default: on (no file)
+// "Show widget at startup" (user 2026-11-23, was "Trip computer"): only in full width (the box is not shown in split screen anyway; the
+// button is made invisible there, RHMI property 3). On: panel-at-start exists in the package, and nbt_decoder shows the
+// box at every session start (off: hidden until long NAV). Default: off (no file).
+const unsigned kPanelState=36, kPanelModel=97, kPanelButton=96, kPropVisible=3;
+const char* const kPanelAtStart="/var/opt/hmi/data/rw/NbtAndroidAutoRT/panel-at-start";
+bool panelOn() { return access(kPanelAtStart,F_OK)==0; }
+// "Decoder: Software / Hardware" (user 2026-11-23, default Software): decoder.hw in the package. nbt_decoder runs for the
+// whole service lifetime, so the switch restarts the Android Auto service (as the picture mode does): boot.sh copies
+// the flag and native_service starts nbt_decoder with or without --hw; the phone reconnects to the new decoder.
+const unsigned kDecoderState=37, kDecoderModel=103;
+const char* const kDecoderHw="/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.hw";
+bool decoderHw() { return access(kDecoderHw,F_OK)==0; }
+// "Widget size: Full width / Small / Trip only / Car only" (user 2026-11-23): full width only, like "Show widget at
+// startup". decoder.panelsize in the package: "full" = the full box (384 px), none (default) or "small" = 256 px with
+// the pages Trip and Car (long NAV: page 1, page 2, off), "trip" / "car" = 256 px with only that page (long NAV: on,
+// off). Each press takes the next one; nbt_decoder reads it when a session starts, nbt_knob at each long NAV.
+const unsigned kSizeState=38, kSizeModel=108, kSizeButton=107;
+const char* const kPanelSize="/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.panelsize";
+int panelSize() {   // 0 full width, 1 small, 2 trip only, 3 car only
+    char b[16]={0};
+    const int fd=open(kPanelSize,O_RDONLY);
+    if(fd<0)return 1;                                  // default: small
+    const int n=read(fd,b,sizeof(b)-1);
+    close(fd);
+    if(n<=0)return 1;
+    return !strncmp(b,"full",4)?0:!strncmp(b,"trip",4)?2:!strncmp(b,"car",3)?3:1;
+}
+void setPanelSize(int v) {
+    static const char* const name[4]={"full\n","","trip\n","car\n"};
+    if(v<0||v>3||v==1){unlink(kPanelSize);return;}     // small: the default, no file
+    const int fd=open(kPanelSize,O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd>=0){write(fd,name[v],strlen(name[v]));close(fd);}
+}
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
 // The real reason iDrive "ignored" 52 / 54 (car 2026-11-18, HmiMain3D CFocusEvent::perform @0x88fd70b): every focus
 // event object counts its performs and refuses from the 12th on ("FocusEvent counter > 10"; never reset, only apps with
@@ -105,7 +143,9 @@ const unsigned kEvPoolFirst=200, kEvPoolCount=500, kEvPoolUses=10;   // 500 (use
 // text ids in NbtAndroidAuto_ALL_Texts.zip (make_aa_entry_resources.py)
 enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplug=6, kTxtUnsupported=7,
        kTxtServiceDown=8, kTxtSeveral=9, kTxt169=11, kTxtWide=12, kTxt169On=16, kTxtWideOn=17,
-       kTxtBootOn=31, kTxtBootOff=32 };
+       kTxtBootOn=31, kTxtBootOff=32, kTxtPanelOn=35, kTxtPanelOff=36,
+       kTxtDecoderSw=38, kTxtDecoderHw=39, kTxtSizeFull=41 /* 41..44: full width, small, trip only, car only */,
+       kTxtReboot=46 };
 void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd>=0)close(fd); }
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
 // QNX spawn() into a new process group, no zombie, stdin/out/err /dev/null. Rate-limited to one start per 30 s.
@@ -192,13 +232,8 @@ void plog(const char* what,int a=0) {
     if(n>0)write(fd,line,(size_t)n);
     close(fd);
 }
-// reads native_service's public status; returns the text to show, *running = Android Auto session active
-unsigned readStatus(bool* running) {
-    *running=false;
-    struct stat st;
-    if(stat(kState,&st)!=0||time(0)-st.st_mtime>8) return kTxtServiceDown;   // rewritten every 2 s while alive
-    char buf[160]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
-    ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd); if(n<=0) return kTxtServiceDown; buf[n]=0;
+// the status text for native_service's state file
+static unsigned statusText(const char* buf, bool* running) {
     const bool phone=strstr(buf,"phone=1")!=0;
     if(strstr(buf,"state=running")){*running=true;return kTxtRunning;}
     if(strstr(buf,"state=connecting")||strstr(buf,"state=starting_decoder")||strstr(buf,"state=draining")) return kTxtStarting;
@@ -208,6 +243,18 @@ unsigned readStatus(bool* running) {
     if(strstr(buf,"state=waiting_for_hmi")) return phone?kTxtStarting:kTxtNoPhone;   // request just written
     if(strstr(buf,"state=waiting_for_phone")) return kTxtNoPhone;
     return kTxtConnectUsb;
+}
+// reads native_service's public status; returns the text to show, *running = Android Auto session active
+unsigned readStatus(bool* running) {
+    *running=false;
+    struct stat st;
+    if(stat(kState,&st)!=0||time(0)-st.st_mtime>8) return kTxtServiceDown;   // rewritten every 2 s while alive
+    char buf[160]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
+    ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd); if(n<=0) return kTxtServiceDown; buf[n]=0;
+    const unsigned text=statusText(buf,running);
+    // 2026-11-24: a setting change started nbt_decoder again, its picture comes back only after a reboot ("Restart
+    // system" below on the same page)
+    return strstr(buf,"reboot=1")?kTxtReboot:text;
 }
 class Entry;
 // --- hold states (car 2026-11-07, second design) ---------------------------------------------------------------------
@@ -290,34 +337,112 @@ bool onGear(void*,const bmw::BasicString<unsigned short>& v){cdsLog("driving.gea
 // table has no day/night property (car 2026-11-17). controls.headlights ('{"headlights":%d}') is used instead and goes
 // to /fs/ram3/nbt-aa-headlights, read by the session: headlights on = night.
 bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){cdsLog("controls.headlights","/fs/ram3/nbt-aa-headlights",v);return true;}
-bool g_pdcFromAa=false;   // the parking assistant came up over the Android Auto picture
+// Parking assistant over Android Auto (car 2026-11-19, decoder mode):
+// - on: the Checker sometimes saw the hold page still visible under it and took the focus back, so the picture covered
+//   the parking assistant. Now the picture is hidden at once and nothing is held while it is on.
+// - "was Android Auto on screen": iDrive took the focus from our page ~0.9 s BEFORE PDCStatus became 1, so the hidden flag
+//   alone said no. Our page losing the focus with the picture shown less than 3 s before counts too.
+// - off with its button: iDrive stays on its inactive parking screen (on other pages it returns) and ignores our focus
+//   events there (log: 5 events, none taken); the driver's NAV there brings Android Auto back. So nbt_knob is asked for
+//   one NAV (/fs/ram3/nbt-aa-hmi-nav), handled like the driver's: show request, and the Checker takes the focus back
+//   from iDrive's navigation.
+bool g_pdcFromAa=false;       // the parking assistant came up over the Android Auto picture
+bool g_pdcActive=false;       // parking assistant on: never hold, picture hidden
+long long g_pdcOffMs=-100000; // when it last went off over Android Auto
+long long g_aaLeftMs=-100000; // our page last lost the focus with the picture shown
 bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("sensors.PDCStatus","/fs/ram3/nbt-aa-pdc",v);
     char text[160];cdsText(v,text,sizeof(text));
     const char* d=text;while(*d&&(*d<'0'||*d>'9'))++d;
     const int st=*d?atoi(d):-1;
-    static int lastSt=-1;
-    if(st==lastSt)return true;
-    lastSt=st;
-    if(st==1){g_pdcFromAa=access(kHidden,F_OK)!=0;plog("parking assistant on, Android Auto was on screen",g_pdcFromAa?1:0);}
-    else if(st==2&&g_pdcFromAa){
-        g_pdcFromAa=false;
-        if(access(kLeave,F_OK)!=0){touch(kShowRequest);plog("parking assistant off: back to Android Auto",0);}
+    if(st==1){
+        if(!g_pdcActive){
+            g_pdcFromAa=access(kHidden,F_OK)!=0||now_ms()-g_aaLeftMs<3000||now_ms()-g_pdcOffMs<3000;
+            plog("parking assistant on, Android Auto was on screen",g_pdcFromAa?1:0);
+        }
+        g_pdcActive=true;
+        touch(kHidden);
+    }
+    else if(st==2){
+        g_pdcActive=false;
+        if(g_pdcFromAa){
+            g_pdcFromAa=false;
+            g_pdcOffMs=now_ms();
+            unlink(kLeave);
+            touch("/fs/ram3/nbt-aa-hmi-nav");                // nbt_knob: NAV, as the driver would press it
+            plog("parking assistant off: NAV -> back to Android Auto",0);
+        }
     }
     return true;
 }
+// iDrive's call screens (user 2026-11-20: during calls iDrive takes the screen from Android Auto; NAV brought it back).
+// A call that starts (connection 090 in the 100E table; nbt_knob: /fs/ram3/nbt-aa-call while it is up) with Android
+// Auto on screen, or left less than 3 s before (the call screen can come first), is "over Android Auto" until 6 s after
+// it ends. Meanwhile our page losing the focus for 1 s without an iDrive key is one of iDrive's call screens (car
+// 2026-11-20: one when the call is made, another ~8 s after the other party answered, which the Checker's hold did not
+// get back). iDrive ignores our focus events while its call screen is up, but the driver's NAV gets Android Auto back
+// (the key leaves the call screen for iDrive's navigation, which the Checker takes back after the show request). So the
+// same: nbt_knob sends one NAV to iDrive (/fs/ram3/nbt-aa-hmi-nav, as after the parking assistant), the show request
+// follows 250 ms later; at most every 3 s. An iDrive key (the driver chose iDrive) ends it for this call.
+// communication.currentCallInfo (CDS) is only logged (/fs/ram3/nbt-aa-callinfo): it did not change during a call.
+const char* const kCall="/fs/ram3/nbt-aa-call";
+long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
+bool g_callUp=false,g_callOverAa=false;
+bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
+    cdsLog("communication.currentCallInfo","/fs/ram3/nbt-aa-callinfo",v);
+    return true;
+}
+// Trip computer box (user 2026-11-23: a box over Android Auto instead of iDrive's split screen; nbt_decoder draws it).
+// CDS properties as BMW's apps read them (names from BimmerGestalt's IDriveConnectKit, all in this HmiMain3D's CDS
+// table). Car 2026-11-23: driving.averageConsumption {"averageConsumption":{"averageConsumption1":6.7,
+// "averageConsumption2":7.4,"unit":1}} (2 = the trip computer's), driving.averageSpeed (the same with averageSpeed1/2),
+// sensors.fuel {"fuel":{"range":833,"reserve":0,"tanklevel":52}}, sensors.temperatureExterior {"temperatureExterior":
+// 11.5}, engine.temperature {"temperature":{"engine":80,"oil":73}}, engine.consumption {"consumption":0}.
+// All latest values go to /fs/ram3/nbt-aa-trip, one line "name json" each, rewritten on every change (RAM); only the
+// first value of each property goes to the plugin log. Trip start, duration and distance are not in CDS: nbt_knob
+// reads them from the cluster (/fs/ram3/nbt-aa-tripkombi).
+// Car 2026-11-23: engine.consumption is a counter (rises at idle, wraps at 65536), not a rate: nbt_decoder turns it
+// into L/h, and with driving.speedActual into L/100 km.
+const char* const kTripNames[]={"driving.averageConsumption","driving.averageSpeed","sensors.fuel",
+    "sensors.temperatureExterior","engine.temperature","engine.consumption","driving.speedActual",
+    "sensors.battery"};
+const int kTrips=sizeof(kTripNames)/sizeof(kTripNames[0]);
+char g_trip[kTrips][160];
+bool g_tripLogged[kTrips];
+template<int I> bool onTrip(void*,const bmw::BasicString<unsigned short>& v){
+    cdsText(v,g_trip[I],sizeof(g_trip[I]));
+    if(!g_tripLogged[I]){
+        g_tripLogged[I]=true;
+        char line[220];snprintf(line,sizeof(line),"CDS %s = '%s' (first value)",kTripNames[I],g_trip[I]);
+        plog(line,0);
+    }
+    char buf[kTrips*200];size_t n=0;
+    for(int i=0;i<kTrips;++i)
+        if(g_trip[i][0])n+=snprintf(buf+n,sizeof(buf)-n,"%s %s\n",kTripNames[i],g_trip[i]);
+    int fd=open("/fs/ram3/nbt-aa-trip.new",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd>=0){write(fd,buf,n);close(fd);rename("/fs/ram3/nbt-aa-trip.new","/fs/ram3/nbt-aa-trip");}
+    return true;
+}
+bool (*const kTripFns[kTrips])(void*,const bmw::BasicString<unsigned short>&)={&onTrip<0>,&onTrip<1>,&onTrip<2>,
+    &onTrip<3>,&onTrip<4>,&onTrip<5>,&onTrip<6>,&onTrip<7>};
 class CdsSubscribe : public bmw::Runnable {
 public:
     bmw::PluginApp* app;
     CdsSubscribe():app(0) {}
     void run() {
         if(!app)return;
-        bmw::BasicString<char> g("driving.gear"),p("sensors.PDCStatus"),d("controls.headlights");
-        bmw::CdsDelegate dg={app,&onGear},dp={app,&onPdc},dd={app,&onHeadlights};
+        bmw::BasicString<char> g("driving.gear"),p("sensors.PDCStatus"),d("controls.headlights"),c("communication.currentCallInfo");
+        bmw::CdsDelegate dg={app,&onGear},dp={app,&onPdc},dd={app,&onHeadlights},dc={app,&onCallInfo};
         app->cdsAddPropertyChangedEventHandler(g,0,dg);
         app->cdsAddPropertyChangedEventHandler(p,0,dp);
         app->cdsAddPropertyChangedEventHandler(d,0,dd);
-        plog("CDS handlers for driving.gear, sensors.PDCStatus and controls.headlights registered",0);
+        app->cdsAddPropertyChangedEventHandler(c,0,dc);
+        for(int i=0;i<kTrips;++i){
+            bmw::BasicString<char> t(kTripNames[i]);
+            bmw::CdsDelegate dt={app,kTripFns[i]};
+            app->cdsAddPropertyChangedEventHandler(t,0,dt);
+        }
+        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo and the trip computer registered",0);
     }
 };
 CdsSubscribe g_cds;
@@ -352,7 +477,7 @@ public:
     bmw::PluginApp* app;
     bool stopping, polling, entryFocused, running;
     unsigned focusMask, visibleMask;
-    unsigned shownText; int shownMode, shownBoot; long long lastBootToggleMs; long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs;
+    unsigned shownText; int shownMode, shownBoot, shownPanel, shownPanelVis, shownDecoder, shownSize; long long lastBootToggleMs, lastPanelToggleMs, lastSizeToggleMs; long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs;
     long lastGuardReset;
     Checker checker;
     Verifier verifier;
@@ -360,7 +485,7 @@ public:
     TargetPoll target;
     HoldSlot slots[kHoldCount];
     Entry():app(0),stopping(false),polling(false),entryFocused(false),running(false),focusMask(0),visibleMask(0),
-            shownText(0),shownMode(0),shownBoot(0),lastBootToggleMs(-100000),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastGuardReset(-1000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),exitPending(false),exitDeadlineMs(0),exitRetryMs(0),exitUses(0) {
+            shownText(0),shownMode(0),shownBoot(0),shownPanel(0),shownPanelVis(-1),shownDecoder(0),shownSize(0),lastBootToggleMs(-100000),lastPanelToggleMs(-100000),lastSizeToggleMs(-100000),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastGuardReset(-1000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),exitPending(false),exitDeadlineMs(0),exitRetryMs(0),exitUses(0) {
         checker.e=this; verifier.e=this; target.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
     }
@@ -377,6 +502,7 @@ public:
         // review 2026-11-09: on every entry with Android Auto running the checker (+30 ms) and the status poll (+50 ms)
         // each sent the event, 50 ms apart and in the middle of iDrive's page transition; in the log of 2026-11-09 the
         // first ignored event was exactly such a pair. One event per second at most.
+        if(g_pdcActive){plog("hold skipped: parking assistant on");touch(kHidden);return;}
         const long long tm=now_ms();
         if(tm-lastHoldMs<1000){plog("hold skipped (one was just sent)");return;}
         lastHoldMs=tm;lastAutoHold=now_s();
@@ -409,6 +535,22 @@ public:
         }
         int boot=bootOn()?1:2;
         if(boot!=shownBoot){bmw::TextID tb(boot==1?kTxtBootOn:kTxtBootOff);app->updateModel(kBootModel,tb);shownBoot=boot;}
+        int dec=decoderHw()?1:2;
+        if(dec!=shownDecoder){bmw::TextID td(dec==1?kTxtDecoderHw:kTxtDecoderSw);app->updateModel(kDecoderModel,td);shownDecoder=dec;}
+        int panel=panelOn()?1:2;
+        if(panel!=shownPanel){bmw::TextID tp(panel==1?kTxtPanelOn:kTxtPanelOff);app->updateModel(kPanelModel,tp);shownPanel=panel;}
+        int size=panelSize()+1;
+        if(size!=shownSize){bmw::TextID tz(kTxtSizeFull+size-1);app->updateModel(kSizeModel,tz);shownSize=size;}
+        const int vis=mode==2?1:0;   // only in full width
+        if(vis!=shownPanelVis){
+            // plain statics, no thread-safe local-static guard (the plugin runs on the HMI thread only)
+            static bmw::Parcel* yes; if(!yes)yes=new bmw::Parcel(true);
+            static bmw::Parcel* no; if(!no)no=new bmw::Parcel(false);
+            app->setProperty(kPanelButton,kPropVisible,vis?*yes:*no);
+            app->setProperty(kSizeButton,kPropVisible,vis?*yes:*no);
+            shownPanelVis=vis;
+            plog("widget buttons visible",vis);
+        }
         long t=now_s();
         if(running&&entryFocused&&!holdFocused()&&t-lastAutoHold>=10){lastAutoHold=t;hold("hold (entry page, retry)");}
         app->post(this,500);
@@ -443,6 +585,57 @@ public:
         bool focused=false;p.readBool(focused);
         plog(split?"mode page split screen focus":"mode page full width focus",focused);
         if(focused&&!e->stopping){setMode(split);e->shownMode=0;e->app->post(&e->back,400);}
+        return true;
+    }
+    // page 37: switch the decoder (Software / Hardware), restart the service, back to page 10 (guards as restartService)
+    static bool decoderFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool focused=false;p.readBool(focused);
+        plog("decoder page focus",focused);
+        if(!focused||e->stopping)return true;
+        if(!g_entrySeen)plog("decoder ignored: page 10 not opened in this boot (restored state)",0);
+        else if(g_lastMode&&now_s()-g_lastMode<10)plog("decoder ignored: less than 10 s after the last restart",0);
+        else{
+            if(decoderHw())unlink(kDecoderHw); else touch(kDecoderHw);
+            plog("decoder hardware now",decoderHw()?1:0);
+            restartService(0);
+            e->holds=0;e->window=now_s();e->lastSideHoldMs=-100000;
+        }
+        e->shownDecoder=0;e->app->post(&e->back,400);
+        return true;
+    }
+    // page 36: switch "Trip computer at start", back to page 10 (as page 35)
+    static bool panelFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool focused=false;p.readBool(focused);
+        plog("trip computer page focus",focused);
+        if(!focused||e->stopping)return true;
+        const long long tm=now_ms();
+        if(!g_entrySeen)plog("trip computer ignored: page 10 not opened in this boot (restored state)",0);
+        else if(tm-e->lastPanelToggleMs<2000)plog("trip computer ignored: switched just before",0);
+        else{
+            e->lastPanelToggleMs=tm;
+            if(panelOn())unlink(kPanelAtStart); else touch(kPanelAtStart);
+            plog("trip computer at start now",panelOn()?1:0);
+        }
+        e->shownPanel=0;e->app->post(&e->back,400);
+        return true;
+    }
+    // page 38: the next widget size, back to page 10 (as page 36)
+    static bool sizeFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool focused=false;p.readBool(focused);
+        plog("widget size page focus",focused);
+        if(!focused||e->stopping)return true;
+        const long long tm=now_ms();
+        if(!g_entrySeen)plog("widget size ignored: page 10 not opened in this boot (restored state)",0);
+        else if(tm-e->lastSizeToggleMs<2000)plog("widget size ignored: switched just before",0);
+        else{
+            e->lastSizeToggleMs=tm;
+            setPanelSize((panelSize()+1)%4);
+            plog("widget size now",panelSize());
+        }
+        e->shownSize=0;e->app->post(&e->back,400);
         return true;
     }
     // page 35: switch "Start at boot", back to page 10 (not for a page the HMI restores at boot, not twice within 2 s)
@@ -501,8 +694,11 @@ public:
         e->lastFocusMs=now_ms();
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
-        if(focused&&!e->exitPending){unlink(kLeave);unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);}
-        else e->check(150);            // decide after the HMI has finished its transition (see Checker)
+        if(focused&&!e->exitPending){unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);}
+        else {
+            if(access(kHidden,F_OK)!=0)g_aaLeftMs=now_ms();   // lost the focus with the picture on screen
+            e->check(150);             // decide after the HMI has finished its transition (see Checker)
+        }
         return true;
     }
     static bool holdVisibility(void* self,const bmw::Parcel& p) {
@@ -512,6 +708,26 @@ public:
         return true;
     }
 };
+// Decoder mode at boot (car 2026-11-20): shown before about 34-40 s of uptime, nbt_decoder's window stalls for good
+// (docs/DECODER.md, Boot). Only nbt_knob's "start at boot" waited; NAV at 33.5 s brought the picture up at 34.6 s and
+// iDrive's own screen stayed. Every show request now waits until decoder.showdelay (default 40) s of uptime: the request
+// file stays and is taken by the first poll after that.
+bool showTooEarly() {
+    if(access("/fs/ram3/nbt-aa-native/decoder.mode",F_OK)!=0)return false;
+    static long minUp=-1;
+    if(minUp<0){
+        minUp=40;
+        if(FILE* d=fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.showdelay","r")){
+            long v;
+            if(fscanf(d,"%ld",&v)==1&&v>=0&&v<=300)minUp=v;
+            fclose(d);
+        }
+    }
+    if(now_s()>=minUp)return false;
+    static bool told=false;
+    if(!told){told=true;plog("show request held until this many s of uptime (decoder mode)",(int)minUp);}
+    return true;
+}
 void TargetPoll::run() {
     if(!app||!e||e->stopping){active=false;return;}
     bool running=false;
@@ -536,7 +752,36 @@ void TargetPoll::run() {
             }
         }
     }
-    if(unlink(kShowRequest)==0){
+    {   // iDrive's call screens (see kCall)
+        const long long now=now_ms();
+        const bool up=access(kCall,F_OK)==0;
+        if(up!=g_callUp){
+            g_callUp=up;
+            plog(up?"call: connection 090 up":"call: connection 090 gone",0);
+            if(up){
+                g_callStartMs=now;
+                g_callOverAa=running&&(access(kHidden,F_OK)!=0||now-g_aaLeftMs<3000);
+                if(g_callOverAa)plog("call over Android Auto: iDrive's call screens are sent back until 6 s after it",0);
+            }
+            else g_callEndMs=now;
+        }
+        if(running&&!e->holdFocused()){if(!g_lostSinceMs)g_lostSinceMs=now;}
+        else g_lostSinceMs=0;
+        if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the NAV",0);}
+        if(g_callOverAa){
+            if(g_driverLeftMs>g_callStartMs){g_callOverAa=false;g_callShowAtMs=0;plog("call screen: the driver chose iDrive",0);}
+            else if(!g_callUp&&now-g_callEndMs>6000){g_callOverAa=false;plog("call screens: over",0);}
+            else if(running&&!g_pdcActive&&g_lostSinceMs&&now-g_lostSinceMs>=1000&&now-g_callShowMs>=3000){
+                g_callShowMs=now;
+                touch(kHidden);   // the call screen is on screen; and nbt_knob must not take our NAV for NAV in Android Auto
+                unlink(kLeave);
+                touch("/fs/ram3/nbt-aa-hmi-nav");
+                g_callShowAtMs=now+250;
+                plog("call screen over Android Auto -> NAV to iDrive",0);
+            }
+        }
+    }
+    if(access(kShowRequest,F_OK)==0&&!showTooEarly()&&unlink(kShowRequest)==0){
         // NAV (car 2026-11-18): iDrive opens its navigation ~1.3 s after the key, after the show request has already
         // brought Android Auto back, and so took the screen again; with Android Auto already on screen (NAV pressed in
         // Android Auto) it always did. For 4 s the Checker takes the focus back once more.
@@ -544,7 +789,10 @@ void TargetPoll::run() {
         if(running)e->showUntilMs=now_ms()+4000;
         unlink(kLeave);                    // an iDrive key from before this request (written also while hidden)
         if(!running)plog("show request ignored: Android Auto not running",0);
-        else if(e->holdFocused())plog("show request: already on screen",0);
+        else if(e->holdFocused()){
+            if(!g_pdcActive&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
+            else plog("show request: already on screen",0);
+        }
         else e->showHold("show request");
     }
     if(e->exitPending&&now_ms()>=e->exitDeadlineMs){
@@ -571,7 +819,7 @@ void Checker::run() {
     pending=false;
     if(!e||e->stopping||!e->app||e->holdFocused())return;    // BACK only climbed one hold level: nothing to do
     readStatus(&e->running);
-    if(e->exitPending||unlink(kLeave)==0){unlink(kLeave);e->exitPending=false;plog("check: leave iDrive page");g_pdcFromAa=false;touch(kHidden);e->showUntilMs=0;e->showRetryAtMs=0;return;}
+    if(e->exitPending||unlink(kLeave)==0){unlink(kLeave);e->exitPending=false;plog("check: leave iDrive page");g_driverLeftMs=now_ms();g_pdcFromAa=false;touch(kHidden);e->showUntilMs=0;e->showRetryAtMs=0;return;}
     {   // BACK guard (nbt_knob): its tilt right moved the focus into the split screen; the driver's BACK release brings it
         // back. Wait for that instead of sending a hold event (up to 1.5 s after the guard).
         struct stat st;
@@ -733,6 +981,15 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kEntryState,kFocus,onEntry);
     entry.back.app=app;entry.shownMode=0;
     entry.target.app=app;entry.target.e=&entry;entry.target.active=false;entry.target.target=kEntryState;
+    bmw::ActionDelegate onDecoder={&entry,&Entry::decoderFocus};
+    app->addHandler(kDecoderState,kFocus,onDecoder);
+    entry.shownDecoder=0;
+    bmw::ActionDelegate onPanel={&entry,&Entry::panelFocus};
+    app->addHandler(kPanelState,kFocus,onPanel);
+    entry.shownPanel=0;entry.shownPanelVis=-1;
+    bmw::ActionDelegate onSize={&entry,&Entry::sizeFocus};
+    app->addHandler(kSizeState,kFocus,onSize);
+    entry.shownSize=0;
     bmw::ActionDelegate on169={&entry,&Entry::mode169Focus};
     bmw::ActionDelegate onWide={&entry,&Entry::modeWideFocus};
     app->addHandler(kMode169State,kFocus,on169);

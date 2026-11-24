@@ -30,7 +30,7 @@ The plugin starts with iDrive, can bring Android Auto to the front from anywhere
 | Menu entry | Leads straight to the picture while a session runs |
 | Early start | The plugin calls `PluginApp::start()` itself when iDrive loads it, so its timers run before the page is first opened |
 | Show request | Any program creates `/fs/ram3/nbt-aa-show`; within 250 ms the plugin brings Android Auto to the front |
-| Parking assistant | Reads iDrive car data `sensors.PDCStatus` (1 = on, 2 = off); Android Auto comes back when it closes, if it was on screen before |
+| Parking assistant | Reads iDrive car data `sensors.PDCStatus` (1 = on, 2 = off). While it is on, Android Auto's window is hidden and the hold page does not take the screen back. When it closes and Android Auto was on screen before, `nbt_knob` sends the controller's NAV key (`/fs/ram3/nbt-aa-hmi-nav`), which brings Android Auto back. The controller's keys go from 3002 to the HMI's address (2021 in this car); before the driver has pressed a controller key, `nbt_knob` takes that address from the controller's periodic `E5/0F C06`. iDrive drops the first controller message after its start and any with counter `ff`, so while the controller is silent one `ff` message goes first. |
 | BACK fallback | If iDrive's BACK still leaves the page, one focus event brings Android Auto back (1 per s, 10 per minute) |
 | Hold screen | One inert hold screen instead of 8 nested ones |
 | Focus event limit | iDrive performs each focus event of an app at most 11 times per HMI start (HmiMain3D `CFocusEvent::perform`, "FocusEvent counter > 10"), which made it ignore the hold events until a reboot. The page XML has a pool of 500 focus events (200–699, all to the hold screen, about 5000 refocuses per boot); the plugin uses each 10 times, then the next |
@@ -68,6 +68,33 @@ phone only on `f6`. iDrive's AUX stays factory. Prompts
 while another source plays (radio, Bluetooth, AUX, none) go into `input_stereo_3` instead, and `nbt_knob` builds
 connection **`b8`** (the browser, interrupting) for them: the main source is muted while the prompt plays, then `b8` is
 removed 0.8 s after it (like traffic news). Flag file `prompts-off`: prompts only on Android Auto's source.
+Both inputs are written in 4096-byte packages (21 ms, three queued) by writer threads at priority 21 (`NBT_A2I_PRIO`); the writer sleeps until a package is due instead of
+polling every millisecond (1024-byte packages are the fallback; env `NBT_A2I_BUF`, `NBT_A2I_PACKAGES`).
+
+**Car microphone (2026-11-20, not yet car-tested here):** when the phone opens the microphone (Google Assistant,
+voice search; channel 14, already offered by the NBT-AAD service discovery), `aa_mic` captures from the car's audio
+manager through the A2I client: endpoint `/output_multich_0`, 22050 Hz, 4 channels, 16-bit. Channels 0 and 1 are
+averaged, interpolated to 16 kHz mono, amplified x4 (`NBT_MIC_GAIN` 1..16) and sent in 16 ms chunks until the phone
+closes the microphone. No echo cancellation (the phone turns its own sound down while the Assistant listens).
+`NBT_MIC=0` turns it off; `NBT_MIC_ENDPOINT` / `NBT_MIC_RATE` / `NBT_MIC_CHANNELS` select another endpoint. Each
+capture ends with an `AA_MIC ... closed` line in the session log with the level (peak and RMS), so silence can be told
+from speech. A long press (0.75 s or more) of the steering-wheel voice button starts the Assistant while Android Auto
+is on screen (`nbt_knob`, NBT-AAD's code, sends the phone key 84 on release; `native_service` sets
+`NBT_PTT_ASSISTANT=1`, `=0` leaves the button to iDrive). A short press stays with BMW's voice control.
+From the phone's voice session start to its end (the session marks it with `/fs/ram3/nbt-aa-voice`, patch
+`nbt-aad-aa_session-voice-session`), while another source plays (radio, Bluetooth, ...), `nbt_knob` builds connection
+`b8` as for a prompt: that source is muted while the Assistant listens, thinks and answers, however long that takes.
+A short press (BMW's voice control) while Android Auto's source plays and the phone plays pauses the phone; it plays
+again when Android Auto's source, muted by the dialog (state `04` in the 100E table), plays again, or after 4 s if the
+dialog never muted it. Leaving Android Auto's source in between drops the resume.
+A call made or answered in iDrive (connection `090` in the 100E table, `093` presumably for a second phone) pauses the
+phone if it plays on Android Auto's source; it plays again once the table has had no call connection (nor another
+interrupting one) for 2 s, so ringing and picking up count as one call (`NBT_CALL_PAUSE=0` off).
+iDrive's call screens: a call (connection `090`, `nbt_knob` marks it with `/fs/ram3/nbt-aa-call`) that starts while
+Android Auto is on screen, or left it less than 3 s before, is over Android Auto until 6 s after it ends. Meanwhile our
+page losing the focus for 1 s is one of iDrive's call screens; iDrive ignores our focus events while it is up, so
+`nbt_knob` sends one NAV to iDrive (as the driver's NAV, which worked) and the show request follows (at most every
+3 s). An iDrive key leaves iDrive on screen for the rest of the call.
 
 | Function | How |
 | --- | --- |
@@ -105,6 +132,18 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 - **Hardware decoding (opt-in):** the flag file `/var/opt/hmi/data/rw/NbtAndroidAutoRT/hwdecode` makes the decoder use
   `NmeCmdLine -wd 1` instead of software decoding, from the next session on. Off by default: on 2026-11-10 it gave
   seconds of delay.
+
+- **Video flow control:** the phone's video frames are acknowledged only once they are written to the decoder FIFO or
+  dropped, so the phone stays at most its window of 10 frames ahead of the decoder instead of filling the queue
+  (`patches/nbt-aad-aa_session-video-acks.patch`; a frame not taken within `NBT_AA_VIDEO_ACK_FORCE_MS`, default 1500, is
+  acked anyway; `NBT_AA_VIDEO_ACKS=0` = ack on arrival as before).
+- **Decoder mode (default):** `nbt_decoder` decodes the picture with FFmpeg 2.8 (H.264 only, with its SIMD assembly)
+  and shows it through the car's own video library in iDrive's EARLYVIDEO window, instead of fifo_http + Cinemo +
+  nbt_hwvideo (Cinemo needs ~45 % CPU for ~28 fps; with the USB sound it fell behind and the picture lagged). Used
+  whenever `nbt_decoder` is installed; `decoder.off` = the old path. Full width, or with `split800` 1:1 in an 800x480
+  window. 60 fps by default: asked from the phone (`NBT_VID_FPS`, core patch `nbt-aad-sdr_builder-video-fps.patch`)
+  and set for the car's stream; `decoder.30fps` = 30. Car: ~7 ms decode, ~13 ms upload per picture. Details, settings, the car's video interface and the FFmpeg build:
+  [DECODER.md](DECODER.md).
 
 ## Build, tools
 
