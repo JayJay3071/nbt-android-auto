@@ -410,8 +410,9 @@ struct LiveQueue {
     bool stop, dropping, paused, need_idr, condition_ready;
     std::vector<uint8_t> recovery_config;
     unsigned dropped, drops;                 // dropped frames, number of drop runs
+    unsigned written;                        // access units fully written to the decoder FIFO
     LiveQueue() : bytes(0), stop(false), dropping(false), paused(false), need_idr(false), condition_ready(false),
-                  dropped(0), drops(0)
+                  dropped(0), drops(0), written(0)
     {
         pthread_mutex_init(&m, 0);
         pthread_condattr_t attr;
@@ -1088,6 +1089,11 @@ void* live_writer(void* v)
         }
         if (frame)
             video_consumed(c, 1);   // in the decoder FIFO (or abandoned): the phone may send the next one
+        if (off == item.size()) {
+            pthread_mutex_lock(&q.m);
+            ++q.written;
+            pthread_mutex_unlock(&q.m);
+        }
         if (off == item.size() && phase == 2) {
             phase = 0;
             if (!video_writer_status(c, generation, "running"))
@@ -1398,6 +1404,11 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
     unsigned stall_frames = 0;
     long long stall_since = now_ms(), next_stall_check = 0;
     bool stall_reported = false;
+    // AA_VIDEO_RATE every 5 s: phone fps vs fps handed to the decoder, to check what NBT_VID_FPS=60 really gives
+    const char* fps_env = getenv("NBT_VID_FPS");
+    const unsigned requested_fps = fps_env && !strcmp(fps_env, "60") ? 60 : 30;
+    unsigned rate_received = 0, rate_written = 0, rate_dropped = 0;
+    long long rate_since = now_ms();
 
     // ---- main loop: socket pair -> USB, controller FIFO -> session, focus and shutdown handling ----
     while (start >= 0 && session.isActive()) {
@@ -1449,6 +1460,25 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
                 printf("AA_STALL no video frame for 15 s while the page is on screen (frames %u)\n", f);
                 report_stall(&c, snapshot, context, "/fs/ram3/nbt-aa-native/stall");
             }
+        }
+        if (c.live && !bye_until && now_ms() - rate_since >= 5000) {
+            const long long tm = now_ms();
+            pthread_mutex_lock(&c.mutex);
+            const unsigned received = c.received;
+            pthread_mutex_unlock(&c.mutex);
+            pthread_mutex_lock(&c.queue.m);
+            const unsigned written = c.queue.written, dropped = c.queue.dropped;
+            const size_t queued = c.queue.bytes;
+            pthread_mutex_unlock(&c.queue.m);
+            const double s = (tm - rate_since) / 1000.0;
+            if (received != rate_received)
+                printf("AA_VIDEO_RATE requested=%u phone=%.1f fps decoder=%.1f fps dropped=%u queue=%u bytes\n",
+                       requested_fps, (received - rate_received) / s, (written - rate_written) / s,
+                       dropped - rate_dropped, (unsigned)queued);
+            rate_received = received;
+            rate_written = written;
+            rate_dropped = dropped;
+            rate_since = tm;
         }
         if (c.live && !bye_until && now_ms() >= next_night_check) {
             next_night_check = now_ms() + 1000;
