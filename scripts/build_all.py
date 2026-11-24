@@ -3,7 +3,9 @@
 What it does:
   1. checks the NBT-AAD checkout (must match NBT_AAD_REVISION, unmodified)
   2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in .local/), applies the legacy-UTCTime patch and the
-     QNX configuration
+     QNX configuration; clones FFmpeg n2.8.22 once into .local/ for nbt_decoder (files SHA-256 checked, see
+     scripts/ffmpeg_qnx.py) and assembles its assembly with yasm 1.3.0 (downloaded once on Windows); clones lwIP
+     2.2.1 and Monocypher 4.0.2 once into .local/ for nbt_carplay (commits checked, see scripts/carplay_deps.py)
   3. prepares the NBT-AAD core: upstream milestone-7 + scripts/aa_session_overlay.py + patches/*.patch + our
      Mbed TLS crypto backend (src/android_auto/aa_cryptor_mbedtls.cpp)
   4. sends everything plus src/ and scripts/build-qnx.sh to the VM and runs the build there
@@ -34,7 +36,10 @@ from pathlib import Path
 
 from aa_session_overlay import harden_session
 from abi_provenance import capture_inputs, write_inputs
+from carplay_deps import add_carplay_deps
+from ffmpeg_qnx import add_ffmpeg
 from mbedtls_legacy_time import patch_x509
+from mbedtls_empty_name import patch_x509_empty_name
 
 ROOT = Path(__file__).resolve().parents[1]
 NBT_AAD_REVISION = "cd1d9f87e330f90109068d8ccc3f7fd61f945d89"
@@ -48,7 +53,8 @@ MBEDTLS_DISABLED = ["MBEDTLS_AESNI_C", "MBEDTLS_HAVE_ASM", "MBEDTLS_PADLOCK_C"]
 PROGRAMS = {"nbt_android_auto": "rt", "native_service": "rt", "decode_runner": "rt", "fifo_http": "rt",
             "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt", "audioconn": "rt",
             "libNbtAndroidAuto.so": "plugin", "nbt_reset": "rt", "nbt_key": "test",
-            "nbt_a2i_beep": "test"}
+            "nbt_a2i_beep": "test", "nbt_decoder": "rt", "nbt_carplay_probe": "test",
+            "nbt_carplay": "rt"}
 
 
 def git(*args, cwd=None):
@@ -92,7 +98,7 @@ def add_mbedtls(archive):
                 continue
             data = source.extractfile(item).read()
             if item.name == top + "/library/x509.c":
-                data = patch_x509(data.decode()).encode()
+                data = patch_x509_empty_name(patch_x509(data.decode())).encode()
             if item.name.endswith("/include/mbedtls/mbedtls_config.h"):
                 config = data.decode()
                 for option in MBEDTLS_DISABLED:
@@ -159,7 +165,7 @@ def hmi_stub_sources(contract):
 
 
 def add_repo_sources(archive):
-    for folder in ("src/android_auto", "src/idrive"):
+    for folder in ("src/android_auto", "src/idrive", "src/carplay"):
         for path in sorted((ROOT / folder).rglob("*")):
             if folder == "src/idrive" and path.relative_to(ROOT / folder).parts[:1] == ("hmi-stubs",):
                 continue
@@ -278,6 +284,14 @@ def main():
     add_mbedtls(archive)
     add_nbt_aad(archive, args.nbt_aad.resolve())
     add_repo_sources(archive)
+    try:
+        add_ffmpeg(archive)   # FFmpeg for nbt_decoder; without it the other programs are still built
+    except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        print("FFmpeg not available, nbt_decoder is skipped:", error)
+    try:
+        add_carplay_deps(archive)   # lwIP and Monocypher for nbt_carplay; without them it is skipped
+    except (OSError, subprocess.CalledProcessError, SystemExit) as error:
+        print("lwIP / Monocypher not available, nbt_carplay is skipped:", error)
     if args.compare:
         add_expected(archive, args.compare.resolve())
     archive.close()

@@ -81,10 +81,21 @@ def main():
     parser.add_argument('--built', type=Path,
                         help='output folder of scripts/build_all.py (default: newest build/qnx-build-*)')
     parser.add_argument('--pem-dir', type=Path, default=OUT / 'rt', help='folder with cert.pem, key.pem, ca.pem')
+    parser.add_argument('--decoder', type=Path,
+                        help='nbt_decoder to include (decoder mode). Default: the one --built has '
+                             '(src/android_auto/decoder/nbt_decoder.c)')
     args = parser.parse_args()
     version = args.version
     built = args.built.resolve() if args.built else latest_build().resolve()
     files = built_files(built, args.pem_dir.resolve())
+    decoder = args.decoder or built / 'programs' / 'nbt_decoder'
+    if decoder.is_file():
+        files.append((decoder, 'rt/nbt_decoder', RT + '/nbt_decoder', '700'))
+        print('including', decoder, '(decoder mode, used unless decoder.off is on the car)')
+    carplay = built / 'programs' / 'nbt_carplay'
+    if carplay.is_file():
+        files.append((carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700'))
+        print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
     try:
         provenance = json.loads((built / 'build-provenance.json').read_text(encoding='utf-8'))
         data_by_name = {name: source.read_bytes() for source, name, _, _ in files}

@@ -31,6 +31,8 @@ from build_all import (MBEDTLS_SHA256, NBT_AAD_REVISION, PROGRAMS, ROOT, Archive
 OPEN_PROGRAMS = ("nbt_android_auto", "native_service", "decode_runner", "fifo_http", "accessory_window", "nbt_knob",
                  "nbt_hwvideo", "nbt_cluster", "audioconn", "nbt_key", "nbt_a2i_beep", "nbt_reset",
                  "libNbtAndroidAuto.so")
+# opt-in only (--programs): nbt_decoder needs FFmpeg prepared with yasm 1.3.0 on the host (scripts/ffmpeg_qnx.py)
+OPTIONAL_PROGRAMS = ("nbt_decoder",)
 HMI_LIBRARIES = ("libAppFramework.A.so", "libCoreFramework.A.so")
 
 
@@ -40,7 +42,7 @@ def select_programs(value):
     names = value.split()
     if not names:
         raise SystemExit("--programs must name at least one program")
-    unknown = set(names) - set(OPEN_PROGRAMS)
+    unknown = set(names) - set(OPEN_PROGRAMS) - set(OPTIONAL_PROGRAMS)
     if unknown:
         raise SystemExit("Unknown open-build program(s): " + ", ".join(sorted(unknown)))
     return tuple(dict.fromkeys(names))
@@ -105,6 +107,9 @@ def main():
     add_mbedtls(archive)
     add_nbt_aad(archive, args.nbt_aad.resolve())
     add_repo_sources(archive)
+    if "nbt_decoder" in selected:
+        from ffmpeg_qnx import add_ffmpeg
+        add_ffmpeg(archive)
     archive.close()
     with tarfile.open(archive_path) as tar:
         tar.extractall(work)

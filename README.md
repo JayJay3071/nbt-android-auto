@@ -14,14 +14,24 @@ No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
 
 ## What works
 
-- **Video:** 800×480 through the stock video path, with full-width and 16:9 picture modes.
-- **Controls:** turn, tilt and press the iDrive controller to navigate; BACK goes back. NAV brings Android Auto
-  forward and, when already open, switches to its audio or toggles playback.
-- **Audio:** USB audio uses the `f6` source by default. Calls and the microphone still use Bluetooth.
+- **Video:** with `nbt_decoder` installed (the default), the picture is decoded with FFmpeg and shown through the
+  car's own video path: the phone draws for the 1280×480 display, shown 1:1, up to 60 fps. CPU or the car's hardware
+  decoder (iDrive setting). Without it, 800×480 through the stock Cinemo path with full-width and 16:9 modes. See
+  [docs/DECODER.md](docs/DECODER.md).
+- **Controls:** turn, tilt and press the iDrive controller to navigate; BACK goes back. NAV short press brings Android
+  Auto forward and, when already open, switches to its audio or toggles playback.
+- **Audio:** USB audio uses the `f6` source by default. Navigation prompts and Assistant answers play over the radio,
+  which carries on afterwards. A call in iDrive pauses the phone's music and resumes it afterwards.
+- **Car microphone:** Google Assistant hears the car's microphones (`NBT_MIC=0` turns it off). Long press of the
+  steering-wheel voice button starts the Assistant; a short press stays with BMW voice control.
 - **Navigation:** a compatible 6WB cluster can show Google Maps guidance, including arrows, distance and street names.
   BMW navigation takes priority. Lane display has not yet been confirmed with a real phone.
-- **iDrive menu:** **Multimedia → Android Auto** shows status, opens the session and offers a service restart.
-  An optional setting brings Android Auto forward at boot.
+- **Trip computer widget** (decoder mode): a small box over the picture with trip and car data.
+- **CarPlay (experimental):** an iPhone plugged in uses `nbt_carplay` with the car's own Apple authentication chip.
+  See [docs/CARPLAY.md](docs/CARPLAY.md).
+- **iDrive menu:** **Multimedia → CarPlay / Android Auto** shows status, opens the session, picture, decoder and widget
+  settings, and offers service and system restart. An optional setting brings Android Auto forward at boot.
+- **Recovers by itself:** unplug and replug, ignition off and on, service restarts.
 
 The controller has noticeable video-buffer delay. Its bridge cannot stop iDrive from receiving the same events, so
 right tilts can also affect the factory split screen. For an uninterrupted picture, turn off the factory split screen
@@ -29,7 +39,7 @@ in iDrive's OPTION menu and select **Full width** on the Android Auto page.
 
 The optional browser audio route and source switching still need vehicle testing. USB audio failures can cause the
 next session to fall back to Bluetooth. Software volume on `f6` may be attenuated again by the car; see
-[configuration](#configuration-and-diagnostics). The experimental wired microphone and coding viewer are not included.
+[configuration](#configuration-and-diagnostics). Phone calls still go over Bluetooth.
 
 ## Requirements
 
@@ -107,6 +117,10 @@ changing them, unless noted otherwise.
 | `aa-audio` | Use the browser USB audio route instead of `f6`. |
 | `bt-audio` | Use Bluetooth audio instead of USB. |
 | `aa-volume-off` | Disable software media-volume adjustment. |
+| `decoder.off` | Use the old Cinemo picture path instead of `nbt_decoder`. |
+| `decoder.30fps` | Ask the phone for 30 fps in decoder mode (default 60). |
+| `decoder.800` | Decoder mode: 800×480 stretched instead of the sharp 1280×480 picture. |
+| `carplay.off` | Leave iPhones alone. |
 | `prompts-off` | Disable prompts over other car audio sources. |
 | `tls-allow-date-errors` | Allow expired or not-yet-valid phone certificates; other certificate checks remain enforced. |
 | `incident-logging` | Enable bounded persistent incident snapshots and event logs. |
@@ -124,7 +138,8 @@ Vehicle binaries are built in a QNX 6.5.0 VM. Start with [development](docs/DEVE
 [build and debug commands](docs/WORKFLOW.md), and [contributing](CONTRIBUTING.md). The
 [open toolchain](toolchain/README.md) is experimental and not the supported vehicle deployment path.
 
-Technical notes: [video](docs/HW-VIDEO-PATH.md), [cluster](docs/CLUSTER-HUDTERMINAL.md),
+Technical notes: [video](docs/HW-VIDEO-PATH.md), [decoder](docs/DECODER.md), [CarPlay](docs/CARPLAY.md),
+[cluster](docs/CLUSTER-HUDTERMINAL.md),
 [Android Auto](docs/ANDROID-AUTO.md), [audio](docs/AA-AUDIO-PLAN.md), and
 [fork changes](docs/FORK-CHANGES.md). Past experiments are in [experiments/](experiments/) and
 [docs/history/](docs/history/).
@@ -134,10 +149,12 @@ Technical notes: [video](docs/HW-VIDEO-PATH.md), [cluster](docs/CLUSTER-HUDTERMI
 This fork brings together the original [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto)
 and the [valinet](https://github.com/valinet/nbt-android-auto) and
 [adityadroid](https://github.com/adityadroid/nbt-android-auto) forks. Parts of the Android Auto core and controller
-code come from [NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) by nanaisu.
+code come from [NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) by nanaisu. The CarPlay USB route follows
+[xcertplay](https://github.com/shilapi/xcertplay).
 
-Licensed under [PolyForm Noncommercial 1.0.0](LICENSE): noncommercial use only. Third-party notices are in
-[NOTICE.md](NOTICE.md).
+Licensed under [PolyForm Noncommercial 1.0.0](LICENSE): noncommercial use only. CarPlay (`nbt_carplay`), the decoder
+(`nbt_decoder`) and the other files listed in [NOTICE.md](NOTICE.md#gplv3-parts) are licensed under the
+[GNU GPL version 3](LICENSE-GPL-3.0.txt). Third-party notices are in [NOTICE.md](NOTICE.md).
 
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 

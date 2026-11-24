@@ -18,6 +18,7 @@
 #include "aa_session.hpp"
 #include "aa_media_out.hpp"
 #include "video_recovery.h"
+#include "aa_mic.hpp"
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/select.h>
@@ -404,6 +405,7 @@ struct LiveQueue {
     pthread_mutex_t m;
     pthread_cond_t cv;
     std::deque<std::vector<uint8_t> > items; // H.264 access units
+    std::deque<bool> frame;                  // per item: a video frame (true) or codec config (video flow control)
     size_t bytes;                            // total size of items
     bool stop, dropping, paused, need_idr, condition_ready;
     std::vector<uint8_t> recovery_config;
@@ -453,12 +455,17 @@ struct Capture {
     const char* video_status;
     std::string live_fifo;
     LiveQueue queue;
+    // Video flow control (2026-11-19, AASession::setDeferredVideoAcks): each video frame is reported once it was written
+    // into the decoder FIFO or dropped, and only then acked to the phone; so the phone can be at most its video window
+    // (10 frames) ahead of the decoder. NBT_AA_VIDEO_ACKS=0: acked on arrival as before.
+    nbt::AASession* session;
+    bool vacks;
     Capture() : socket(-1), data(-1), index(-1), error(0), stop_reader(false), reader_error(0),
                 read_size(NBT_CAPTURE_MAX_TRANSFER), bytes(0), frames(0), configs(0), frame_limit(300), received(0),
                 max_usb_in_ms(0), max_usb_to_socket_ms(0), max_usb_out_ms(0),
                 usb_in_started(-1), usb_to_socket_started(-1), usb_out_started(-1),
                 live(false), native_focus_pending(false), video_control(NBT_VIDEO_CONTROL),
-                video_status(NBT_VIDEO_STATUS)
+                video_status(NBT_VIDEO_STATUS), session(0), vacks(false)
     {
         pthread_mutex_init(&mutex, 0);
     }
@@ -476,6 +483,13 @@ bool has_nal(const uint8_t* p, size_t n, unsigned type)
 
 bool has_idr(const uint8_t* p, size_t n) { return has_nal(p, n, 5); }
 
+// video flow control: frames handed to the decoder or dropped (any thread)
+void video_consumed(Capture* c, unsigned frames)
+{
+    if (frames && c->vacks && c->session)
+        c->session->postVideoConsumed(frames);
+}
+
 // session thread: never blocks on the decoder
 void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
 {
@@ -489,11 +503,18 @@ void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
     if (q.paused || (q.need_idr && (config || !has_idr(p, n) || q.recovery_config.empty()))) {
         ++q.dropped;
         pthread_mutex_unlock(&q.m);
+        if (!config)
+            video_consumed(c, 1);
         return;
     }
+    unsigned gone = 0; // queued frames thrown away below
     const bool recovering = q.need_idr;
     if (recovering) {
+        for (size_t i = 0; i < q.frame.size(); ++i)
+            if (q.frame[i])
+                ++gone;
         q.items.clear();
+        q.frame.clear();
         q.bytes = 0;
         q.need_idr = false;
         q.dropping = false;
@@ -514,6 +535,7 @@ void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
     if (q.dropping && !restart) {
         ++q.dropped;
         pthread_mutex_unlock(&q.m);
+        video_consumed(c, gone + 1);
         return;
     }
     if (over_budget) {
@@ -522,19 +544,24 @@ void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
             ++q.drops;
             ++q.dropped;
             pthread_mutex_unlock(&q.m);
+            video_consumed(c, gone + 1);
             return;
         }
         // a fresh IDR/config does not fit: throw away the old backlog, the decoder restarts on this picture
         while (!q.items.empty() && q.bytes + padded_size > kLiveBudget) {
             q.bytes -= q.items.front().size();
             q.items.pop_front();
+            if (q.frame.front())
+                ++gone;
+            q.frame.pop_front();
             ++q.dropped;
         }
     }
     q.dropping = false;
     q.items.push_back(std::vector<uint8_t>());
+    q.frame.push_back(!config);
     std::vector<uint8_t>& v = q.items.back();
-    v.reserve(padded_size + (recovering ? q.recovery_config.size() : 0));
+    v.reserve(padded_size + 6 + (recovering ? q.recovery_config.size() : 0));
     if (recovering)
         v.insert(v.end(), q.recovery_config.begin(), q.recovery_config.end());
     v.insert(v.end(), p, p + n);
@@ -545,9 +572,17 @@ void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
         v.insert(v.end(), fill, (uint8_t)0xff);
         v.push_back(0x80); // rbsp trailing bits
     }
+    // End of the picture (2026-11-19): the decoder only knows a NAL unit, and so a picture, is complete when the next
+    // start code arrives, i.e. with the phone's NEXT frame. An access unit delimiter (type 9) after each frame starts the
+    // next access unit at once; nbt_decoder decodes the picture as soon as it sees it.
+    if (!config) {
+        static const uint8_t aud[6] = {0, 0, 0, 1, 0x09, 0xf0};
+        v.insert(v.end(), aud, aud + 6);
+    }
     q.bytes += v.size();
     pthread_cond_signal(&q.cv);
     pthread_mutex_unlock(&q.m);
+    video_consumed(c, gone);
 }
 
 long long now_ms();
@@ -585,11 +620,15 @@ bool write_all(int fd, const unsigned char* p, size_t n)
 void save(Capture* c, const uint8_t* p, size_t n, uint64_t pts, bool config)
 {
     pthread_mutex_lock(&c->mutex);
+    if (c->live && !config && (c->error || c->frames >= c->frame_limit))
+        video_consumed(c, 1);   // not taken: must not hold the phone's video window
     if (!c->error && c->frames < c->frame_limit) {
         const bool annexb = n >= 4 && p[0] == 0 && p[1] == 0 && (p[2] == 1 || (p[2] == 0 && p[3] == 1));
-        if (!annexb || n > 2 * 1024 * 1024 || (!c->live && n > 8 * 1024 * 1024 - c->bytes))
+        if (!annexb || n > 2 * 1024 * 1024 || (!c->live && n > 8 * 1024 * 1024 - c->bytes)) {
             c->error = 1;
-        else {
+            if (c->live && !config)
+                video_consumed(c, 1);   // refused: must not hold the phone's video window
+        } else {
             bool accepted = true;
             if (!config)
                 ++c->received;
@@ -850,6 +889,7 @@ void* reader(void* v)
 {
     Capture* c = (Capture*)v;
     unsigned char b[NBT_CAPTURE_MAX_TRANSFER];
+    long long last = 0;   // the phone pings once a second: a longer pause is a stall (logged, this thread only)
     while (!reader_stopping(c)) {
         unsigned n = c->read_size;
         bridge_begin(c, c->usb_in_started);
@@ -862,6 +902,10 @@ void* reader(void* v)
         if (!n)
             usleep(1000);
         else {
+            const long long t = now_ms();
+            if (last && t - last >= 1500)
+                printf("AA_USB_PAUSE %lld ms without data from the phone, then %u bytes\n", t - last, n);
+            last = t;
             bridge_begin(c, c->usb_to_socket_started);
             const bool written = write_session_socket(c, b, n);
             bridge_end(c, c->max_usb_to_socket_ms, c->usb_to_socket_started);
@@ -892,9 +936,15 @@ void pause_live_writer(Capture* c)
     pthread_mutex_lock(&c->queue.m);
     c->queue.paused = true;
     c->queue.need_idr = false;
+    unsigned gone = 0;
+    for (size_t i = 0; i < c->queue.frame.size(); ++i)
+        if (c->queue.frame[i])
+            ++gone;
     c->queue.items.clear();
+    c->queue.frame.clear();
     c->queue.bytes = 0;
     pthread_mutex_unlock(&c->queue.m);
+    video_consumed(c, gone);
 }
 
 bool video_writer_status(Capture* c, unsigned generation, const char* state)
@@ -991,6 +1041,8 @@ void* live_writer(void* v)
         std::vector<uint8_t> item;
         item.swap(q.items.front());
         q.items.pop_front();
+        const bool frame = q.frame.front();
+        q.frame.pop_front();
         q.bytes -= item.size();
         pthread_mutex_unlock(&q.m);
         size_t off = 0;
@@ -1034,6 +1086,8 @@ void* live_writer(void* v)
             pthread_mutex_unlock(&c->mutex);
             return 0;
         }
+        if (frame)
+            video_consumed(c, 1);   // in the decoder FIFO (or abandoned): the phone may send the next one
         if (off == item.size() && phase == 2) {
             phase = 0;
             if (!video_writer_status(c, generation, "running"))
@@ -1223,6 +1277,10 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
     session.setCodecConfigCallback(config, &c);
     bool media_audio_started = false;
     if (c.live) {
+        const char* va = getenv("NBT_AA_VIDEO_ACKS");
+        c.session = &session;
+        c.vacks = !(va && !strcmp(va, "0"));
+        session.setDeferredVideoAcks(c.vacks);
         session.setNavStatusCallback(nav_status, 0);
         session.setMediaStatusCallback(media_status, 0);
         unlink("/fs/ram3/nbt-aa-native/nav.state");
@@ -1251,6 +1309,9 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
                 else perror("AA_MEDIA_OUT cannot record output failure");
             }
         }
+        // car microphone to the phone while it asks for it (Google Assistant, voice search), aa_mic.hpp
+        unlink("/fs/ram3/nbt-aa-voice");   // the voice session flag (session patch voice-session): none yet
+        nbt::mic::start(session);
     }
     const char* configured_media_out = getenv("NBT_AA_MEDIA_OUT");
     const bool audio = media_audio_started ||
@@ -1491,6 +1552,8 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
     if (cancel)
         cancel(context, clean_shutdown);
     nbt::mediaout::stop();   // before the session: its writer reports consumed audio to the session
+    nbt::mic::stop();        // before the session: the capture sends to it
+    unlink("/fs/ram3/nbt-aa-voice");   // a voice session the phone did not end
     session.stop();
     aa_audio::shutdown(); // after the session thread ended: no more frames come in
     if (c.live) {
