@@ -89,6 +89,7 @@ The logs live in RAM (`/fs/ram3`): a reboot clears them, so read them before reb
 | Controller, steering wheel, audio source | `car "tail -30 /fs/ram3/nbt-aa-native/knob.log"` |
 | Session logs, newest first | `car "ls -lt /fs/ram3/nbt-aa-native/capture-*.log"` |
 | How sessions ended | `car "grep -h -e AA_USB -e 'No data' -e 'closed socket' /fs/ram3/nbt-aa-native/capture-*.log"` |
+| Video rate every 5 s (phone fps, fps to the decoder, drops, queue) | `car "grep -h AA_VIDEO_RATE /fs/ram3/nbt-aa-native/capture-*.log \| tail -20"` |
 | System log | `car "sloginfo \| tail -40"` |
 
 ## CPU load

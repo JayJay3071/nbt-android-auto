@@ -8,6 +8,8 @@ The pre-merge browser audio route and A2I output were tested on a BMW F07 (2014,
 with Valinet's fork passed a limited parked check after a USB cable swap. It is not fully vehicle-validated or part of
 a released installer payload.
 
+- **Video rate log:** the session log prints `AA_VIDEO_RATE` every 5 s (phone fps, fps handed to the decoder, drops,
+  queue size), to check 60 fps on the car.
 - **Android Auto sound over USB, no Bluetooth needed** for music, navigation voice and system sounds. The original
   NBT has no `libasound`, so the NBT-AAD browser-audio mixer now writes to the A2I endpoint `input_stereo_3`
   (`src/android_auto/audio_a2i`). The new `audioconn` (`nbt_audioconn`) asks the audio ConnectionMaster
