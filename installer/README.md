@@ -25,7 +25,8 @@ Das Freischalten verändert die Konfiguration des Geräts. Wie alles hier geschi
    - Windows: `NBT-AndroidAuto-Installer.exe`
    - macOS: `NBT-AndroidAuto-Installer.app`. Beim ersten Start mit Rechtsklick → Öffnen, weil die App nicht signiert ist.
 3. IP-Adresse und Passwort eingeben, dann **Installieren / Aktualisieren** klicken.
-4. Das iDrive neu starten.
+4. Das NBT neu starten: die Frage des Installers mit Ja beantworten oder im Installer **NBT neu starten** klicken
+   (neu in 2026.11.28, noch nicht am Auto getestet). Ohne Neustart erscheint der Menüeintrag nicht.
 5. Telefon per USB anstecken und **Multimedia → Android Auto / CarPlay** wählen. Ein iPhone fragt beim ersten Mal
    „Diesem Computer vertrauen?“.
 6. Für den Ton das Telefon zusätzlich per Bluetooth mit dem Auto verbinden (siehe unten). Die Reihenfolge ist egal.
@@ -74,7 +75,9 @@ Es empfiehlt sich, in iDrive den Split-Screen auszuschalten (OPTION → Split-Sc
 Display.
 
 **Deinstallieren** entfernt genau die beiden installierten Ordner. **Diagnose-Logs speichern** lädt die Protokolle als
-ZIP herunter, z. B. für Fehlermeldungen.
+ZIP herunter, z. B. für Fehlermeldungen. Seit 2026.11.28 stehen darin auch die Software-Version und die Uhr des NBT
+(`versions.txt`). **NBT neu starten** schickt nach einer Rückfrage denselben Neustart wie der Knopf auf der Seite; das
+Paket muss dafür installiert sein.
 
 ## Was auf das NBT geschrieben wird
 

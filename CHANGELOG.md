@@ -2,6 +2,21 @@
 
 Versions are named after the build date of the installer payload.
 
+## 2026.11.28 (pre-release)
+
+Only the installer changed; the programs for the head unit are the ones of 2026.11.26, unchanged. The two additions
+were tested on the PC against a simulated head unit and have not run on a car.
+
+- **Installer: "Restart NBT" button.** After a confirmation it restarts the head unit the way the page's *Restart NBT*
+  does: `nbt_reset` from the package sends the diagnostic reset through the car's gateway (address from the Gateway
+  field, else the one stored on the head unit, else the search). After *Install / Update* the installer asks whether
+  to restart now. Without a window: `--cli restart`. The package must be installed for it. Several users did not know
+  how to restart the head unit after installing, and without a restart the menu entry does not appear.
+- **Installer: versions and clock of the head unit in the log.** *Install / Update* and *Save diagnostic logs* show the
+  NBT software version (from the system log), the HMI version (`/opt/hmi/data/ro/version.txt`) and the head unit's
+  date and time; the diagnostic ZIP has them in `versions.txt`. A clock before 2020 gives a warning: with the date at
+  1 January 2000 Android Auto drops the connection to the phone (two reports). This only reads on the head unit.
+
 ## 2026.11.26 (pre-release)
 
 Driven in the developer's car on 2026-11-26 with the iPhone (CarPlay and plain Bluetooth sound) and with the Android
