@@ -124,7 +124,7 @@ The stock NBT does not accept SSH logins, so SSH has to be unlocked (patched) on
 Unlocking SSH changes the head unit's configuration. As with everything here, you do it at your own risk.
 
 If you type commands on the head unit yourself: do not run `/sbin/shutdown` there. On one car it left the head unit
-unable to start until the car battery was disconnected. To restart the head unit, use *Restart NBT* on the page (see
+unable to start until the car battery was disconnected. To restart the head unit, use *Restart NBT* on the page or in the installer (see
 [src/idrive/reboot/README.md](src/idrive/reboot/README.md)). The installer and this project's programs never run that
 command.
 
@@ -134,7 +134,8 @@ command.
    Alternatively run the Python version: `pip install "paramiko>=3.4,<4"`, then `python installer/nbt_aa_installer.py`
    with the `payload/` folder from the release next to it.
 2. Connect the ENET cable, ignition on, enter IP address and root password, click **Install / Update**.
-3. Restart the iDrive.
+3. Restart the head unit: answer the installer's question with yes, or click **Restart NBT** in the installer (new
+   in 2026.11.28, not car-tested yet). Without a restart the menu entry does not appear.
 4. Plug in the phone and choose **Multimedia → Android Auto / CarPlay**. An iPhone asks "Trust this computer?" the
    first time.
 
