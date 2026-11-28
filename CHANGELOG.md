@@ -5,8 +5,9 @@ Versions are named after the build date of the installer payload.
 ## 2026.11.26 (pre-release)
 
 Driven in the developer's car on 2026-11-26 with the iPhone (CarPlay and plain Bluetooth sound) and with the Android
-phone (Android Auto). The change to the first pairing of an iPhone (below) was built after the drive and has not run
-on a car.
+phone (Android Auto). On 2026-11-27 the previous installation was removed from the head unit, this version was
+installed with its installer, and two iPhones (iPhone 17 Air, iPhone 16 Pro Max) were paired anew and used with
+CarPlay.
 
 - **Fix: the whole head unit restarted when a CarPlay session ended.** `nbt_carplay` gave every USB transfer to the
   head unit's USB stack (`io-usb`) with a time limit and ended without finishing the transfers that were still
@@ -23,7 +24,7 @@ on a car.
 - **Fix: no sound for the rest of a Bluetooth connection.** The head unit's player reads the sound device once right
   after opening it and never again if that read fails; the device answered "nothing there" after one second while the
   phone was not playing yet. A read now waits until sound is there.
-- **CarPlay, first pairing of an iPhone (not car-tested yet):** the two RSA-2048 keys of the pair record are made
+- **CarPlay, first pairing of an iPhone (tested with two iPhones on 2026-11-27):** the two RSA-2048 keys of the pair record are made
   once and stored at once, and so are the two identifiers the head unit shows the iPhone. Until now they were made
   again at every attempt (6 to 56 s per key on the head unit) and only stored after "Trust". An iPhone that dropped
   off USB during those seconds never got to the trust question
