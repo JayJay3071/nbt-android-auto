@@ -5,10 +5,10 @@ on x86), with no extra hardware. The phone's picture fills the display with ever
 iDrive controller, the music shows with title and cover like a built-in source, and turn-by-turn guidance shows up in
 the instrument cluster.
 
-> **Status: community prototype.** It works in the developer's car (BMW F07, 2014, OnePlus 7 Pro, iPhone 17 Air). It
-> has not been tested on other cars, other NBT software levels (I-Stufen) or NBT Evo. CarPlay and the new picture path
-> are new in 2026.11.24.2; that version was installed with its installer and driven in this car on 25 November
-> (Android Auto and CarPlay for about an hour each, without problems). Read the [disclaimer](#disclaimer) first.
+> **Status: community prototype.** It works in the developer's car (BMW F07, 2014, OnePlus 7 Pro, iPhone 17 Air,
+> iPhone 16 Pro Max). It has not been tested on other cars, other NBT software levels (I-Stufen) or NBT Evo. CarPlay
+> and the new picture path are new in 2026.11.24.2; that version was installed with its installer and driven in this
+> car on 25 November (Android Auto and CarPlay for about an hour each, without problems). Read the [disclaimer](#disclaimer) first.
 
 **Thanks to Valentin Radu ([valinet](https://github.com/valinet/nbt-android-auto)):** the sharp picture, hardware
 decoding, CarPlay and the head unit reset are his work, see [Credits](#credits).
@@ -72,7 +72,7 @@ Navigation prompts of Android Auto still come from the phone over its normal Blu
 
 ## Known limitations
 
-- **Sound needs Bluetooth:** see [Sound](#sound). Tested with one Android phone and one iPhone.
+- **Sound needs Bluetooth:** see [Sound](#sound). Tested with one Android phone and two iPhones.
 - **iPhone hotspot:** with the personal hotspot on, the iPhone in the developer's car kept dropping off USB about
   every minute; with the hotspot off it ran a whole drive. Suspected, not measured: the phone then needs more power
   than the head unit's USB port delivers.
@@ -97,7 +97,7 @@ Navigation prompts of Android Auto still come from the phone over its normal Blu
 - **Wired only.** Wireless Android Auto is not built in. One user reports that an aftermarket wireless Android Auto
   adapter on the car's USB port works in an F11, with occasional disconnects
   ([#3](https://github.com/JayJay3071/nbt-android-auto/issues/3)); I have not tested this myself.
-- Tested with one car, one Android phone and one iPhone only.
+- Tested with one car, one Android phone and two iPhones only.
 
 What changed between versions: [CHANGELOG.md](CHANGELOG.md).
 
@@ -292,7 +292,7 @@ So sieht es im Auto aus: [Video auf Instagram](https://www.instagram.com/reel/Df
   10 bis 20 Sekunden.
 - **Einschränkungen:** pro NBT-Start nur eine Art Telefon (Android oder iPhone, sonst „NBT neu starten“),
   Navi-Ansagen von Android Auto weiter über das Telefon per Bluetooth, getestet mit einem Auto (F07, 2014), einem
-  Android-Telefon und einem iPhone.
+  Android-Telefon und zwei iPhones.
 - **CPU-Last:** noch nicht sauber gemessen. Die frühere Angabe „etwa 98 % bei CarPlay“ war eine einzelne
   Kurzmessung in einem Sondermoment und gilt nicht. Der Ton mit Titel und Cover kostet zusätzliche Rechenzeit.
 - **Nutzung auf eigene Gefahr**, keine Gewähr.

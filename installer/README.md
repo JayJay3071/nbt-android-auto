@@ -51,7 +51,7 @@ Das Freischalten verändert die Konfiguration des Geräts. Wie alles hier geschi
     spielt es seine Musik wie gewohnt. Beim Einstecken kommt der Ton von Android Auto oder CarPlay von selbst, nach
     dem Abziehen wieder der Bluetooth-Ton.
   - Ohne Bluetooth-Verbindung gibt es keinen Android-Auto-Ton.
-  - Bisher nur mit einem Auto, einem Android-Telefon (OnePlus 7 Pro) und einem iPhone (iPhone 17 Air) getestet.
+  - Bisher nur mit einem Auto, einem Android-Telefon (OnePlus 7 Pro) und zwei iPhones (iPhone 17 Air, iPhone 16 Pro Max) getestet.
   - Abschalten: auf dem NBT die Datei `/var/opt/hmi/data/rw/NbtAndroidAutoRT/iap.off` anlegen. Ein erneutes
     „Installieren / Aktualisieren“ schaltet den Ton wieder ein.
 - **Bedienung** mit dem iDrive-Controller (drehen, drücken, kippen, BACK). Die Skip-Tasten am Radio steuern die

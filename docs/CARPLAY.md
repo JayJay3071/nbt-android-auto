@@ -10,7 +10,7 @@ The picture is shown by `nbt_decoder` as for Android Auto ([DECODER.md](DECODER.
 
 ## In this project
 
-Taken over on 2026-11-24 and tested in one car (BMW F07 2014, iPhone 17 Air, iOS 27.0.1): picture, controller, sound,
+Taken over on 2026-11-24 and tested in one car (BMW F07 2014, iPhone 17 Air, iOS 27.0.1; since 2026-11-27 also an iPhone 16 Pro Max): picture, controller, sound,
 titles and cover, Siri and calls with the car microphone, turn hints in the instrument cluster. Changes against the
 fork, all in `src/carplay/`:
 
