@@ -191,6 +191,32 @@ CPU). It prints how long each part took and leaves:
 - `build/qnx-build-<time>/work/` - the sources as they were compiled
 - `installer/payload/` - the installer payload, with the three `.pem` files in `local\pem\`
 
+### Testing the menus in the BMW NBT Emulator
+
+[BMW-NBT-Emulator](https://github.com/DAviS0d/BMW-NBT-Emulator) runs the original NBT firmware in QEMU on Windows.
+With `--emulator <its folder>`, `build_all.py` puts the iDrive plugin into a copy of its native-profile image and
+starts it, so the menu entry, the page, the settings and the focus handling can be tried without a car:
+
+```
+python scripts\build_all.py --emulator D:\BMW-NBT-Emulator
+```
+
+Or set the folder once (`set NBT_EMULATOR=D:\BMW-NBT-Emulator`) and pass `--emulator` alone. It works together with
+`--install`.
+
+- The emulator has to be cloned with Git LFS (its image is otherwise a 134-byte pointer) and to have run once from
+  its own `RUN_NBT.cmd` (which installs its Python requirements). Close it before building: a running emulator stops
+  the deploy.
+- Only the plugin goes in: the emulator has no USB, no network and no car, so the service programs are not included
+  and the page shows no phone session.
+- Nothing in the emulator's folder is changed (its license, PolyForm Strict, forbids that): its own tools build the
+  copy into `local\emulator\native_aa.ifs`, and its viewer is started with that image. Don't publish the image.
+- 45 s after the HMI starts, the plugin's log (`/fs/ram3/nbt-aa-plugin.log`) and the HMI's trace file are copied
+  into the run's `serial_com1.log` (newest `work\graphics-port\hmi-runner\runs\run-*` folder of the emulator),
+  between `NBT_AA_PLUGIN_LOG_BEGIN` / `NBT_AA_PLUGIN_LOG_END` and `NBT_OTF_DUMP_BEGIN` / `NBT_OTF_DUMP_END`.
+- The emulator runs NBT software `003_009_004`; the plugin is linked against your car's HMI libraries. The entry has
+  not shown up in every emulator boot so far.
+
 What `build_all.py` puts together and `scripts/build_qnx.py` compiles:
 
 | Step | What |
