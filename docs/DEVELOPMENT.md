@@ -6,8 +6,8 @@ Built from this repository, the programs are byte-identical to the ones in insta
 
 ## What you need
 
-- **QNX Software Development Platform 6.5.0 (x86)** in a virtual machine (VirtualBox works). It can be downloaded
-  from QNX; it is not part of this repository. The compiler is `qcc -V4.4.2,gcc_ntox86` (C) / `gcc_ntox86_cpp` (C++).
+- **QNX Software Development Platform 6.5.0 (x86)** installed in a VM disk (`.local/qnx.qcow2`; the build boots it
+  with QEMU). It can be downloaded from QNX; it is not part of this repository. The compiler is `qcc -V4.4.2,gcc_ntox86` (C) / `gcc_ntox86_cpp` (C++).
   See [Setting up QNX 6.5.0](#setting-up-qnx-650) below.
 - A Windows, macOS or Linux machine with Python 3.10+ for the installer and the helper scripts.
 - An NBT with SSH root access for testing. A few proprietary libraries have to be copied **from your own NBT** for
@@ -20,34 +20,15 @@ Private files belong in `.local/` and build output in `build/`; both are ignored
 1. Download **QNX 6.5.0** from QNX.
 2. Install it in a VM. This video shows everything you need, step by step:
    [QNX 6.5.0 setup on YouTube](https://www.youtube.com/watch?v=3yjVaIwzPsc&t=182s).
-3. **Tip: adjust the BIOS date of the VM** (set it back to an earlier date). In VirtualBox you can do this with an
-   offset in milliseconds while the VM is off, for example one year back:
+3. Give it an unprivileged build user with key login (the public key from `.local/nbt_qnx_build_rsa.pub` in its
+   `~/.ssh/authorized_keys`), and let it start its network and sshd by itself at boot: QEMU's network is DHCP on the
+   e1000 card (`wm0`), e.g. in `/etc/rc.d/rc.local`: `dhcp.client -i wm0` and `/usr/sbin/sshd`.
+4. The build boots the VM disk with QEMU: a VMware / VirtualBox disk is converted once with
+   `qemu-img convert -f vmdk -O qcow2 QNX.vmdk .local/qnx.qcow2`. The clock is not an issue: QEMU starts the VM on
+   2011-11-18 (QNX 6.5.0's license is expired at today's date).
 
-   ```sh
-   VBoxManage modifyvm "QNX" --biossystemtimeoffset -31536000000
-   ```
-
-## QNX VM
-
-The development VM used a host-only network (`192.168.56.10`, host `192.168.56.1`) and an unprivileged build user
-`nbtbuild` with key login. After each VM start, as root on the VM console:
-
-```sh
-slay dhcp.client; ifconfig en0 192.168.56.10; /usr/sbin/sshd
-```
-
-Helper scripts for a Windows host:
-
-- `config/ssh_config.example` → copy to `.local/ssh_config` and fill in user and key path.
-- `scripts/Initialize-QnxTrust.ps1 -VerifiedFingerprint 'MD5:...'` pins the VM host key after you compared it on the
-  VM console (`ssh-keygen -lf /etc/ssh/ssh_host_rsa_key.pub`).
-- `scripts/Connect-QnxBootstrap.ps1` installs your public key for the build user (password typed by you, not stored).
-- `scripts/Invoke-QnxBuild.ps1 -Action Probe` checks the toolchain; `build.cmd` builds and runs `src/hello_nbt.c` as a
-  smoke test.
-
-The old QNX OpenSSH 5.2 needs `HostKeyAlgorithms +ssh-rsa` and `MACs +hmac-sha1` (only for this host).
-
-Environment for every build shell in the VM:
+The old QNX OpenSSH 5.2 needs `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa` and `MACs +hmac-sha1`
+(`config/ssh_config.example` has them, only for this host). Environment for a build shell in the VM:
 
 ```sh
 export QNX_HOST=/usr/qnx650/host/qnx6/x86
@@ -55,20 +36,54 @@ export QNX_TARGET=/usr/qnx650/target/qnx6
 export PATH=$QNX_HOST/usr/bin:$PATH
 ```
 
+## The build VM with QEMU
+
+`python scripts/build_all.py` boots the build VM from `.local\qnx.qcow2` itself, builds, ends the VM, and makes the
+installer payload when the Android Auto certificates are there. No VMware / VirtualBox and no host-only network; CI
+does the same. It first checks the files you provide; when a required one is missing it prints the checklist (green check: there, red cross: missing, dash: optional) and stops. The
+files, all in `.local\` (not committed; the CI secret with the same content in brackets):
+
+| File | Content | |
+|---|---|---|
+| `qnx.qcow2` | the VM disk (fetch it however you get it) | `VM_ARCHIVE_URL` + `RES_7Z_PASSWORD` |
+| `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | `HMI_LIBAPPFRAMEWORK` |
+| `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | `HMI_LIBCOREFRAMEWORK` |
+| `ssh_config` | from `config/ssh_config.example`, with the VM's build user | `QNX_USER` |
+| `known_hosts` | `[127.0.0.1]:2222 ssh-rsa AAAA...`: the VM's host key | `QNX_HOST_KEY` |
+| `nbt_qnx_build_rsa` | the build user's private key (its ACL is set to you only: Windows' OpenSSH requires it) | `QNX_SSH_KEY` |
+| `nbt_qnx_build_rsa.pub` | its public half (optional, for reference; it is in the VM) | - |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload) | `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` |
+
+The HMI libraries are BMW software from your own NBT (copy them read only from the HMI's library directory): never
+commit or publish them.
+
+Fetched by the build itself, once, into `.local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it
+unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg and the CarPlay libraries, and on Windows 7-Zip
+25.01 (`7zip-25.01\`, only to unpack QEMU) and QEMU: a pinned release of Stefan Weil's Windows build (`QEMU_VERSION` in
+`scripts/local_vm.py`), unpacked from its installer into `.local\qemu-<version>\`. All are pinned and checked
+(commit, SHA-256 / SHA-512); nothing is installed. QEMU runs with WHPX (Windows feature "Windows Hypervisor Platform";
+enable it in `optionalfeatures`, reboot) and falls back to plain emulation, much slower, when WHPX is not there. On
+Linux / macOS the `qemu-system-x86_64` on PATH is used (KVM / HVF). The disk is opened with `-snapshot`: every build
+starts from the same clean VM; QEMU's output goes to `.local\qemu.log`.
+
+To start the VM by hand (e.g. to look around in it):
+
+```
+qemu-system-x86_64 -accel whpx,kernel-irqchip=off -m 256 -drive file=qnx.qcow2,format=qcow2,if=ide -nic user,model=e1000,hostfwd=tcp::2222-:22 -rtc base=2011-11-18T00:00:00 -display none
+```
+
+then `ssh -F .local/ssh_config -i .local/nbt_qnx_build_rsa -o UserKnownHostsFile=.local/known_hosts qnx-build`.
+
 ## Building on GitHub
 
 `.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Ubuntu runner and uploads the programs,
-the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner boots the QNX VM itself
-with QEMU and KVM and runs `scripts/build_all.py` against it, as on a PC.
+the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner writes the secrets
+below into the `.local\` files of [The build VM with QEMU](#the-build-vm-with-qemu) and runs `scripts/build_all.py`,
+as on a PC (QEMU with KVM).
 
 The VM disk is not in the repository: the runner downloads `res.7z` (the VM disk `qnx.qcow2`, AES-encrypted with a
 password; packed with `7z a -mhe=on -p res.7z qnx.qcow2`, so even the file names stay hidden) from a release. Converting
-a VMware disk: `qemu-img convert -f vmdk -O qcow2 QNX.vmdk qnx.qcow2`. Before packing, the VM must:
-
-- start its network and sshd by itself at boot (QEMU's network: DHCP on the e1000 card, `wm0`), e.g. in
-  `/etc/rc.d/rc.local`: `dhcp.client -i wm0` and `/usr/sbin/sshd`;
-- have the HMI libraries in `~/.nbt-build/hmi-libs` of the build user, unless they come from the two secrets below
-  (the runner then copies them into the VM).
+a VMware disk: see [Setting up QNX 6.5.0](#setting-up-qnx-650).
 
 Repository secrets (Settings > Secrets and variables > Actions > Secrets):
 
@@ -93,46 +108,25 @@ the `payload/` made by `installer/make_payload.py --built`) as one ZIP, and `SHA
 GitHub adds the source archives to every release itself.
 
 The workflow runs on pushes and by hand ("Run workflow"), never for pull requests, so other people's code never gets
-the secrets. The same VM runs on a Windows PC with QEMU (WHPX):
-
-```
-qemu-system-x86_64 -accel whpx,kernel-irqchip=off -m 256 -drive file=qnx.qcow2,format=qcow2,if=ide -nic user,model=e1000,hostfwd=tcp::2222-:22 -rtc base=2011-11-18T00:00:00 -display none
-```
-
-(`-rtc base=2011-11-18`: QNX 6.5.0's license is expired at today's date), then `ssh -p 2222 ... user@127.0.0.1` (in `.local/ssh_config`: `HostName 127.0.0.1`, `Port 2222`).
+the secrets.
 
 ## Building everything
 
 Which program is built from which files: [src/README.md](../src/README.md).
 
-### Once
-
-1. **NBT-AAD** (the Android Auto protocol core) at the exact commit the patches are made for:
-
-   ```sh
-   git clone https://github.com/Sq00ky/Supra-iDrive6-Android-Auto .local/reference-nbt-aad
-   git -C .local/reference-nbt-aad checkout 41975f269b065dbdbc77af9f568387cd22b9ed27
-   ```
-
-   Keep this checkout unmodified; the build applies our changes to a copy.
-2. **Two HMI libraries from your own NBT** for the plugin: copy `libAppFramework.A.so` and `libCoreFramework.A.so` from
-   the HMI's library directory on the head unit (read only) into a folder in the VM, e.g. `~/.nbt-build/hmi-libs/`.
-   They are BMW software: never commit or publish them. Without them everything except the plugin is built.
-3. SSH from your PC to the VM works with a key (see [QNX VM](#qnx-vm)); the build runs as the normal VM user, not root.
-   Mbed TLS 3.6.7 is downloaded automatically on the first run (SHA-256 checked).
-
-### Every build
+Once: the files in `.local\` of [The build VM with QEMU](#the-build-vm-with-qemu). Every build:
 
 ```sh
-python scripts/build_all.py --host qnx-build --hmi-libs '$HOME/.nbt-build/hmi-libs' --compare installer/payload
+python scripts/build_all.py --compare installer/payload
 ```
 
-`--identity <key>` if your SSH config does not name the VM key; `--compare` is optional (an installer payload, for
-example unpacked from a release ZIP). The run takes about 5 minutes (most of it Mbed TLS) and leaves:
+`--compare` is optional (an installer payload, for example unpacked from a release ZIP); `--version` sets the payload's
+version (default: today's date). The run takes about 5 minutes (most of it Mbed TLS) and leaves:
 
 - `build/qnx-build-<time>/programs/` - all programs for the head unit, plus `boot.sh` / `restart.sh`
 - `build/qnx-build-<time>/plugin-resources/` - plugin XML, manifest and the text/image ZIPs
 - `build/qnx-build-<time>/build.log` - the full VM log with the comparison table
+- `installer/payload/` - the installer payload, with the three `.pem` files in `.local\pem\`
 
 What `build_all.py` puts together (on your PC) and `scripts/build-qnx.sh` compiles (in the VM):
 
@@ -153,8 +147,8 @@ read-only diagnostic option (`--registry-all`, 2026-11-08) than the shipped prog
 
 ## Installer and release
 
-1. `python installer/make_payload.py <version> --built build/qnx-build-<time> --pem-dir <folder with cert.pem, key.pem, ca.pem>`
-   collects everything into `installer/payload/` and writes `manifest.json` with SHA-256 per file. The PEM files are
+1. `build_all.py` runs `python installer/make_payload.py <version> --built build/qnx-build-<time> --pem-dir .local/pem`
+   itself (with the three PEM files): it collects everything into `installer/payload/` and writes `manifest.json` with SHA-256 per file. The PEM files are
    the public NBT-AAD head-unit identity; take them from `rt/` of a release payload. (Without `--built` the script
    uses the original developer's private build folders.)
 2. `installer/build_windows.ps1` builds the Windows .exe, `installer/build_mac.sh` the macOS app (on a Mac).

@@ -1,10 +1,10 @@
-# Copy to .local/ssh_config and replace the User and IdentityFile values.
-# Private keys belong outside the repository, e.g. in the Windows .ssh folder.
+# For scripts/build_all.py: copy to .local/ssh_config and replace the User value (the VM's build user, not
+# root; the CI secret QNX_USER). The key is .local/nbt_qnx_build_rsa (build_all.py passes it itself), the host key
+# .local/known_hosts with a line "[127.0.0.1]:2222 ssh-rsa AAAA..." (the CI secret QNX_HOST_KEY after the host field).
 Host qnx-build
-    HostName 192.168.56.10
+    HostName 127.0.0.1
+    Port 2222
     User REPLACE_ME
-    Port 22
-    IdentityFile ~/.ssh/nbt_qnx_build_rsa
     IdentitiesOnly yes
     ForwardAgent no
     ForwardX11 no
@@ -12,9 +12,8 @@ Host qnx-build
     StrictHostKeyChecking yes
     ConnectTimeout 5
     ServerAliveInterval 15
-    ServerAliveCountMax 2
-    # Enable individual legacy options ONLY if negotiation proves necessary:
-    # HostKeyAlgorithms +ssh-rsa
-    # PubkeyAcceptedAlgorithms +ssh-rsa
-    # MACs +hmac-sha1
-    # No KEX downgrade was needed for the observed QNX VM.
+    ServerAliveCountMax 4
+    # the VM's OpenSSH 5.2
+    HostKeyAlgorithms +ssh-rsa
+    PubkeyAcceptedAlgorithms +ssh-rsa
+    MACs +hmac-sha1

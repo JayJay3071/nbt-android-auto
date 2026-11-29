@@ -1,7 +1,9 @@
-"""Build every program of the installed package from this repository in the QNX 6.5.0 VM.
+"""Build every program of the installed package from this repository in the QNX 6.5.0 VM, booted with QEMU.
 
 What it does:
-  1. checks the NBT-AAD checkout (must be commit 41975f2, unmodified)
+  0. checks the files it needs in .local/ (scripts/local_vm.py prints the list, with the CI secret of each), boots the
+     VM from .local/qnx.qcow2 with QEMU (fetched on Windows) and copies the two HMI libraries into it
+  1. clones NBT-AAD once into .local/reference-nbt-aad at commit 41975f2 (the checkout must stay unmodified)
   2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in .local/), applies the legacy-UTCTime patch and the
      QNX configuration; clones FFmpeg n2.8.22 once into .local/ for nbt_decoder (files SHA-256 checked, see
      scripts/ffmpeg_qnx.py) and assembles its assembly with yasm 1.3.0 (downloaded once on Windows); clones lwIP
@@ -12,12 +14,11 @@ What it does:
   4. sends everything plus src/ and scripts/build-qnx.sh to the VM and runs the build there
   5. fetches the programs into build/qnx-build-<time>/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
+  7. ends the VM and, with .local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
 
-Requirements: Python 3.8+, git, OpenSSH (ssh/scp) to the VM, the VM user must not be root.
+Requirements: Python 3.8+, git, OpenSSH (ssh/scp); on Linux / macOS qemu-system-x86_64 on PATH.
 Example:
-  git clone https://github.com/Sq00ky/Supra-iDrive6-Android-Auto .local/reference-nbt-aad
-  git -C .local/reference-nbt-aad checkout 41975f269b065dbdbc77af9f568387cd22b9ed27
-  python scripts/build_all.py --host qnx-build --hmi-libs /home/nbtbuild/hmi-libs --compare installer/payload
+  python scripts/build_all.py --compare installer/payload
 """
 import argparse
 import hashlib
@@ -32,6 +33,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import local_vm
 from aa_session_overlay import harden_session
 from carplay_deps import add_carplay_deps
 from ffmpeg_qnx import add_ffmpeg
@@ -39,6 +41,9 @@ from mbedtls_legacy_time import patch_x509
 from mbedtls_empty_name import patch_x509_empty_name
 
 ROOT = Path(__file__).resolve().parents[1]
+HOST = "qnx-build"
+NBT_AAD_URL = "https://github.com/Sq00ky/Supra-iDrive6-Android-Auto"
+NBT_AAD = ROOT / ".local/reference-nbt-aad"
 NBT_AAD_REVISION = "41975f269b065dbdbc77af9f568387cd22b9ed27"
 MBEDTLS_VERSION = "3.6.7"
 MBEDTLS_SHA256 = "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6"
@@ -107,6 +112,21 @@ def add_mbedtls(archive):
             archive.add(item.name, data, 0o700 if item.mode & 0o100 else 0o600)
 
 
+def fetch_nbt_aad(checkout):
+    """Clone NBT-AAD once; check out the pinned commit (fetched if an older clone does not have it)."""
+    if not (checkout / ".git").exists():
+        print("cloning", NBT_AAD_URL, flush=True)
+        subprocess.run(["git", "clone", "--quiet", NBT_AAD_URL, str(checkout)], check=True)
+    if git("-C", str(checkout), "rev-parse", "HEAD") == NBT_AAD_REVISION:
+        return
+    if git("-C", str(checkout), "status", "--porcelain"):
+        raise SystemExit("NBT-AAD checkout must be unmodified (the patches are applied to a copy): " + str(checkout))
+    if subprocess.run(["git", "-C", str(checkout), "cat-file", "-e", NBT_AAD_REVISION + "^{commit}"],
+                      stderr=subprocess.DEVNULL).returncode != 0:
+        subprocess.run(["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True)
+    subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet", NBT_AAD_REVISION], check=True)
+
+
 def add_nbt_aad(archive, checkout):
     if git("-C", str(checkout), "rev-parse", "HEAD") != NBT_AAD_REVISION:
         raise SystemExit("NBT-AAD checkout must be at commit " + NBT_AAD_REVISION)
@@ -154,28 +174,33 @@ def add_expected(archive, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", default="qnx-build", help="ssh host of the QNX VM (default: qnx-build)")
-    parser.add_argument("--ssh-config", type=Path, default=ROOT / ".local/ssh_config")
-    parser.add_argument("--known-hosts", type=Path, default=ROOT / ".local/known_hosts")
-    parser.add_argument("--identity", type=Path, help="ssh private key for the VM (if not set in the ssh config)")
-    parser.add_argument("--nbt-aad", type=Path, default=ROOT / ".local/reference-nbt-aad",
-                        help="NBT-AAD checkout at commit 41975f2")
-    parser.add_argument("--hmi-libs", default="$HOME/.nbt-build/hmi-libs",
-                        help="folder IN THE VM with libAppFramework.A.so and libCoreFramework.A.so from your NBT")
     parser.add_argument("--compare", type=Path, help="installer payload folder to compare with (e.g. installer/payload)")
+    parser.add_argument("--version", help="version of the installer payload (default: today's date)")
     args = parser.parse_args()
 
-    ssh = []
-    if args.ssh_config.is_file():
-        ssh += ["-F", str(args.ssh_config)]
-    if args.known_hosts.is_file():
-        ssh += ["-o", "UserKnownHostsFile=" + str(args.known_hosts)]
-    if args.identity:
-        ssh += ["-i", str(args.identity)]
-    ssh += ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+    complete, payload = local_vm.checklist()
+    if not complete:
+        raise SystemExit("missing files in .local (above): nothing built")
+    fetch_nbt_aad(NBT_AAD)
+    local_vm.protect_key()
+    ssh = ["-F", str(local_vm.LOCAL / "ssh_config"), "-o", "UserKnownHostsFile=" + str(local_vm.LOCAL / "known_hosts"),
+           "-i", str(local_vm.KEY), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+    process = local_vm.boot(ssh)
+    try:
+        out = build(ssh, local_vm.copy_hmi_libs(ssh), args.compare)
+    finally:
+        local_vm.stop(process)
+    if payload:
+        version = [args.version] if args.version else []
+        subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
+                        "--pem-dir", str(local_vm.AA_PEM)], check=True)
+    return 0
 
+
+def build(ssh, hmi_libs, compare):
+    """The build in the VM (over SSH); returns the local output folder build/qnx-build-<time>."""
     def remote(command, timeout=60):
-        return subprocess.run(["ssh", *ssh, args.host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        return subprocess.run(["ssh", *ssh, HOST, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=timeout)
 
     probe = remote('test "`uname -s`" = QNX && test "`uname -r`" = 6.5.0 && test "`id -u`" != 0 && echo VM_OK')
@@ -188,7 +213,7 @@ def main():
     archive_path = out / "source.tar"
     archive = Archive(archive_path)
     add_mbedtls(archive)
-    add_nbt_aad(archive, args.nbt_aad.resolve())
+    add_nbt_aad(archive, NBT_AAD)
     add_repo_sources(archive)
     try:
         add_ffmpeg(archive)   # FFmpeg for nbt_decoder; without it the other programs are still built
@@ -198,16 +223,16 @@ def main():
         add_carplay_deps(archive)   # lwIP, Monocypher, libopus, FAAD2 for nbt_carplay; without them it is skipped
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
         print("lwIP / Monocypher not available, nbt_carplay is skipped:", error)
-    if args.compare:
-        add_expected(archive, args.compare.resolve())
+    if compare:
+        add_expected(archive, compare.resolve())
     archive.close()
 
     folder = ".nbt-build/" + run_id
     remote("umask 077; mkdir -p " + folder)
-    subprocess.run(["scp", "-O", "-q", *ssh, str(archive_path), "%s:%s/source.tar" % (args.host, folder)],
+    subprocess.run(["scp", "-O", "-q", *ssh, str(archive_path), "%s:%s/source.tar" % (HOST, folder)],
                    check=True, timeout=300)
     print("building in the VM:", folder, flush=True)
-    result = remote("cd %s && tar xf source.tar && HMI_LIBS=%s sh build-qnx.sh" % (folder, args.hmi_libs), timeout=1800)
+    result = remote("cd %s && tar xf source.tar && HMI_LIBS=%s sh build-qnx.sh" % (folder, hmi_libs), timeout=1800)
     log = result.stdout.decode(errors="replace")
     (out / "build.log").write_text(log, encoding="utf-8")
     print(log[log.find("== oneplus_native"):] if "== oneplus_native" in log else log[-3000:])
@@ -218,7 +243,7 @@ def main():
     programs = out / "programs"
     programs.mkdir()
     for name in PROGRAMS:
-        fetched = subprocess.run(["scp", "-O", "-q", *ssh, "%s:%s/out/%s" % (args.host, folder, name), str(programs / name)],
+        fetched = subprocess.run(["scp", "-O", "-q", *ssh, "%s:%s/out/%s" % (HOST, folder, name), str(programs / name)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if fetched.returncode != 0:
             print("not built:", name)
@@ -231,7 +256,7 @@ def main():
     shutil.copy(ROOT / "scripts/nbt-aa-restart.sh", programs / "restart.sh")
     print("programs:", programs)
     print("plugin XML/manifest/texts:", resources)
-    return 0
+    return out
 
 
 if __name__ == "__main__":

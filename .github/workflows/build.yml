@@ -1,5 +1,5 @@
-# Builds every program of the package on each push, in the QNX 6.5.0 VM booted with QEMU/KVM on a GitHub-hosted
-# runner, and uploads them as an artifact (docs/DEVELOPMENT.md, "Building on GitHub"). On the default branch it also
+# Builds every program of the package on each push with scripts/build_all.py (the QNX 6.5.0 VM booted with QEMU/KVM
+# on a GitHub-hosted runner; the secrets below become its files in .local/), and uploads them as an artifact (docs/DEVELOPMENT.md, "Building on GitHub"). On the default branch it also
 # publishes a release: the Windows installer (.exe, double-click) and the Python installer with its payload (ZIP), no
 # sources (GitHub adds its source archives itself), described by the commits since the previous release.
 #
@@ -10,7 +10,7 @@
 #   QNX_USER               the VM's build user (not root)
 #   HMI_LIBAPPFRAMEWORK    libAppFramework.A.7z (libAppFramework.A.so from the NBT, encrypted), base64-encoded
 #   HMI_LIBCOREFRAMEWORK   libCoreFramework.A.7z (libCoreFramework.A.so, encrypted), base64-encoded
-#                          (a secret holds at most 48 KB; without these two the VM's own ~/.nbt-build/hmi-libs is used)
+#                          (a secret holds at most 48 KB)
 #   VM_ARCHIVE_URL         where res.7z (the VM disk qnx.qcow2, encrypted) is downloaded from
 #   HU_CERT_PEM, HU_KEY_PEM, HU_CA_PEM   the head unit's TLS identity for the payload (cert.pem, key.pem, ca.pem as in
 #                          rt/ of a release payload: the public NBT-AAD identity); without them no release is made
@@ -48,7 +48,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils p7zip-full yasm
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 p7zip-full yasm
 
       - name: KVM for the runner user
         run: |
@@ -57,98 +57,75 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: NBT-AAD reference (commit 41975f2)
-        run: |
-          git clone --quiet https://github.com/Sq00ky/Supra-iDrive6-Android-Auto .local/reference-nbt-aad
-          git -C .local/reference-nbt-aad checkout --quiet 41975f269b065dbdbc77af9f568387cd22b9ed27
-
-      - name: VM disk
+      - name: The VM disk into .local
         env:
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
         run: |
           if [ -z "$VM_ARCHIVE_URL" ]; then echo "the secret VM_ARCHIVE_URL is not set"; exit 1; fi
-          mkdir -p "$RUNNER_TEMP/vm"
+          mkdir -p "$RUNNER_TEMP/vm" .local
           curl -fsSL -o "$RUNNER_TEMP/vm/res.7z" "$VM_ARCHIVE_URL"
           7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/vm" "$RUNNER_TEMP/vm/res.7z"
           rm "$RUNNER_TEMP/vm/res.7z"
           disk=$(find "$RUNNER_TEMP/vm" -name '*.qcow2' | head -n 1)
           test -n "$disk"
-          echo "VM_DISK=$disk" >> "$GITHUB_ENV"
+          mv "$disk" .local/qnx.qcow2
 
-      - name: SSH settings for build_all.py
-        env:
-          QNX_SSH_KEY: ${{ secrets.QNX_SSH_KEY }}
-          QNX_HOST_KEY: ${{ secrets.QNX_HOST_KEY }}
-          QNX_USER: ${{ secrets.QNX_USER }}
-        run: |
-          mkdir -p .local
-          umask 077
-          printf '%s\n' "$QNX_SSH_KEY" > .local/qnx_key
-          printf '[127.0.0.1]:2222 %s\n' "$QNX_HOST_KEY" > .local/known_hosts
-          cat > .local/ssh_config <<CONFIG
-          Host qnx-build
-              HostName 127.0.0.1
-              Port 2222
-              User $QNX_USER
-              IdentityFile $PWD/.local/qnx_key
-              IdentitiesOnly yes
-              HostKeyAlgorithms +ssh-rsa
-              PubkeyAcceptedAlgorithms +ssh-rsa
-              MACs +hmac-sha1
-              ConnectTimeout 5
-              ServerAliveInterval 15
-              ServerAliveCountMax 4
-          CONFIG
-
-      - name: Boot the VM
-        run: |
-          # the VM clock starts on 2011-11-18: QNX 6.5.0's license is expired at today's date
-          qemu-system-x86_64 -enable-kvm -m 256 \
-            -drive file="$VM_DISK",format=qcow2,if=ide -snapshot \
-            -nic user,model=e1000,hostfwd=tcp:127.0.0.1:2222-:22 \
-            -rtc base=2011-11-18T00:00:00 \
-            -display none -serial file:"$RUNNER_TEMP/vm/serial.log" \
-            -pidfile "$RUNNER_TEMP/vm/qemu.pid" -daemonize
-          for i in $(seq 1 60); do
-            if ssh -F .local/ssh_config -o UserKnownHostsFile=.local/known_hosts -o BatchMode=yes \
-                   -o StrictHostKeyChecking=yes qnx-build 'uname -sr'; then
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "the VM did not answer on SSH within 5 minutes"
-          exit 1
-
-      - name: HMI libraries into the VM
+      - name: The HMI libraries into .local
         env:
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
           HMI_LIBAPPFRAMEWORK: ${{ secrets.HMI_LIBAPPFRAMEWORK }}
           HMI_LIBCOREFRAMEWORK: ${{ secrets.HMI_LIBCOREFRAMEWORK }}
         run: |
           if [ -z "$HMI_LIBAPPFRAMEWORK" ] || [ -z "$HMI_LIBCOREFRAMEWORK" ]; then
-            echo 'HMI_LIBS=$HOME/.nbt-build/hmi-libs' >> "$GITHUB_ENV"
-            echo "no HMI library secrets: the VM's ~/.nbt-build/hmi-libs is used"
-            exit 0
+            echo "the secrets HMI_LIBAPPFRAMEWORK / HMI_LIBCOREFRAMEWORK are not set"
+            exit 1
           fi
           lib="$RUNNER_TEMP/hmi-libs"
-          mkdir -p "$lib"
+          mkdir -p "$lib" .local/hmi-libs
           printf '%s' "$HMI_LIBAPPFRAMEWORK" | base64 -d > "$lib/libAppFramework.A.7z"
           printf '%s' "$HMI_LIBCOREFRAMEWORK" | base64 -d > "$lib/libCoreFramework.A.7z"
           for name in libAppFramework.A libCoreFramework.A; do
             7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$lib/$name" "$lib/$name.7z"
             found=$(find "$lib/$name" -name "$name.so" | head -n 1)
             test -n "$found"
-            mv "$found" "$lib/$name.so"
+            mv "$found" ".local/hmi-libs/$name.so"
           done
-          ssh_opts="-F .local/ssh_config -o UserKnownHostsFile=.local/known_hosts -o BatchMode=yes -o StrictHostKeyChecking=yes"
-          ssh $ssh_opts qnx-build 'mkdir -p .nbt-build/hmi-libs-ci'
-          scp -O -q $ssh_opts "$RUNNER_TEMP/hmi-libs/libAppFramework.A.so" "$RUNNER_TEMP/hmi-libs/libCoreFramework.A.so" \
-            qnx-build:.nbt-build/hmi-libs-ci/
-          rm -rf "$RUNNER_TEMP/hmi-libs"
-          echo 'HMI_LIBS=$HOME/.nbt-build/hmi-libs-ci' >> "$GITHUB_ENV"
+          rm -rf "$lib"
+
+      - name: SSH settings into .local
+        env:
+          QNX_SSH_KEY: ${{ secrets.QNX_SSH_KEY }}
+          QNX_HOST_KEY: ${{ secrets.QNX_HOST_KEY }}
+          QNX_USER: ${{ secrets.QNX_USER }}
+        run: |
+          umask 077
+          printf '%s\n' "$QNX_SSH_KEY" > .local/nbt_qnx_build_rsa
+          printf '[127.0.0.1]:2222 %s\n' "$QNX_HOST_KEY" > .local/known_hosts
+          sed "s/^\( *User \).*/\1$QNX_USER/" config/ssh_config.example > .local/ssh_config
+
+      - name: Android Auto certificates into .local (release only)
+        id: version
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          HU_CERT_PEM: ${{ secrets.HU_CERT_PEM }}
+          HU_KEY_PEM: ${{ secrets.HU_KEY_PEM }}
+          HU_CA_PEM: ${{ secrets.HU_CA_PEM }}
+        run: |
+          if [ -z "$HU_CERT_PEM" ] || [ -z "$HU_KEY_PEM" ] || [ -z "$HU_CA_PEM" ]; then
+            echo "HU_CERT_PEM / HU_KEY_PEM / HU_CA_PEM not set: no release"
+            exit 0
+          fi
+          umask 077
+          mkdir -p .local/pem
+          printf '%s\n' "$HU_CERT_PEM" > .local/pem/cert.pem
+          printf '%s\n' "$HU_KEY_PEM" > .local/pem/key.pem
+          printf '%s\n' "$HU_CA_PEM" > .local/pem/ca.pem
+          echo "version=$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
       - name: Build
-        run: python3 scripts/build_all.py --host qnx-build --hmi-libs "$HMI_LIBS"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/build_all.py ${VERSION:+--version "$VERSION"}
 
       - name: Upload
         uses: actions/upload-artifact@v4
@@ -160,34 +137,19 @@ jobs:
             build/qnx-build-*/build.log
           if-no-files-found: error
 
-      - name: Payload for the release
+      - name: Python installer for the release
         id: payload
-        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        if: steps.version.outputs.version
         env:
-          HU_CERT_PEM: ${{ secrets.HU_CERT_PEM }}
-          HU_KEY_PEM: ${{ secrets.HU_KEY_PEM }}
-          HU_CA_PEM: ${{ secrets.HU_CA_PEM }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          if [ -z "$HU_CERT_PEM" ] || [ -z "$HU_KEY_PEM" ] || [ -z "$HU_CA_PEM" ]; then
-            echo "HU_CERT_PEM / HU_KEY_PEM / HU_CA_PEM not set: no release"
-            exit 0
-          fi
-          version="$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}"
-          built=$(ls -d build/qnx-build-* | head -n 1)
-          pem="$RUNNER_TEMP/pem"
-          mkdir -p "$pem"
-          printf '%s\n' "$HU_CERT_PEM" > "$pem/cert.pem"
-          printf '%s\n' "$HU_KEY_PEM" > "$pem/key.pem"
-          printf '%s\n' "$HU_CA_PEM" > "$pem/ca.pem"
-          python3 installer/make_payload.py "$version" --built "$built" --pem-dir "$pem"
-          rm -rf "$pem"
-          # the Python installer, as "Without the app" in installer/README.md: script, requirements, README, payload/
-          name="NBT-AndroidAuto-Installer-$version-python"
+          # as "Without the app" in installer/README.md: script, requirements, README, payload/ (made by build_all.py)
+          name="NBT-AndroidAuto-Installer-$VERSION-python"
           mkdir -p "$RUNNER_TEMP/release/$name"
           cp installer/nbt_aa_installer.py installer/requirements.txt installer/README.md "$RUNNER_TEMP/release/$name/"
           cp -r installer/payload "$RUNNER_TEMP/release/$name/payload"
           (cd "$RUNNER_TEMP/release" && zip -qr "$name.zip" "$name" && rm -rf "$name")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Upload the payload
         if: steps.payload.outputs.version
@@ -213,11 +175,9 @@ jobs:
           path: build/qnx-build-*/build.log
           if-no-files-found: ignore
 
-      - name: Stop the VM
+      - name: Remove the keys
         if: always()
-        run: |
-          test -f "$RUNNER_TEMP/vm/qemu.pid" && kill "$(cat "$RUNNER_TEMP/vm/qemu.pid")" || true
-          rm -f .local/qnx_key
+        run: rm -rf .local/nbt_qnx_build_rsa .local/pem
 
   # the one-file Windows installer (installer/build_windows.ps1: PyInstaller, the payload inside the .exe)
   windows:

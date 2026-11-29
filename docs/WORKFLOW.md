@@ -24,24 +24,20 @@ The head unit's shell has no `head`: use `sed 3q` instead (`tail` exists). Its `
 git am "%USERPROFILE%\Downloads\<patch file>.patch"
 ```
 
-2. Build (QNX build VM):
+2. Build and package (boots the QNX VM from `.local\qnx.qcow2` with QEMU; the payload is made with the PEM files
+   in `.local\pem`):
 ```
 python scripts\build_all.py
 ```
 
-3. Package, with the newest build folder name in place of `<newest>`:
-```
-python installer\make_payload.py --built build\qnx-build-<newest> --pem-dir .local\pem
-```
-
-4. Install:
+3. Install:
 ```
 python installer\nbt_aa_installer.py --cli install
 ```
 Files already on the head unit with the same content are not written again (`same` in the output). To write
 everything anyway, add `--force`.
 
-5. Reboot the head unit: Multimedia → CarPlay / Android Auto → **Restart system**, or from the laptop:
+4. Reboot the head unit: Multimedia → CarPlay / Android Auto → **Restart system**, or from the laptop:
 ```
 python scripts\nbt_reset.py
 ```
