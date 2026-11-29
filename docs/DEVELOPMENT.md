@@ -20,9 +20,11 @@ Private files belong in `local/` and build output in `build/`; both are ignored 
 
 1. Download **QNX SDP 6.5.0** for Windows hosts (win32) from QNX, the same release (6.5.0 or 6.5.0 SP1) as the
    programs were built with so far.
-2. Install it (e.g. to `C:\QNX650`) and copy the installed folder to `local\QNX650\` of the repository. The build
-   uses only that folder: it sets `QNX_HOST` (`local\QNX650\host\win32\x86`), `QNX_TARGET`
-   (`local\QNX650\target\qnx6`) and `PATH` itself, as `qnx650-env.bat` does.
+2. Install it (e.g. to `C:\QNX650`) and activate it, then copy the installed folder to `local\QNX650\` of the
+   repository, and `C:\Program Files\QNX Software Systems` (the license, in its `license\` folder; `qcc` stops with
+   "license check failed" without it) to `local\qnxconfig\`. The build uses only these two: it sets `QNX_HOST`
+   (`local\QNX650\host\win32\x86`), `QNX_TARGET` (`local\QNX650\target\qnx6`), `PATH` and `QNX_CONFIGURATION`
+   (`local\qnxconfig`) itself, as `qnx650-env.bat` does.
 
 To compile something by hand, in `cmd`:
 
@@ -43,6 +45,7 @@ it prints the checklist (green check: there, red cross: missing, dash: optional)
 | File | Content | In `local.7z` (CI) |
 |---|---|---|
 | `QNX650\` | the QNX SDP 6.5.0 toolchain, see [Setting up QNX 6.5.0](#setting-up-qnx-650) | yes |
+| `qnxconfig\` | its license: a copy of `C:\Program Files\QNX Software Systems` | yes |
 | `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | yes |
 | `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | yes |
 | `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | yes |
@@ -64,7 +67,7 @@ programs, the plugin resources and the build log as an artifact (the run's page,
 `local/` from one encrypted archive, `local.7z`, and runs `scripts/build_all.py`, as on a PC.
 
 `local.7z` holds the files of [The build on this PC](#the-build-on-this-pc) (not in the repository; at the top of the
-archive or in one folder): `QNX650\`, `hmi-libs\` and `pem\` (without `pem\` no release is made; `password.txt` is
+archive or in one folder): `QNX650\`, `qnxconfig\`, `hmi-libs\` and `pem\` (without `pem\` no release is made; `password.txt` is
 not needed and is ignored). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git), AES-encrypted,
 file names hidden too (`-mhe=on`; `-p` asks for the password):
 
@@ -72,7 +75,7 @@ file names hidden too (`-mhe=on`; `-p` asks for the password):
 cd local
 ```
 ```
-"C:\Program Files\7-Zip\7z.exe" a -mhe=on -p ..\local.7z QNX650 hmi-libs pem
+"C:\Program Files\7-Zip\7z.exe" a -mhe=on -p ..\local.7z QNX650 qnxconfig hmi-libs pem
 ```
 
 Upload it where the runner can download it, e.g. as an asset of a release. To use it on a PC: extract it into

@@ -2,6 +2,7 @@
 archive local.7z):
 
   QNX650/                        the QNX SDP 6.5.0 toolchain (the installed folder, e.g. C:\\QNX650)
+  qnxconfig/                     its license: a copy of C:\\Program Files\\QNX Software Systems (license/ in it)
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
   hmi-libs/libCoreFramework.A.so
   pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload; optional: without them the
@@ -91,6 +92,8 @@ def checklist(need_payload=False):
     items = [
         # (needed, there, what, where CI takes it from)
         (True, build_qnx.toolchain_ok(), "%s  (QNX SDP 6.5.0 toolchain, the QNX650 folder)" % qcc, "local.7z"),
+        (True, build_qnx.license_ok(), "local/qnxconfig/license  (its license: C:/Program Files/QNX Software Systems)",
+         "local.7z"),
         (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), "local/hmi-libs/libAppFramework.A.so", "local.7z"),
         (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), "local/hmi-libs/libCoreFramework.A.so", "local.7z"),
         (need_payload, (AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto, for the payload)",

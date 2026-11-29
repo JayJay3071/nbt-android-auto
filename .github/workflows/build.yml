@@ -5,7 +5,7 @@
 # release.
 #
 # Everything build_all.py needs in local/ comes from one encrypted archive, local.7z: the same files as on a PC
-# (QNX650/, hmi-libs/, pem/; without pem/ no release is made). Two secrets (Settings > Secrets and variables > Actions >
+# (QNX650/, qnxconfig/, hmi-libs/, pem/; without pem/ no release is made). Two secrets (Settings > Secrets and variables > Actions >
 # Secrets):
 #   VM_ARCHIVE_URL         where local.7z is downloaded from (the name is from when it held a VM disk)
 #   RES_7Z_PASSWORD        its password
@@ -128,7 +128,7 @@ jobs:
 
       - name: Remove the private files
         if: always()
-        run: rm -rf local/pem local/hmi-libs local/QNX650
+        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig
 
   release:
     needs: build

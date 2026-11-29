@@ -19,6 +19,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SDP = ROOT / "local" / "QNX650"
+# the license: qcc reads it from $QNX_CONFIGURATION/license/ (without the variable from \progra~1\qnxsof~1, i.e.
+# C:\Program Files\QNX Software Systems, where the installer and qnxactivate put it), outside the QNX650 folder
+CONFIGURATION = ROOT / "local" / "qnxconfig"
 CC = ["-V4.4.2,gcc_ntox86"]
 CXX = ["-V4.4.2,gcc_ntox86_cpp", "-lang-c++", "-O1", "-Wall", "-D_QNX_SOURCE", "-Wc,-std=gnu++0x"]
 
@@ -39,8 +42,14 @@ def toolchain_ok():
     return shutil.which("qcc", path=str(host_dir() / "usr" / "bin")) is not None
 
 
+def license_ok():
+    return (CONFIGURATION / "license").is_dir()
+
+
 def use_toolchain():
-    """QNX_HOST / QNX_TARGET / PATH as qnx650-env sets them, for this process and the compilers it starts."""
+    """QNX_HOST / QNX_TARGET / PATH as qnx650-env sets them, and QNX_CONFIGURATION (the license) to local/qnxconfig,
+    for this process and the compilers it starts."""
+    os.environ["QNX_CONFIGURATION"] = CONFIGURATION.as_posix()
     os.environ["QNX_HOST"] = host_dir().as_posix()
     os.environ["QNX_TARGET"] = (SDP / "target" / "qnx6").as_posix()
     os.environ["PATH"] = str(host_dir() / "usr" / "bin") + os.pathsep + os.environ.get("PATH", "")
