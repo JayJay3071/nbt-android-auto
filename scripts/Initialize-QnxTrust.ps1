@@ -6,7 +6,7 @@ if ($VerifiedFingerprint -match '^MD5:([0-9a-f]{2}:){15}[0-9a-f]{2}$') { $hashMo
 elseif ($VerifiedFingerprint -match '^SHA256:[A-Za-z0-9+/]{43}$') { $hashMode = 'sha256' }
 else { throw 'Supply MD5:... or SHA256:... verified at the VM console.' }
 $root = Split-Path $PSScriptRoot -Parent
-$local = Join-Path $root '.local'
+$local = Join-Path $root 'local'
 New-Item -ItemType Directory -Force -Path $local | Out-Null
 $known = Join-Path $local 'known_hosts'
 if (Test-Path -LiteralPath $known) { throw 'known_hosts already exists; review changes manually.' }
@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Cannot calculate host fingerprint.' }
     if (($details -split '\s+')[1] -cne $VerifiedFingerprint) { throw 'VM host key mismatch.' }
     Move-Item -LiteralPath $pending -Destination $known
-    Write-Output 'Verified VM host key saved to .local/known_hosts.'
+    Write-Output 'Verified VM host key saved to local/known_hosts.'
 } finally {
     if (Test-Path -LiteralPath $pending) { Remove-Item -LiteralPath $pending }
 }

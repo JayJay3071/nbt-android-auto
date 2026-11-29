@@ -14,9 +14,9 @@ Instead:
   - src/android_auto/decoder/ffmpeg/sources.txt lists every FFmpeg file the build needs with its SHA-256,
     objects.txt the .c and .asm files that go into libavcodec.a and libavutil.a (the same objects
     "make libavcodec/libavcodec.a libavutil/libavutil.a" builds for this configuration).
-  - build_all.py takes the files from an FFmpeg checkout at tag n2.8.22 (cloned into .local/ once), assembles the .asm
+  - build_all.py takes the files from an FFmpeg checkout at tag n2.8.22 (cloned into local/ once), assembles the .asm
     files here with yasm 1.3.0 (the yasm on PATH, or on Windows the official yasm-1.3.0-win64.exe, downloaded once into
-    .local/, SHA-256 checked) into ELF objects, and the VM compiles the .c files with qcc and puts everything into
+    local/, SHA-256 checked) into ELF objects, and the VM compiles the .c files with qcc and puts everything into
     libavcodec.a and libavutil.a (scripts/build-ffmpeg-qnx.sh).
 
 FFmpeg is LGPL 2.1 or later; with these options no GPL or non-free parts are enabled.
@@ -139,8 +139,8 @@ def generate(source, cfg):
 
 
 def checkout():
-    """The FFmpeg checkout used by build_all.py (cloned once into .local/, only the tag)."""
-    path = ROOT / ".local" / ("ffmpeg-" + FFMPEG_TAG)
+    """The FFmpeg checkout used by build_all.py (cloned once into local/, only the tag)."""
+    path = ROOT / "local" / ("ffmpeg-" + FFMPEG_TAG)
     if not path.exists():
         print("cloning FFmpeg", FFMPEG_TAG, "into", path, flush=True)
         subprocess.run(["git", "-c", "core.autocrlf=false", "clone", "--depth", "1", "--branch", FFMPEG_TAG,
@@ -161,7 +161,7 @@ def yasm():
             return found
     if os.name != "nt":
         raise SystemExit("yasm 1.3.0 not found (install it, e.g. apt install yasm)")
-    exe = ROOT / ".local" / "yasm-1.3.0-win64.exe"
+    exe = ROOT / "local" / "yasm-1.3.0-win64.exe"
     if not exe.exists():
         exe.parent.mkdir(exist_ok=True)
         print("downloading", YASM_URL, flush=True)

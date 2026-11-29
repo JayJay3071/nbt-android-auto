@@ -81,8 +81,8 @@ The binary, accessory-window helper and existing TLS identity/trust files are
 staged privately in vehicle RAM with prefix
 `/fs/ram3/nbt-aa-capture-20261106-01-` (probe, window, cert, key, ca), all verified
 by readback. Native selftest and `--tls-preflight` pass; no new USB session was
-started. Evidence is under `.local/aa-capture-staging/`.
-The local-only launcher `.local/run-aa-video-capture.sh` sets BMW identity,
+started. Evidence is under `local/aa-capture-staging/`.
+The local-only launcher `local/run-aa-video-capture.sh` sets BMW identity,
 removes secondary video descriptors and the media-audio sink (2,4,9), retaining
 the protocol's guidance/microphone descriptors. Those retained descriptors do
 not imply implemented audio/microphone functionality. Bluetooth routing remains
@@ -215,7 +215,7 @@ The following describes the preceding startup failures, now resolved for this
 adapted VM test:
 
 Copied the original core libraries, class XML and selected filesystem,
-navigator, audio and video modules into ignored `.local/aa-decoder-runtime/`.
+navigator, audio and video modules into ignored `local/aa-decoder-runtime/`.
 The plugin manifest records source paths, sizes and SHA-256 hashes. No copied
 vehicle binaries belong in the repository or distributable artifacts.
 
@@ -235,8 +235,8 @@ account for daemonization and explicitly clean up only its own service.
 The VM supervisor now checks node existence without opening it and reports
 `DECODER_PREREQUISITE_MISSING` (exit 3) instead of an unexplained child failure.
 Its bounded-child termination/reaping self-test still passes. Evidence:
-`.local/aa-cinemo-error-trace.txt`, `.local/aa-cinemo-service-inventory.txt`,
-`.local/aa-cinemo-prerequisite-test.txt`. At that stage decoding was not proven;
+`local/aa-cinemo-error-trace.txt`, `local/aa-cinemo-service-inventory.txt`,
+`local/aa-cinemo-prerequisite-test.txt`. At that stage decoding was not proven;
 the subsequent controlled VM service test above resolves that prerequisite. No live
 vehicle graphics/decoder executions were performed during this investigation.
 
@@ -272,7 +272,7 @@ from both. Commands, encoder version/hash and file hashes are recorded in
 `build/video-fixture-20261105T235626Z-2ee1b5dc/results.json` with frame-MD5 logs.
 This validates the fixture only; **Cinemo and vehicle decoding are not tested**.
 The pinned imageio-ffmpeg 0.6.0 package is installed only in ignored
-`.local/video-tools`; no software was installed in the car.
+`local/video-tools`; no software was installed in the car.
 
 `src/android_auto/test_decoder_deadline.c` supplies a VM-only supervisor for
 `./NmeCmdLine -n -a0 -wd 0 -wi 0 -wm 0 -i pattern-800x480.mp4`. It allows
@@ -280,7 +280,7 @@ The pinned imageio-ffmpeg 0.6.0 package is installed only in ignored
 one further second, and reaps the child. Core dumps are disabled for the child;
 running this supervisor as root is refused. Its actual QNX VM selftest passed
 with a child deliberately ignoring SIGTERM. Evidence:
-`.local/aa-decoder-deadline-test.txt` (`DECODER_DEADLINE_OK`). No Cinemo command
+`local/aa-decoder-deadline-test.txt` (`DECODER_DEADLINE_OK`). No Cinemo command
 has yet been executed, including in the VM.
 
 At this point vehicle SSH disconnected and a fresh login failed; a subsequent
@@ -318,8 +318,8 @@ Offline disassembly gives a concrete explanation for the standalone EGL crash:
 
 `Audit-NbtMediaAbi.py` now records selected bootstrap call sites via offline
 disassembly as well as ELF dependencies and hashes. It successfully identified
-the WAL-to-KD call in `.local/aa-media-bootstrap-report.json`. Private detailed
-disassembly is `.local/aa-media-init-disassembly.txt`.
+the WAL-to-KD call in `local/aa-media-bootstrap-report.json`. Private detailed
+disassembly is `local/aa-media-init-disassembly.txt`.
 
 The existing decoder route is more concrete now: libNmeVideoDevice contains
 NmeMsvdx, NvdecDXVA and `/dev/msvdx` paths; the `/dev/msvdx` resource-manager node
@@ -337,8 +337,8 @@ Only after that should the original NBT's supported surface/window integration
 be exercised. No AA capability manifest should advertise video solely because
 MP4 playback or decoder symbols exist.
 
-Evidence: `.local/aa-media-resume.txt`, `.local/aa-media-symbols.txt`,
-`.local/aa-msvdx-metadata.txt`, copied private ELF inputs and their audit hashes.
+Evidence: `local/aa-media-resume.txt`, `local/aa-media-symbols.txt`,
+`local/aa-msvdx-metadata.txt`, copied private ELF inputs and their audit hashes.
 
 **Do not repeat the standalone EGL probe on the vehicle.** It crashed in the
 NVIDIA EGL library, followed by loss of SSH and a user-confirmed iDrive restart.
@@ -382,8 +382,8 @@ Read-only inventory and offline ELF analysis established:
 Implemented `scripts/Audit-NbtMediaAbi.py` parses copied ELF files offline,
 records hashes/dependencies/relevant exports and explicitly leaves all AA media
 backends unready. It does not dlopen, execute, or contact the vehicle. Successful
-report: `.local/aa-media-abi-report.json`. Other evidence:
-`.local/aa-graphics-media-inventory.txt`, `.local/aa-media-runtime-details.txt`.
+report: `local/aa-media-abi-report.json`. Other evidence:
+`local/aa-graphics-media-inventory.txt`, `local/aa-media-runtime-details.txt`.
 No new service capability response was sent. Continue with offline SDK/ABI and
 existing-HMI integration analysis, not unverified standalone graphics calls.
 
@@ -403,7 +403,7 @@ it did not wait for a shutdown acknowledgement. No capability manifest, media
 channel, projection or audio was offered. The next task is an original-NBT
 capability response tied to working display/audio/input implementations.
 
-Evidence: `.local/aa-discovery-result.txt`, including
+Evidence: `local/aa-discovery-result.txt`, including
 `AA_AUTH_COMPLETE_SENT status=0 after_verified_tls=1`,
 `AA_SERVICE_DISCOVERY_REQUEST_OK encrypted=1 protobuf_bytes=877 fields=6`, and
 `AA_DISCOVERY_PROBE_OK shutdown_request_sent=1 shutdown_ack_checked=0 no_projection=1`.
@@ -416,8 +416,8 @@ malformed protobuf lengths and truncated frames. Prior TLS/pin/session tests and
 USB transfers retain their bounded timeouts.
 The path lease released automatically; all six stock executable paths were
 readable. All six temporary RAM files (including the reference key) were removed
-and checked absent. Evidence: `.local/aa-discovery-restoration.txt` and
-`.local/aa-discovery-cleanup.txt`.
+and checked absent. Evidence: `local/aa-discovery-restoration.txt` and
+`local/aa-discovery-cleanup.txt`.
 
 ## Full real-phone TLS handshake, 2026-11-06 00:19 CET
 
@@ -425,7 +425,7 @@ The bounded `oneplus_tls --tls-handshake 0 2` probe completed the handshake on
 the original NBT with the OnePlus. After version 1.7/status 0, USB transfers were
 322 bytes out, 2353 in, 1218 out, 57 in, all successful. Final marker:
 `AA_USB_TLS12_HANDSHAKE_OK peer_verified=1 no_auth_complete=1 no_projection=1`.
-Evidence: `.local/aa-tls-0018-handshake.txt`. This is a completed TLS handshake,
+Evidence: `local/aa-tls-0018-handshake.txt`. This is a completed TLS handshake,
 not an Android Auto service session or working display.
 
 Changes enabling this result:
@@ -462,11 +462,11 @@ Successful VM artifacts:
 `build/aa-tls-20261105T231248Z-75f2b516` (crypto/TLS/time regression tests) and
 `build/aa-session-20261105T231745Z-aaa1844d` (backend, pin checks, USB adapter,
 four protocol-simulator handshakes, negative cases, and 400 lifecycle cycles with
-5 file descriptors before/after). Certificate audit: `.local/aa-cert-compat-audit.txt`.
+5 file descriptors before/after). Certificate audit: `local/aa-cert-compat-audit.txt`.
 Probe SHA256: `8b110f423c01e9af2492aebe411dff6923f71371f77ddb26e247133a9e1865d2`.
 The window released automatically and all six stock executable paths were readable.
 All six temporary RAM files, including the reference key, were removed with absence
-checks. Evidence: `.local/aa-tls-0018-restoration.txt`, `.local/aa-tls-0018-cleanup.txt`.
+checks. Evidence: `local/aa-tls-0018-restoration.txt`, `local/aa-tls-0018-cleanup.txt`.
 Next: send AUTH_COMPLETE only after this verified handshake and inspect the
 phone's service-discovery request before integrating display/audio services.
 
@@ -496,11 +496,11 @@ only after a fresh disconnect/reconnect. Latest VM build:
 `build/aa-core-20261105T224808Z-4823e5ca`; component tests and probe selftests/guards
 passed. Vehicle binary SHA256:
 `40f47875496c39754a61b156dac82ac005bfc380a1cf9ce6c5249f041c0656e6`.
-Private evidence: `.local/aa-switch-v3.txt`, `.local/aa-version-v3.txt`.
+Private evidence: `local/aa-switch-v3.txt`, `local/aa-version-v3.txt`.
 All four test windows released automatically; all six stock paths were readable
 after the last window. Saved logs and removed all nine temporary RAM test files,
-with absence checks (`.local/aa-final-window-restoration.txt` and
-`.local/aa-final-ram-cleanup.txt`). No stock services were killed.
+with absence checks (`local/aa-final-window-restoration.txt` and
+`local/aa-final-ram-cleanup.txt`). No stock services were killed.
 Next work is a bounded real-phone TLS handshake using the tested protocol core,
 with explicit identity/trust configuration, before service discovery and media.
 
@@ -524,14 +524,14 @@ TLS negotiation reached the certificate request, not authentication or encryptio
 of application traffic. No phone-specific identity is established by these shared
 Android Auto certificates.
 
-Private evidence: `.local/aa-tls-flight-20261106-0007.txt` and
-`.local/aa-peer-20261106-0007/summary.json`. Source/binary build:
+Private evidence: `local/aa-tls-flight-20261106-0007.txt` and
+`local/aa-peer-20261106-0007/summary.json`. Source/binary build:
 `build/aa-core-20261105T230527Z-5d165859`; all eight component tests and probe
 guards passed. Four Python tests cover fresh ClientHello randomness, a real
 OpenSSL server certificate flight, split/coalesced transport framing, and malformed
 lengths/types. The unchanged window binary matches the earlier root-tested hash.
 All six stock paths were restored and all four new RAM test files removed with
-absence checks (`.local/aa-tls-window-restored.txt`, `.local/aa-tls-ram-cleanup.txt`).
+absence checks (`local/aa-tls-window-restored.txt`, `local/aa-tls-ram-cleanup.txt`).
 The native phone address was 0:3 this time, then changed to 0:2 in accessory mode;
 never assume device numbers persist across reconnects. The attempted switch at
 0:2 refused without sending a control transfer because no matching device existed.
@@ -542,7 +542,7 @@ The pinned NBT-AAD head-unit certificate and the certificate in aasdk revision
 046b3b381595509d0939fa84b14a90978f46ff63 both fail parsing with our Mbed TLS 3.6.7
 build: **-9216, X509 date tag/value invalid**. Python cryptography independently
 rejects their UTCTime encoding. Both captured phone certificates parse successfully
-with the actual QNX Mbed TLS libraries. Audit: `.local/aa-cert-parser-audit.txt`.
+with the actual QNX Mbed TLS libraries. Audit: `local/aa-cert-parser-audit.txt`.
 No reference private key was uploaded to the car or used for authentication.
 Resolve compatibility with the head-unit certificate's legacy date encoding while
 preserving signed certificate bytes, and define explicit non-DNS peer validation
@@ -585,7 +585,7 @@ parser audit above are the evidence for this particular phone and TLS build.
 ## Reference audit
 
 Pinned reference: Sq00ky/Supra-iDrive6-Android-Auto commit
-41975f269b065dbdbc77af9f568387cd22b9ed27, under .local/reference-nbt-aad.
+41975f269b065dbdbc77af9f568387cd22b9ed27, under local/reference-nbt-aad.
 Its license is PolyForm Noncommercial 1.0.0; any reused source must retain the
 license and required notice, Copyright (c) 2026 nanaisu. Selected protocol
 sources/tests are built in ignored build directories. The adapted AACryptor
@@ -660,7 +660,7 @@ The native `usb_inventory` diagnostic only subscribes to device notifications.
 It never attaches to devices, opens endpoints, changes configurations or sends
 AOA requests. It connected/disconnected successfully as root in the VM with
 zero insertion events (no phone attached); screenshot evidence is private at
-.local/qnx-usb-root.png. Running as nbtbuild returned ENOENT even though the
+local/qnx-usb-root.png. Running as nbtbuild returned ENOENT even though the
 stack node exists and is root-owned; this result does not mean io-usb is absent.
 No USB service was restarted to make the probe work.
 
@@ -724,8 +724,8 @@ Its dispatch recognizes 0x40040501, 0xc0040502,
 protocol operations. The custom identity uses a 4-byte protocol followed by
 six fields at 256-byte strides, copied into 128-byte local buffers: the
 reference's 127-byte string limit remains necessary. No devctl or switch has
-been sent on the vehicle. Private evidence: `.local/aa-inventory.txt`,
-`.local/aa-oap-details.txt`, `.local/aa-usb-tree.txt` and `.local/aa-driver-audit/`.
+been sent on the vehicle. Private evidence: `local/aa-inventory.txt`,
+`local/aa-oap-details.txt`, `local/aa-usb-tree.txt` and `local/aa-driver-audit/`.
 
 `scripts/Inspect-NbtUsb.sh` now supplies a repeatable cached USB snapshot and
 lists accessory node/process names. It sets the library path for the one USB
@@ -736,8 +736,8 @@ compare with the TCB-only baseline before selecting a transport or switching
 the phone's mode. Video/audio runtime interfaces remain unverified.
 
 The first connected-phone snapshot is saved privately as
-`.local/aa-usb-phone.txt`; `.local/aa-phone-descriptors.txt` and
-`.local/aa-phone-processes.txt` provide cached descriptor/process evidence.
+`local/aa-usb-phone.txt`; `local/aa-phone-descriptors.txt` and
+`local/aa-phone-processes.txt` provide cached descriptor/process evidence.
 Do not use `pidin fds` for further ownership checks here: both a global query
 and a query restricted to NBTMediaMainApp hung. Their SSH commands timed out;
 termination signals were sent only to the two diagnostic pidin processes.
@@ -766,7 +766,7 @@ removed and absence verified. SHA256:
 It found **two live connections** (coids 36/37, channel 1) from NBTMediaMainApp
 PID 127021 to devc-serusb-aoap PID 778339. This proves a competing client exists;
 it does not prove which connection is reading or writing. Private evidence:
-`.local/aa-phone-kernel-connections.txt`, `.local/aa-connection-probe-cleanup.txt`.
+`local/aa-phone-kernel-connections.txt`, `local/aa-connection-probe-cleanup.txt`.
 The phone endpoint was never opened by our diagnostic. The next transport test
 must address stock-client contention as well as the BMW accessory identity;
 simply launching the session on `/dev/oap02` is not a controlled AA test.
@@ -775,12 +775,12 @@ scripts/Inspect-NbtAndroidAuto.sh is a read-only inventory of device names,
 selected process arguments, candidate library metadata and USB enumeration
 configuration. It does not read device streams, change USB mode or stop a
 driver. Local sh -n syntax validation and target execution passed. Save its output only under
-.local because process arguments/configuration may identify the vehicle.
+local because process arguments/configuration may identify the vehicle.
 
 Using the existing local SSH queue helper with a ready session:
 
 ```powershell
-& $python C:\NBT-Project\.local\nbt_request.py 'sh -s' --input-file C:\NBT-Project\scripts\Inspect-NbtAndroidAuto.sh --output-file C:\NBT-Project\.local\aa-inventory.txt
+& $python C:\NBT-Project\local\nbt_request.py 'sh -s' --input-file C:\NBT-Project\scripts\Inspect-NbtAndroidAuto.sh --output-file C:\NBT-Project\local\aa-inventory.txt
 ```
 
 Here $python is the actual Python executable, not the Windows Store alias.

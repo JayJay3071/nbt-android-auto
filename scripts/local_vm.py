@@ -1,6 +1,6 @@
 """The QNX 6.5.0 build VM, booted with QEMU for one build (scripts/build_all.py, on a PC and in CI alike).
 
-The files you provide, in .local/ (not committed; CI takes the same files from the encrypted archive .local.7z):
+The files you provide, in local/ (not committed; CI takes the same files from the encrypted archive local.7z):
 
   qnx.qcow2                      the VM disk (fetched by you)
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
@@ -12,8 +12,8 @@ The files you provide, in .local/ (not committed; CI takes the same files from t
                                  programs are built but no payload is made
 
 Fetched by the build itself: NBT-AAD (build_all.py), and on Windows MinGit (Git for Windows' portable build, for every
-git call of the build), 7-Zip and QEMU, pinned releases (SHA-256 / SHA-512 checked), into .local/mingit-<version>/,
-.local/7zip-<version>/ and .local/qemu-<version>/; nothing is installed. QEMU is Stefan Weil's
+git call of the build), 7-Zip and QEMU, pinned releases (SHA-256 / SHA-512 checked), into local/mingit-<version>/,
+local/7zip-<version>/ and local/qemu-<version>/; nothing is installed. QEMU is Stefan Weil's
 Windows build (qemu.weilnetz.de), unpacked from its installer with 7-Zip. It runs with WHPX ("Windows Hypervisor
 Platform" feature) and falls back to plain emulation (TCG, much slower) when WHPX is not there. On Linux / macOS the
 QEMU on PATH is used (KVM / HVF). The disk is opened with -snapshot: every build starts from the same clean VM.
@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCAL = ROOT / ".local"
+LOCAL = ROOT / "local"
 SSH_PORT = 2222
 VM_CLOCK = "2011-11-18T00:00:00"   # QNX 6.5.0's license is expired at today's date
 QEMU_VERSION = "20260811"
@@ -68,7 +68,7 @@ def download(url, path, algorithm, expected):
 
 
 def use_mingit():
-    """Windows: the pinned MinGit, fetched once into .local/mingit-<version>/, first on PATH for this process and the
+    """Windows: the pinned MinGit, fetched once into local/mingit-<version>/, first on PATH for this process and the
     programs it starts (every "git" of the build). Elsewhere the system's git."""
     if os.name != "nt":
         return
@@ -87,7 +87,7 @@ def use_mingit():
 
 
 def seven_zip():
-    """7z.exe of the pinned 7-Zip, fetched once into .local/7zip-<version>/."""
+    """7z.exe of the pinned 7-Zip, fetched once into local/7zip-<version>/."""
     folder = LOCAL / ("7zip-" + SEVEN_ZIP_VERSION)
     exe = folder / "7z.exe"
     if exe.is_file() and (folder / "7z.dll").is_file():
@@ -136,27 +136,27 @@ def marks():
 
 
 def checklist(need_payload=False):
-    """Check every file the build needs; print the list (marked [.local.7z]: CI takes it from there) only when one
+    """Check every file the build needs; print the list (marked [local.7z]: CI takes it from there) only when one
     that is needed is missing. need_payload (--install): the three .pem files count as needed. Returns (all needed there,
     payload possible)."""
     windows = os.name == "nt"
     payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
     items = [
         # (needed, there, what, where CI takes it from)
-        (True, (LOCAL / "qnx.qcow2").is_file(), r".local\qnx.qcow2  (the VM disk)", ".local.7z"),
-        (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), r".local\hmi-libs\libAppFramework.A.so",
-         ".local.7z"),
-        (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), r".local\hmi-libs\libCoreFramework.A.so",
-         ".local.7z"),
-        (True, ssh_config_ok(), r".local\ssh_config  (Host qnx-build, HostName 127.0.0.1, Port 2222, User)", ".local.7z"),
-        (True, known_host_ok(), r".local\known_hosts  (an entry for [127.0.0.1]:2222)", ".local.7z"),
-        (True, KEY.is_file(), r".local\nbt_qnx_build_rsa  (private key)", ".local.7z"),
-        (False, KEY.with_suffix(".pub").is_file(), r".local\nbt_qnx_build_rsa.pub  (public key, in the VM)", "-"),
-        (need_payload, (AA_PEM / "cert.pem").is_file(), r".local\pem\cert.pem  (Android Auto, for the payload)",
-         ".local.7z"),
-        (need_payload, (AA_PEM / "key.pem").is_file(), r".local\pem\key.pem", ".local.7z"),
-        (need_payload, (AA_PEM / "ca.pem").is_file(), r".local\pem\ca.pem", ".local.7z"),
-        (False, PASSWORD.is_file(), r".local\password.txt  (head unit's root password for --install; else asked)", "-"),
+        (True, (LOCAL / "qnx.qcow2").is_file(), r"local\qnx.qcow2  (the VM disk)", "local.7z"),
+        (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), r"local\hmi-libs\libAppFramework.A.so",
+         "local.7z"),
+        (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), r"local\hmi-libs\libCoreFramework.A.so",
+         "local.7z"),
+        (True, ssh_config_ok(), r"local\ssh_config  (Host qnx-build, HostName 127.0.0.1, Port 2222, User)", "local.7z"),
+        (True, known_host_ok(), r"local\known_hosts  (an entry for [127.0.0.1]:2222)", "local.7z"),
+        (True, KEY.is_file(), r"local\nbt_qnx_build_rsa  (private key)", "local.7z"),
+        (False, KEY.with_suffix(".pub").is_file(), r"local\nbt_qnx_build_rsa.pub  (public key, in the VM)", "-"),
+        (need_payload, (AA_PEM / "cert.pem").is_file(), r"local\pem\cert.pem  (Android Auto, for the payload)",
+         "local.7z"),
+        (need_payload, (AA_PEM / "key.pem").is_file(), r"local\pem\key.pem", "local.7z"),
+        (need_payload, (AA_PEM / "ca.pem").is_file(), r"local\pem\ca.pem", "local.7z"),
+        (False, PASSWORD.is_file(), r"local\password.txt  (head unit's root password for --install; else asked)", "-"),
     ]
     if not windows:
         items.append((True, shutil.which("git") is not None, "git on PATH", "-"))
@@ -164,10 +164,10 @@ def checklist(need_payload=False):
     complete = all(there for needed, there, _, _ in items if needed)
     if complete:
         if not payload:
-            print("note: no .local/pem/{cert,key,ca}.pem: the programs are built, but no installer payload is made")
+            print("note: no local/pem/{cert,key,ca}.pem: the programs are built, but no installer payload is made")
         return complete, payload
     there_mark, missing_mark, absent_mark = marks()
-    print("Build: files in .local ([.local.7z]: CI takes it from .local.7z); %s there, %s missing, %s optional"
+    print("Build: files in local ([local.7z]: CI takes it from local.7z); %s there, %s missing, %s optional"
           % (there_mark, missing_mark, absent_mark))
     for needed, there, what, source in items:
         mark = there_mark if there else (missing_mark if needed else absent_mark)
@@ -234,7 +234,7 @@ def boot(ssh):
                                 "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % SSH_PORT,
                                 "-rtc", "base=" + VM_CLOCK, "-display", "none"],
                                stdout=log, stderr=subprocess.STDOUT)
-    print("QEMU started (log: .local/qemu.log), waiting for SSH ...", flush=True)
+    print("QEMU started (log: local/qemu.log), waiting for SSH ...", flush=True)
     try:
         return wait_for_ssh(process, ssh)
     except BaseException:
@@ -255,7 +255,7 @@ def wait_for_ssh(process, ssh):
     last = None
     while time.time() - started < 900:
         if process.poll() is not None:
-            raise SystemExit("QEMU ended (exit %d), see .local/qemu.log" % process.returncode)
+            raise SystemExit("QEMU ended (exit %d), see local/qemu.log" % process.returncode)
         try:
             probe = subprocess.run(["ssh", *ssh, "qnx-build", "uname -sr"], stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, timeout=30)
@@ -276,10 +276,10 @@ def wait_for_ssh(process, ssh):
             print("  %3d s  ssh: %s" % (time.time() - started, message), flush=True)
             last = message
         if any(fatal in message.lower() for fatal in SSH_FATAL):
-            raise SystemExit("ssh to the VM fails: %s\n(see .local/ssh_config, .local/known_hosts, "
-                             ".local/nbt_qnx_build_rsa)" % message)
+            raise SystemExit("ssh to the VM fails: %s\n(see local/ssh_config, local/known_hosts, "
+                             "local/nbt_qnx_build_rsa)" % message)
         time.sleep(5)
-    raise SystemExit("the VM did not answer on SSH within 15 minutes, see .local/qemu.log")
+    raise SystemExit("the VM did not answer on SSH within 15 minutes, see local/qemu.log")
 
 
 def stop(process):

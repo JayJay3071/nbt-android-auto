@@ -31,7 +31,7 @@ Namen im Controller (HUDTerminal.*), Zuordnung zu Nummern noch nicht bewiesen:
 - AnimationSetGuidingStep, CurrentGuidingStep
 
 ## Quittungen aus der Fahrt
-`.local/gv-analysis/hudterminal-results-drive1.txt`, 1079 Zeilen. ResultAck op=D, tx=4. Die Nutzdaten wiederholen
+`local/gv-analysis/hudterminal-results-drive1.txt`, 1079 Zeilen. ResultAck op=D, tx=4. Die Nutzdaten wiederholen
 die Parameter:
 
 | fkt | Anzahl | Nutzdaten (Beispiel) | Deutung (Hypothese) |
@@ -81,7 +81,7 @@ die Parameter:
 
 ## Übergabe für die nächste Sitzung (8.11.2026, Credits knapp)
 - **Startmitschnitt:** Der Start-Mitschnitt (Flag `$P/trace-most`) lief nach einem NBT-Neustart 4 min, trotz Route aber
-  **ohne einen einzigen 82-Eintrag** (`.local/gv-analysis/most-boot-82-full.txt`). CreateInstance passiert also früher als
+  **ohne einen einzigen 82-Eintrag** (`local/gv-analysis/most-boot-82-full.txt`). CreateInstance passiert also früher als
   boot.sh (HMI +15 s), oder die Route war in dem Fenster nicht aktiv. Das Flag ist noch gesetzt, Wert gering.
 - **Gewünschte Logik** (Nutzer):
   - Ist das nächste Manöver > 1 km entfernt: unten großer Geradeaus-Pfeil, oben in der flachen Zeile das kommende

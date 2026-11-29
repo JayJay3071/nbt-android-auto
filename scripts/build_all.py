@@ -1,22 +1,22 @@
 """Build every program of the installed package from this repository in the QNX 6.5.0 VM, booted with QEMU.
 
 What it does:
-  0. checks the files it needs in .local/ (scripts/local_vm.py prints the list, with the CI secret of each), boots the
-     VM from .local/qnx.qcow2 with QEMU (fetched on Windows) and copies the two HMI libraries into it
-  1. clones NBT-AAD once into .local/reference-nbt-aad at commit 41975f2 (the checkout must stay unmodified)
-  2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in .local/), applies the legacy-UTCTime patch and the
-     QNX configuration; clones FFmpeg n2.8.22 once into .local/ for nbt_decoder (files SHA-256 checked, see
+  0. checks the files it needs in local/ (scripts/local_vm.py prints the list, with the CI secret of each), boots the
+     VM from local/qnx.qcow2 with QEMU (fetched on Windows) and copies the two HMI libraries into it
+  1. clones NBT-AAD once into local/reference-nbt-aad at commit 41975f2 (the checkout must stay unmodified)
+  2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in local/), applies the legacy-UTCTime patch and the
+     QNX configuration; clones FFmpeg n2.8.22 once into local/ for nbt_decoder (files SHA-256 checked, see
      scripts/ffmpeg_qnx.py) and assembles its assembly with yasm 1.3.0 (downloaded once on Windows); clones lwIP
-     2.2.1, Monocypher 4.0.2, libopus 1.5.2 and FAAD2 2.11.2 once into .local/ for nbt_carplay (commits checked,
+     2.2.1, Monocypher 4.0.2, libopus 1.5.2 and FAAD2 2.11.2 once into local/ for nbt_carplay (commits checked,
      see scripts/carplay_deps.py)
   3. prepares the NBT-AAD core: upstream milestone-7 + scripts/aa_session_overlay.py + patches/*.patch + our
      Mbed TLS crypto backend (src/android_auto/aa_cryptor_mbedtls.cpp)
   4. sends everything plus src/ and scripts/build-qnx.sh to the VM and runs the build there
   5. fetches the programs into build/qnx-build-<time>/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
-  7. ends the VM and, with .local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
+  7. ends the VM and, with local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
   8. with --install: installs the payload on the car and reboots the head unit (installer/nbt_aa_installer.py; the
-     root password comes from .local/password.txt or is asked for at the start, so the rest runs unattended)
+     root password comes from local/password.txt or is asked for at the start, so the rest runs unattended)
 
 Requirements: Python 3.8+, OpenSSH (ssh/scp); --install also paramiko 3.x. On Linux / macOS git and
 qemu-system-x86_64 on PATH (on Windows the build fetches its own git, MinGit, and QEMU).
@@ -48,7 +48,7 @@ from mbedtls_empty_name import patch_x509_empty_name
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "qnx-build"
 NBT_AAD_URL = "https://github.com/Sq00ky/Supra-iDrive6-Android-Auto"
-NBT_AAD = ROOT / ".local/reference-nbt-aad"
+NBT_AAD = ROOT / "local/reference-nbt-aad"
 NBT_AAD_REVISION = "41975f269b065dbdbc77af9f568387cd22b9ed27"
 MBEDTLS_VERSION = "3.6.7"
 MBEDTLS_SHA256 = "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6"
@@ -88,7 +88,7 @@ def text(path):
 
 
 def add_mbedtls(archive):
-    cache = ROOT / ".local" / ("mbedtls-%s.tar.bz2" % MBEDTLS_VERSION)
+    cache = ROOT / "local" / ("mbedtls-%s.tar.bz2" % MBEDTLS_VERSION)
     cache.parent.mkdir(exist_ok=True)
     if not cache.exists():
         print("downloading", MBEDTLS_URL)
@@ -187,9 +187,11 @@ def main():
     parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
     args = parser.parse_args()
 
+    if (ROOT / ".local").is_dir() and not local_vm.LOCAL.exists():
+        raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
     complete, payload = local_vm.checklist(need_payload=args.install)
     if not complete:
-        raise SystemExit("missing files in .local (above): nothing built")
+        raise SystemExit("missing files in local (above): nothing built")
     car = car_login(args.car) if args.install else None
     local_vm.use_mingit()
     fetch_nbt_aad(NBT_AAD)
@@ -217,7 +219,7 @@ def installer():
 
 
 def car_login(host):
-    """The head unit's root password, from .local/password.txt (first line) or asked for before the build, checked by
+    """The head unit's root password, from local/password.txt (first line) or asked for before the build, checked by
     logging in once, so the build runs unattended."""
     tool = installer()
     if tool.paramiko is None:

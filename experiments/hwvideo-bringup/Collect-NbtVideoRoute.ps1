@@ -17,7 +17,7 @@ if (-not $Python) {
 }
 $request = Join-Path $root 'tools\nbt_request.py'
 $script = Join-Path $root 'scripts\Inspect-NbtVideoRoute.sh'
-$status = Join-Path $root '.local\ssh-session\status.json'
+$status = Join-Path $root 'local\ssh-session\status.json'
 if (-not $OutDir) { $OutDir = Join-Path $root ('build\native-video-route-20261106\vehicle-' + (Get-Date -Format 'yyyyMMddTHHmmss')) }
 if (-not $DryRun) {
     $state = (Get-Content -LiteralPath $status -Raw | ConvertFrom-Json).state

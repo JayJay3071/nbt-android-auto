@@ -34,7 +34,7 @@ if (-not $Python) {
     $Python = if ($env:NBT_PYTHON) { $env:NBT_PYTHON } else { 'python' }
 }
 $request = Join-Path $root 'tools\nbt_request.py'
-$statusFile = Join-Path $root '.local\ssh-session\status.json'
+$statusFile = Join-Path $root 'local\ssh-session\status.json'
 $evidence = Join-Path $root ('build\native-video-test-20261106\vehicle-' + (Get-Date -Format 'yyyyMMddTHHmmss'))
 $libs = 'LD_LIBRARY_PATH=/opt/mm/lib:/opt/mm/lib/cinemo:/lib:/usr/lib'
 

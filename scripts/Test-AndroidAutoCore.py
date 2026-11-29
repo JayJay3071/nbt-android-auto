@@ -39,7 +39,7 @@ def run(args, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path,
-                        default=ROOT / ".local/reference-nbt-aad")
+                        default=ROOT / "local/reference-nbt-aad")
     args = parser.parse_args()
     reference = args.reference.resolve()
     revision = run(["git", "-C", str(reference), "rev-parse", "HEAD"]).decode().strip()
@@ -48,8 +48,8 @@ def main():
     if run(["git", "-C", str(reference), "status", "--porcelain"]).strip():
         raise SystemExit("Reference must be clean; apply port changes to the build copy")
 
-    opts = ["-F", str(ROOT / ".local/ssh_config"), "-o",
-            "UserKnownHostsFile=" + str(ROOT / ".local/known_hosts"),
+    opts = ["-F", str(ROOT / "local/ssh_config"), "-o",
+            "UserKnownHostsFile=" + str(ROOT / "local/known_hosts"),
             "-o", "GlobalKnownHostsFile=none", "-o", "StrictHostKeyChecking=yes",
             "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes",
             "-o", "ProxyCommand=none", "-o", "ProxyJump=none",

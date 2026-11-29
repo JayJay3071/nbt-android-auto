@@ -4,10 +4,10 @@
 # payload (ZIP), no sources (GitHub adds its source archives itself), described by the commits since the previous
 # release.
 #
-# Everything build_all.py needs in .local/ comes from one encrypted archive, .local.7z: the same files as on a PC
+# Everything build_all.py needs in local/ comes from one encrypted archive, local.7z: the same files as on a PC
 # (qnx.qcow2, hmi-libs/, ssh_config, known_hosts, nbt_qnx_build_rsa, pem/; without pem/ no release is made). Two
 # secrets (Settings > Secrets and variables > Actions > Secrets):
-#   VM_ARCHIVE_URL         where .local.7z is downloaded from
+#   VM_ARCHIVE_URL         where local.7z is downloaded from
 #   RES_7Z_PASSWORD        its password
 # The VM disk must start its network (DHCP) and sshd by itself at boot.
 #
@@ -52,35 +52,35 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: .local from .local.7z
+      - name: Files in local/ from local.7z
         env:
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
         run: |
           if [ -z "$VM_ARCHIVE_URL" ]; then echo "the secret VM_ARCHIVE_URL is not set"; exit 1; fi
           if [ -z "$RES_7Z_PASSWORD" ]; then echo "the secret RES_7Z_PASSWORD is not set"; exit 1; fi
-          mkdir -p "$RUNNER_TEMP/local" .local
-          curl -fsSL -o "$RUNNER_TEMP/.local.7z" "$VM_ARCHIVE_URL"
-          7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/local" "$RUNNER_TEMP/.local.7z"
-          rm "$RUNNER_TEMP/.local.7z"
-          # the files may sit in a folder inside the archive: the one with qnx.qcow2 is .local
+          mkdir -p "$RUNNER_TEMP/local" local
+          curl -fsSL -o "$RUNNER_TEMP/local.7z" "$VM_ARCHIVE_URL"
+          7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/local" "$RUNNER_TEMP/local.7z"
+          rm "$RUNNER_TEMP/local.7z"
+          # the files may sit in a folder inside the archive: the one with qnx.qcow2 is local
           disk=$(find "$RUNNER_TEMP/local" -name qnx.qcow2 | head -n 1)
-          if [ -z "$disk" ]; then echo ".local.7z has no qnx.qcow2"; exit 1; fi
+          if [ -z "$disk" ]; then echo "local.7z has no qnx.qcow2"; exit 1; fi
           shopt -s dotglob
-          mv "$(dirname "$disk")"/* .local/
-          rm -rf "$RUNNER_TEMP/local" .local/password.txt
+          mv "$(dirname "$disk")"/* local/
+          rm -rf "$RUNNER_TEMP/local" local/password.txt
           # packed on Windows: OpenSSH wants LF line ends in its files
-          for file in .local/ssh_config .local/known_hosts .local/nbt_qnx_build_rsa .local/pem/*.pem; do
+          for file in local/ssh_config local/known_hosts local/nbt_qnx_build_rsa local/pem/*.pem; do
             if [ -f "$file" ]; then sed -i 's/\r$//' "$file"; fi
           done
-          chmod 600 .local/nbt_qnx_build_rsa 2>/dev/null || true
-          ls -R .local
+          chmod 600 local/nbt_qnx_build_rsa 2>/dev/null || true
+          ls -R local
 
       - name: Release version
         id: version
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          if [ ! -f .local/pem/cert.pem ] || [ ! -f .local/pem/key.pem ] || [ ! -f .local/pem/ca.pem ]; then
-            echo "no pem/cert.pem, key.pem, ca.pem in .local.7z: no release"
+          if [ ! -f local/pem/cert.pem ] || [ ! -f local/pem/key.pem ] || [ ! -f local/pem/ca.pem ]; then
+            echo "no pem/cert.pem, key.pem, ca.pem in local.7z: no release"
             exit 0
           fi
           echo "version=$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
@@ -140,7 +140,7 @@ jobs:
 
       - name: Remove the keys
         if: always()
-        run: rm -rf .local/nbt_qnx_build_rsa .local/pem
+        run: rm -rf local/nbt_qnx_build_rsa local/pem
 
   # the one-file Windows installer (installer/build_windows.ps1: PyInstaller, the payload inside the .exe)
   windows:

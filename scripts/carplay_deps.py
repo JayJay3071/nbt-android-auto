@@ -12,7 +12,7 @@ Copyright (C) 2026 Valentin Radu
   navigation, telephony, the microphone)
   FAAD2 2.11.2 (GPL-2.0-or-later, https://github.com/knik0/faad2, tag 2.11.2): wireless CarPlay's AAC-LC (media)
 
-Each is cloned once into .local/ (only the tag, without CR LF conversion) and must be at the expected commit; only its
+Each is cloned once into local/ (only the tag, without CR LF conversion) and must be at the expected commit; only its
 source folders go into the archive (lwip/src/..., monocypher/src/..., opus/celt/..., faad2/libfaad/...). None is part
 of this repository.
 """
@@ -33,7 +33,7 @@ DEPS = [
 
 
 def checkout(name, tag, commit, url):
-    path = ROOT / ".local" / ("%s-%s" % (name, tag))
+    path = ROOT / "local" / ("%s-%s" % (name, tag))
     if not path.exists():
         print("cloning", name, tag, "into", path, flush=True)
         subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "advice.detachedHead=false", "clone", "-q",

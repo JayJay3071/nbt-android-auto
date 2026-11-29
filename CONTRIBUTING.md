@@ -52,4 +52,4 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 - Logs or screenshots that show your VIN, phone numbers, contacts or locations. Check diagnostic ZIPs before you attach
   them publicly.
 
-`.local/` and `build/` are ignored by git for exactly these files.
+`local/` and `build/` are ignored by git for exactly these files.
