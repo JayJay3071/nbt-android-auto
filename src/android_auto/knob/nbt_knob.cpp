@@ -414,6 +414,7 @@ bool sourceNotification(nbt::most::Client& most, bool set) {
 }
 
 long long g_ourSourceRequestMs = -100000;   // our own switch request: the AUX that follows is not the driver's
+int g_sourceBeforeOurSwitch = -1;          // the main source when we last switched to Android Auto's (Restore audio source)
 bool g_auxOpensAa = true;
 // one ConnectionMaster command to 100E (car 2026-11-18): fkt 053 BuildHighSyncConnection / 054 Remove..., op 6
 // StartResultAck, data {handle hi, lo, connection hi, lo}. Returns the handle (0 = not sent).
@@ -433,6 +434,7 @@ unsigned connectionCmd(nbt::most::Client& most, unsigned fkt, unsigned conn) {
 // asks the source master 100E to switch to `source` (ConnectionMaster 053, see the header)
 bool requestSource(nbt::most::Client& most, unsigned source) {
     g_ourSourceRequestMs = nowMs();
+    if (source == g_auxSource && g_lastSource != (int)g_auxSource) g_sourceBeforeOurSwitch = g_lastSource;
     const unsigned handle = connectionCmd(most, 0x053, source);
     printf("[Source] switch to %02X requested (handle %04X): %s\n", source, handle, handle ? "sent" : "FAILED");
     return handle != 0;
@@ -940,6 +942,57 @@ void playSwitchIfNeeded(nbt::most::Client& most) {
     if (g_lastSource == -1 || g_lastSource == (int)g_auxSource || !sessionRunning()) return;   // -2 (no source): switch
     printf("[Source] phone plays while the source is %02X\n", g_lastSource < 0 ? 0xFF : g_lastSource);
     requestSource(most, g_auxSource);
+}
+
+// --- "Restore audio source" (Advanced, user 2026-11-29): when a session ends, the source it started on comes back ---
+// The main source when a session starts (from 100E's table: radio, Bluetooth, AUX, ... or none) is kept; when that
+// session ends while Android Auto's / CarPlay's source still plays, nbt_knob switches back to it (053, as to f6), or
+// removes Android Auto's source (054) when there was none. A session that drops for less than 5 s and comes back (USB
+// reconnect) is the same session. Not when the session started on Android Auto's source already, nor when the driver
+// chose another source meanwhile. On by default; unticked: restore-source-off in the package (the plugin's checkbox).
+const char* const kRestoreSourceOff = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/restore-source-off";
+bool g_sessionUp = false;               // the last state seen (sessionRunning)
+long long g_sessionDownMs = -100000;    // when it went down (0 while up)
+int g_sourceAtStart = -1;               // the main source when the session started (-1 unknown / nothing to restore)
+long long g_restoreNextCheck = 0;
+
+void restoreSourceIfNeeded(nbt::most::Client& most) {
+    const long long now = nowMs();
+    if (now < g_restoreNextCheck) return;
+    g_restoreNextCheck = now + 500;
+    const bool up = sessionRunning();
+    if (up && !g_sessionUp) {
+        if (now - g_sessionDownMs > 5000) {                       // a new session (not a short drop)
+            int at = g_lastSource;
+            // already on Android Auto's source through our own switch of the last 3 s (the phone started playing
+            // right away): the source before that switch
+            if (at == (int)g_auxSource && now - g_ourSourceRequestMs < 3000) at = g_sourceBeforeOurSwitch;
+            g_sourceAtStart = at == (int)g_auxSource ? -1 : at;   // -2 none, -1 nothing to do
+            printf("[Source] session started on %s\n", g_sourceAtStart == -1 ? "Android Auto's source / unknown" :
+                   g_sourceAtStart == -2 ? "no source" : "the source before");
+            if (g_sourceAtStart >= 0) printf("[Source] source at session start: %02X\n", g_sourceAtStart);
+        }
+        g_sessionDownMs = 0;
+    } else if (!up && g_sessionUp) {
+        g_sessionDownMs = now;
+    }
+    g_sessionUp = up;
+    if (up || g_sessionDownMs == 0 || now - g_sessionDownMs < 5000 || g_sourceAtStart == -1) return;
+    const int restore = g_sourceAtStart;
+    g_sourceAtStart = -1;                                          // once per session
+    if (access(kRestoreSourceOff, F_OK) == 0) return;
+    if (g_lastSource != (int)g_auxSource) {
+        printf("[Source] session over, source %02X is not Android Auto's: nothing to restore\n",
+               g_lastSource < 0 ? 0xFF : g_lastSource);
+        return;
+    }
+    if (restore == -2) {
+        const unsigned h = connectionCmd(most, 0x054, g_auxSource);
+        printf("[Source] session over: no source before, remove %02X (handle %04X)\n", g_auxSource, h);
+    } else {
+        printf("[Source] session over: back to %02X\n", restore);
+        requestSource(most, (unsigned)restore);
+    }
 }
 
 // --- trip computer from the cluster (user 2026-11-23: a box over Android Auto, drawn by nbt_decoder) ---
@@ -1519,6 +1572,7 @@ int main(int argc, char** argv) {
             }
         }
         favouritesIfNeeded(most);
+        if (!trace) restoreSourceIfNeeded(most);       // before the play switch: sees the session start first
         playSwitchIfNeeded(most);
         if (!trace) listenIfNeeded(most);
         if (!trace) tuiKeysIfNeeded(most);

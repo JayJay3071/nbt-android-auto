@@ -183,6 +183,7 @@ Multimedia -> **CarPlay / Android Auto** always opens the menu (the page titles 
 | Advanced > Show frame rate | `decoder.showfps` | unticked | nbt_decoder, every second |
 | Advanced > Display volume changes | `decoder.novolume` when unticked | ticked | nbt_decoder, every second |
 | Advanced > Use large info overlay | `decoder.panelsize` = `full` | unticked | nbt_decoder, every second |
+| Advanced > Restore audio source | `restore-source-off` when unticked | ticked | nbt_knob: when a session ends while Android Auto's / CarPlay's source still plays, the source the session started on comes back (radio, Bluetooth, AUX, ...; none: Android Auto's source is removed). A drop of less than 5 s is the same session |
 | Advanced > Debug interaction | `decoder.debuginteraction` | unticked | nbt_decoder (every second): the picture stays hidden (session, sound, input go on), to watch what iDrive does on our pages |
 | Advanced > Reboot | - | - | `shutdown -S reboot` |
 | Settings > Reset | removes all of the above (and the older `anamorph`, `center800`, `classic`, `decoder.hw`, `start-at-boot.off`) | - | - |
