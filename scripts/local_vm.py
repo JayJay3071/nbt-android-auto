@@ -35,9 +35,9 @@ SSH_PORT = 2222
 VM_CLOCK = "2011-11-18T00:00:00"   # QNX 6.5.0's license is expired at today's date
 QEMU_VERSION = "20260811"
 QEMU_URL = "https://qemu.weilnetz.de/w64/qemu-w64-setup-%s.exe" % QEMU_VERSION
-# SHA-512 of the installer above, as published next to it (qemu-w64-setup-<version>.sha512). Empty: not pinned yet,
-# the published file is checked instead and its value printed, to be pinned here.
-QEMU_SHA512 = ""
+# SHA-512 of the installer above, as published next to it (qemu-w64-setup-<version>.sha512)
+QEMU_SHA512 = ("5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037"
+               "fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543")
 # 7-Zip for Windows, only to unpack the QEMU installer: 7zr.exe (7z format only) unpacks 7z.exe + 7z.dll (NSIS too)
 # from the 7-Zip installer, itself a 7z archive
 SEVEN_ZIP_VERSION = "25.01"
@@ -61,7 +61,7 @@ def download(url, path, algorithm, expected):
         print("downloading", url, flush=True)
         urllib.request.urlretrieve(url, path)
     digest = hashlib.new(algorithm, path.read_bytes()).hexdigest()
-    if expected and digest != expected:
+    if digest != expected:
         path.unlink()
         raise SystemExit("%s: %s mismatch, deleted" % (path, algorithm.upper()))
     return digest
@@ -205,12 +205,7 @@ def qemu_binary():
     if exe.is_file():
         return str(exe)
     installer = LOCAL / ("qemu-w64-setup-%s.exe" % QEMU_VERSION)
-    expected = QEMU_SHA512
-    if not expected:
-        expected = urllib.request.urlopen(QEMU_URL[:-4] + ".sha512").read().decode().split()[0].lower()
-        print("QEMU installer SHA-512 (not pinned yet in scripts/local_vm.py, the published value is checked):",
-              expected)
-    download(QEMU_URL, installer, "sha512", expected)
+    download(QEMU_URL, installer, "sha512", QEMU_SHA512)
     # the installer is an NSIS archive: 7-Zip unpacks it, nothing is installed
     subprocess.run([seven_zip(), "x", "-y", "-bso0", "-bsp0", "-o" + str(folder), str(installer)], check=True)
     shutil.rmtree(folder / "$PLUGINSDIR", ignore_errors=True)
@@ -240,23 +235,50 @@ def boot(ssh):
                                 "-rtc", "base=" + VM_CLOCK, "-display", "none"],
                                stdout=log, stderr=subprocess.STDOUT)
     print("QEMU started (log: .local/qemu.log), waiting for SSH ...", flush=True)
-    deadline = time.time() + 900
-    while time.time() < deadline:
+    try:
+        return wait_for_ssh(process, ssh)
+    except BaseException:
+        stop(process)
+        raise
+
+
+# ssh errors that waiting does not fix
+SSH_FATAL = ("permission denied", "host key verification failed", "remote host identification has changed",
+             "bad owner or permissions", "load key", "no matching", "unable to negotiate", "bad configuration option",
+             "could not resolve hostname", "unknown option", "no such file")
+
+
+def wait_for_ssh(process, ssh):
+    """Try ssh every 5 s until the VM answers; print each new ssh error, stop at once on one that waiting does not
+    fix. A probe that hangs (QEMU accepts the forwarded port before the guest's sshd answers) ends after 30 s."""
+    started = time.time()
+    last = None
+    while time.time() - started < 900:
         if process.poll() is not None:
             raise SystemExit("QEMU ended (exit %d), see .local/qemu.log" % process.returncode)
-        probe = subprocess.run(["ssh", *ssh, "qnx-build", "uname -sr"], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, timeout=60)
-        if probe.returncode == 0:
-            text = (LOCAL / "qemu.log").read_text(errors="replace")
-            if os.name == "nt" and "accelerator is operational" not in text:
-                print("note: WHPX not available, QEMU emulates (slow). Faster: enable 'Windows Hypervisor Platform' "
-                      "(optionalfeatures), reboot.")
-            elif os.name != "nt" and ("kvm" in text.lower() or "hvf" in text.lower()):
-                print("note: no hardware acceleration, QEMU emulates (slow)")
-            print("VM up:", probe.stdout.decode().strip(), flush=True)
-            return process
+        try:
+            probe = subprocess.run(["ssh", *ssh, "qnx-build", "uname -sr"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, timeout=30)
+            output = probe.stdout.decode(errors="replace").strip()
+            if probe.returncode == 0:
+                print("VM up after %d s: %s" % (time.time() - started, output), flush=True)
+                text = (LOCAL / "qemu.log").read_text(errors="replace").lower()
+                if "no accelerator found" in text or "failed to initialize" in text:
+                    print("note: no hardware acceleration, QEMU emulates (slow)" +
+                          (". Faster: enable 'Windows Hypervisor Platform' (optionalfeatures), reboot."
+                           if os.name == "nt" else ""))
+                return process
+            lines = [line for line in output.splitlines() if line.strip()]
+            message = lines[-1] if lines else "ssh exit %d" % probe.returncode
+        except subprocess.TimeoutExpired:
+            message = "no answer within 30 s (the VM is still booting)"
+        if message != last:
+            print("  %3d s  ssh: %s" % (time.time() - started, message), flush=True)
+            last = message
+        if any(fatal in message.lower() for fatal in SSH_FATAL):
+            raise SystemExit("ssh to the VM fails: %s\n(see .local/ssh_config, .local/known_hosts, "
+                             ".local/nbt_qnx_build_rsa)" % message)
         time.sleep(5)
-    process.kill()
     raise SystemExit("the VM did not answer on SSH within 15 minutes, see .local/qemu.log")
 
 
