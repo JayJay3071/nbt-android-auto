@@ -137,8 +137,8 @@ def marks():
 
 def checklist(need_payload=False):
     """Check every file the build needs; print the list (marked [local.7z]: CI takes it from there) only when one
-    that is needed is missing. need_payload (--install): the three .pem files count as needed. Returns (all needed there,
-    payload possible)."""
+    that is needed is missing. need_payload (--install): the three .pem files count as needed. Returns (all needed
+    there, payload possible)."""
     windows = os.name == "nt"
     payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
     items = [
@@ -193,8 +193,10 @@ def protect_key():
         os.chmod(KEY, 0o600)
         return
     user = os.environ.get("USERNAME", "")
-    subprocess.run(["icacls", str(KEY), "/inheritance:r", "/grant:r", user + ":F"], check=True,
-                   stdout=subprocess.DEVNULL)
+    # inherited entries off, only this user; explicit entries for Everyone, Authenticated Users and Users (SIDs, any
+    # Windows language) removed too, since OpenSSH refuses the key while any of them can read it
+    subprocess.run(["icacls", str(KEY), "/inheritance:r", "/grant:r", user + ":F",
+                    "/remove:g", "*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"], check=True, stdout=subprocess.DEVNULL)
 
 
 def qemu_binary():
@@ -248,6 +250,26 @@ SSH_FATAL = ("permission denied", "host key verification failed", "remote host i
              "could not resolve hostname", "unknown option", "no such file")
 
 
+# the lines of ssh -v that say which key was tried and what the VM answered
+SSH_EXPLAIN = ("load key", "identity file", "offering public key", "server accepts key", "authentications that can",
+               "no mutual signature", "unprotected", "bad permissions", "permissions for", "authenticated",
+               "send_pubkey", "will attempt key", "skipping", "not accessible", "invalid format",
+               "remote software version")
+
+
+def explain_ssh(ssh):
+    """One ssh -v attempt, the key and authentication lines of it: what went wrong, without guessing."""
+    try:
+        probe = subprocess.run(["ssh", "-v", *ssh, "qnx-build", "true"], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, timeout=30)
+    except subprocess.TimeoutExpired:
+        return
+    print("ssh -v, key and authentication lines:")
+    for line in probe.stdout.decode(errors="replace").splitlines():
+        if not line.startswith("debug") or any(word in line.lower() for word in SSH_EXPLAIN):
+            print("  " + line)
+
+
 def wait_for_ssh(process, ssh):
     """Try ssh every 5 s until the VM answers; print each new ssh error, stop at once on one that waiting does not
     fix. A probe that hangs (QEMU accepts the forwarded port before the guest's sshd answers) ends after 30 s."""
@@ -276,6 +298,7 @@ def wait_for_ssh(process, ssh):
             print("  %3d s  ssh: %s" % (time.time() - started, message), flush=True)
             last = message
         if any(fatal in message.lower() for fatal in SSH_FATAL):
+            explain_ssh(ssh)
             raise SystemExit("ssh to the VM fails: %s\n(see local/ssh_config, local/known_hosts, "
                              "local/nbt_qnx_build_rsa)" % message)
         time.sleep(5)
