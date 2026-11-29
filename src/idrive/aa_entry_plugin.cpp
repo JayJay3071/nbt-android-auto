@@ -1,4 +1,4 @@
-// libNbtAndroidAuto.so - the "CarPlay & Android Auto" entry under Multimedia (HMI plugin, in the installed package).
+// libNbtAndroidAuto.so - the "CarPlay / Android Auto" entry under Multimedia (HMI plugin, in the installed package).
 //
 // The picture is not drawn by this page: nbt_decoder shows the car's video window in front of the HMI. This plugin
 //   - the menu (page 10, user 2026-11-27; see "the menu" below): "Use CarPlay / Android Auto", "Connect automatically",
@@ -103,7 +103,7 @@ const unsigned kEvOpenApp=785, kOpenAppAction=728;
 const char* const kTuiKey="/fs/ram3/nbt-aa-tuikey";
 const char* const kRekey="/fs/ram3/nbt-aa-rekey";
 const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11, kStatusModel=4;
-// --- the menu (user 2026-11-27): Multimedia -> "CarPlay & Android Auto" always opens page 10:
+// --- the menu (user 2026-11-27): Multimedia -> "CarPlay / Android Auto" always opens page 10:
 //   "Use CarPlay / Use Android Auto" (button 801, model 750: by the phone's kind) -> hold state 13 while a session runs,
 //     else the status page 14 (target model 5); page 14 asks native_service for the phone (kRequest) and goes on to 13
 //     as soon as the session runs
@@ -176,7 +176,7 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
        kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
-// checkbox (model 757, showModels). Not the Multimedia entry (model 3, stays "CarPlay & Android Auto"): with the entry
+// checkbox (model 757, showModels). Not the Multimedia entry (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been
 // entered by hand (car 2026-11-28: start at boot, long BACK).
 const unsigned kTitleModel=759, kListenTextModel=757;

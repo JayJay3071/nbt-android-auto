@@ -167,7 +167,7 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 
 ## iDrive menu (2026-11-27)
 
-Multimedia -> **CarPlay & Android Auto** always opens the menu (the page titles read **CarPlay** or **Android Auto** while such a phone is connected; the entry itself keeps its name: changed at run time, it broke start at boot). Settings are flag files in the package
+Multimedia -> **CarPlay / Android Auto** always opens the menu (the page titles read **CarPlay** or **Android Auto** while such a phone is connected; the entry itself keeps its name: changed at run time, it broke start at boot). Settings are flag files in the package
 (`/var/opt/hmi/data/rw/NbtAndroidAutoRT`); `*` = applies after a reboot, everything else at once.
 
 | Item | Flag | Default | Read by |

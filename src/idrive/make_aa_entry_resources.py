@@ -15,7 +15,7 @@ for name in ('NbtAndroidAuto.xml', 'NbtAndroidAuto.manifest'):
     shutil.copyfile(source / name, output / name)
 # keep every line short: the page shows about 25 characters per line (car 2026-11-08)
 GERMAN = {
-    1: 'CarPlay & Android Auto',
+    1: 'CarPlay / Android Auto',
     2: 'Telefon per USB verbinden',
     3: 'Kein Telefon verbunden',
     4: 'Wird gestartet ...',
@@ -80,7 +80,7 @@ GERMAN = {
     63: 'Android Auto Einstellungen',
 }
 ENGLISH = {
-    1: 'CarPlay & Android Auto',
+    1: 'CarPlay / Android Auto',
     2: 'Connect phone via USB',
     3: 'No phone connected',
     4: 'Starting ...',

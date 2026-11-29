@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- "CarPlay & Android Auto" under Multimedia (menu: user 2026-11-27, see aa_entry_plugin.cpp). Every id in this file
+<!-- "CarPlay / Android Auto" under Multimedia (menu: user 2026-11-27, see aa_entry_plugin.cpp). Every id in this file
      is unique across actions, models, components, states and events (car 2026-11-12: a model with an action's id broke
      that action). Checkboxes are raActions with an raBoolModel, as in the NBT-AAD reference's NbtAad.xml; the plugin
      handles the action and sets the model. The picture: hold state 13 (nothing selectable), reached with the "Use ..."
      button (target model 5: 13 while a session runs, else the status page 14) or the plugin's focus events. -->
 <pluginApps>
-  <pluginApp applicationType="Multimedia" applicationWeight="200" text="CarPlay &amp; Android Auto">
+  <pluginApp applicationType="Multimedia" applicationWeight="200" text="CarPlay / Android Auto">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>
@@ -56,7 +56,7 @@
       <textIdModel id="756" textId="55" preinst="false"/>
       <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
       <textIdModel id="757" textId="59" preinst="false"/>
-      <!-- the page titles: "CarPlay & Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
+      <!-- the page titles: "CarPlay / Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
            button's model 3, which stays as it is: start at boot broke with model 3 changed at run time (car 2026-11-28) -->
       <textIdModel id="759" textId="1" preinst="false"/>
       <!-- OPTION panel: "CarPlay Settings" / "Android Auto Settings" by the phone, "Settings" without one (plugin) -->
@@ -606,7 +606,7 @@
       <focusEvent id="779" target="40"/>
     </events>
     <hmiStates>
-      <hmiState id="10" textModel="759" text="CarPlay &amp; Android Auto">
+      <hmiState id="10" textModel="759" text="CarPlay / Android Auto">
         <components>
           <button id="801" action="701" model="750" text="Use CarPlay or Android Auto"/>
           <checkbox id="802" action="702" model="790" text="Connect automatically"/>
@@ -616,7 +616,7 @@
       </hmiState>
       <!-- "Use ..." without a session: the status line; the plugin asks native_service for the phone and moves on to 13
            when the session runs -->
-      <hmiState id="14" parentId="10" textModel="759" text="CarPlay &amp; Android Auto">
+      <hmiState id="14" parentId="10" textModel="759" text="CarPlay / Android Auto">
         <components>
           <label id="811" model="4" text="Connect phone via USB"><properties><property id="2" value="false"/></properties></label>
         </components>
