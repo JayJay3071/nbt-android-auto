@@ -1,14 +1,12 @@
-"""The private files of the build in local/ (not committed; CI takes the same files from the encrypted
-archive local.7z):
+"""The private files of the build in local/ (not committed), all required:
 
-  QNX650/                        the QNX SDP 6.5.0 toolchain, if it is not installed in C:\\QNX650 (or NBT_QNX650)
-  qnxconfig/                     its license (license/ in it), if it is not installed in C:\\Program Files (x86)\\QNX
+  QNX650/                        the QNX SDP 6.5.0 toolchain, unless it is installed in C:\\QNX650 (or NBT_QNX650)
+  qnxconfig/                     its license (license/ in it), unless it is installed in C:\\Program Files (x86)\\QNX
                                  Software Systems (or QNX_CONFIGURATION)
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
   hmi-libs/libCoreFramework.A.so
-  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload; optional: without them the
-                                 programs are built but no payload is made
-  password.txt                   optional: the car's SSH password (first line, usually ts&SK412) for --install
+  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload
+  password.txt                   the car's SSH password (first line, usually ts&SK412), for --install
 
 Fetched by the build itself: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries (build_all.py), and on Windows MinGit
 (Git for Windows' portable build, for every git call of the build), pinned and SHA-256 checked, into
@@ -68,61 +66,49 @@ def use_mingit():
 
 
 def marks():
-    """(there, missing, optional absent) marks: green check, red cross, yellow dash; plain text where the console
-    cannot show them."""
+    """(there, missing) marks: green check, red cross; plain text where the console cannot show them."""
     color = sys.stdout.isatty()
     if color and os.name == "nt":
         os.system("")   # turns on the Windows console's ANSI colours for this process
     try:
         "\u2714\u2718".encode(sys.stdout.encoding or "ascii")
-        symbols = ("\u2714", "\u2718", "-")
+        symbols = ("\u2714", "\u2718")
     except (UnicodeEncodeError, LookupError):
-        symbols = ("ok", "X", "-")
+        symbols = ("ok", "X")
     if not color:
         return symbols
-    return tuple("\033[%sm%s\033[0m" % (code, symbol) for code, symbol in zip(("32", "31", "33"), symbols))
+    return tuple("\033[%sm%s\033[0m" % (code, symbol) for code, symbol in zip(("32", "31"), symbols))
 
 
-def checklist(need_payload=False):
-    """Check every file the build needs; print the list (marked [local.7z]: CI takes it from there) only when one
-    that is needed is missing. need_payload (--install): the three .pem files count as needed. Returns (all needed
-    there, payload possible)."""
+def checklist():
+    """Check every file the build needs, all of them required; print the list only when one is missing. Returns True
+    when all are there."""
     windows = os.name == "nt"
-    payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
     sdp, configuration = build_qnx.find_sdp(), build_qnx.find_configuration()
     items = [
-        # (needed, there, what, where CI takes it from)
-        (True, build_qnx.toolchain_ok(),
+        # (there, what)
+        (build_qnx.toolchain_ok(),
          "QNX SDP 6.5.0 toolchain: %s" % sdp if build_qnx.toolchain_ok() else
-         "QNX SDP 6.5.0 toolchain  (in %s, C:/QNX650 or local/QNX650)" % build_qnx.SDP_VARIABLE, "local.7z"),
-        (True, build_qnx.license_ok(),
+         "QNX SDP 6.5.0 toolchain  (in %s, C:/QNX650 or local/QNX650)" % build_qnx.SDP_VARIABLE),
+        (build_qnx.license_ok(),
          "its license: %s" % (configuration / "license") if build_qnx.license_ok() else
          "its license  (license/ in %s, C:/Program Files (x86)/QNX Software Systems or local/qnxconfig)"
-         % build_qnx.CONFIGURATION_VARIABLE, "local.7z"),
-        (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), "local/hmi-libs/libAppFramework.A.so", "local.7z"),
-        (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), "local/hmi-libs/libCoreFramework.A.so", "local.7z"),
-        (need_payload, (AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto, for the payload)",
-         "local.7z"),
-        (need_payload, (AA_PEM / "key.pem").is_file(), "local/pem/key.pem", "local.7z"),
-        (need_payload, (AA_PEM / "ca.pem").is_file(), "local/pem/ca.pem", "local.7z"),
-        (False, PASSWORD.is_file(), "local/password.txt  (the car's SSH password for --install; else asked)", "-"),
+         % build_qnx.CONFIGURATION_VARIABLE),
+        ((HMI_LIBS / "libAppFramework.A.so").is_file(), "local/hmi-libs/libAppFramework.A.so"),
+        ((HMI_LIBS / "libCoreFramework.A.so").is_file(), "local/hmi-libs/libCoreFramework.A.so"),
+        ((AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto identity)"),
+        ((AA_PEM / "key.pem").is_file(), "local/pem/key.pem"),
+        ((AA_PEM / "ca.pem").is_file(), "local/pem/ca.pem"),
+        (PASSWORD.is_file(), "local/password.txt  (the car's SSH password)"),
     ]
     if not windows:
-        items.append((True, shutil.which("git") is not None, "git on PATH", "-"))
-    complete = all(there for needed, there, _, _ in items if needed)
-    if complete:
-        if not payload:
-            print("note: no local/pem/{cert,key,ca}.pem: the programs are built, but no installer payload is made")
-        return complete, payload
-    there_mark, missing_mark, absent_mark = marks()
-    print("Build: files in local ([local.7z]: CI takes it from local.7z); %s there, %s missing, %s optional"
-          % (there_mark, missing_mark, absent_mark))
-    for needed, there, what, source in items:
-        mark = there_mark if there else (missing_mark if needed else absent_mark)
-        where = "" if source == "-" else "[%s]" % source
-        print("  %s %-78s %s" % (mark, what.replace("/", "\\") if windows else what, where))
-    if not payload and not need_payload:
-        print("  (without the three .pem files the programs are built, but no installer payload is made)")
+        items.append((shutil.which("git") is not None, "git on PATH"))
+    if all(there for there, _ in items):
+        return True
+    there_mark, missing_mark = marks()
+    print("Build: files in local; %s there, %s missing" % (there_mark, missing_mark))
+    for there, what in items:
+        print("  %s %s" % (there_mark if there else missing_mark, what.replace("/", "\\") if windows else what))
     print("  fetched by the build: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries" +
           (", MinGit %s" % MINGIT_VERSION if windows else ""), flush=True)
-    return complete, payload
+    return False

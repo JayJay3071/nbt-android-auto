@@ -5,7 +5,7 @@
 # commits since the previous release.
 #
 # Everything build_all.py needs in local/ comes from one encrypted archive, local.7z: the same files as on a PC
-# (QNX650/, qnxconfig/, hmi-libs/, pem/; without pem/ no release is made). Two secrets (Settings > Secrets and variables > Actions >
+# (QNX650/, qnxconfig/, hmi-libs/, pem/, password.txt). Two secrets (Settings > Secrets and variables > Actions >
 # Secrets):
 #   VM_ARCHIVE_URL         where local.7z is downloaded from (the name is from when it held a VM disk)
 #   RES_7Z_PASSWORD        its password
@@ -61,17 +61,13 @@ jobs:
           if [ -z "$libs" ]; then echo "local.7z has no hmi-libs/"; exit 1; fi
           shopt -s dotglob
           mv "$(dirname "$libs")"/* local/
-          rm -rf "$RUNNER_TEMP/local" local/password.txt
+          rm -rf "$RUNNER_TEMP/local"
           ls local local/hmi-libs
 
       - name: Release version
         id: version
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
-          if [ ! -f local/pem/cert.pem ] || [ ! -f local/pem/key.pem ] || [ ! -f local/pem/ca.pem ]; then
-            echo "no pem/cert.pem, key.pem, ca.pem in local.7z: no release"
-            exit 0
-          fi
           echo "version=$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
       - name: Build
@@ -148,4 +144,4 @@ jobs:
 
       - name: Remove the private files
         if: always()
-        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig
+        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig local/password.txt

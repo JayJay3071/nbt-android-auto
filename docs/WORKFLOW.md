@@ -25,7 +25,7 @@ git am "%USERPROFILE%\Downloads\<patch file>.patch"
 ```
 
 2. Build, install on the car and reboot the head unit, in one go (takes the root password from `local\password.txt`,
-   first line, or asks for it first; then runs by itself: builds with the QNX toolchain in `local\QNX650`, makes the
+   first line; then runs by itself: builds with the QNX SDP 6.5.0 toolchain, makes the
    payload with the PEM files in `local\pem`, installs it, reboots with `shutdown -S reboot`):
 ```
 python scripts\build_all.py --install

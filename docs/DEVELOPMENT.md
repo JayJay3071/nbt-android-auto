@@ -16,17 +16,17 @@ Private files belong in `local\` and build output in `build\`; both are ignored 
 
 ## The local folder
 
-`python scripts\build_all.py` checks these first. When something it needs is missing, it prints the list (green
-check: there, red cross: missing, dash: optional) and stops. CI takes the same files from `local.7z`, see
+`python scripts\build_all.py` checks these first; all are required. When one is missing, it prints the list (green
+check: there, red cross: missing) and stops. CI takes the same files from `local.7z`, see
 [Building on GitHub](#building-on-github).
 
-| In `local\` | What | Needed | In `local.7z` (CI) |
-|---|---|---|---|
-| `QNX650\` | the QNX SDP 6.5.0 toolchain, unless it is installed in `C:\QNX650` | yes | yes |
-| `qnxconfig\` | its license, unless it is installed in `C:\Program Files (x86)\QNX Software Systems` | yes | yes |
-| `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so` | the two HMI libraries from your car | yes | yes |
-| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | the Android Auto TLS identity | for the payload and `--install` | yes |
-| `password.txt` | the car's SSH password | no (else it is asked for) | no |
+| In `local\` | What |
+|---|---|
+| `QNX650\` | the QNX SDP 6.5.0 toolchain, unless it is installed in `C:\QNX650` |
+| `qnxconfig\` | its license, unless it is installed in `C:\Program Files (x86)\QNX Software Systems` |
+| `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so` | the two HMI libraries from your car |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | the Android Auto TLS identity, for the installer payload |
+| `password.txt` | the car's SSH password, for `--install` |
 
 Set the SSH shortcut of [WORKFLOW.md](WORKFLOW.md#ssh-shortcut) (`%CAR%`) for the commands below, and run them in
 `cmd` in the repository folder.
@@ -119,8 +119,7 @@ programs, the plugin resources and the build log as an artifact (the run's page,
 `local/` from one encrypted archive, `local.7z`, and runs `scripts/build_all.py`, as on a PC.
 
 `local.7z` holds the files of [The local folder](#the-local-folder) (not in the repository; at the top of the
-archive or in one folder): `QNX650\`, `qnxconfig\`, `hmi-libs\` and `pem\` (without `pem\` no release is made; `password.txt` is
-not needed and is ignored). An installed toolchain and license are copied into `local\` first (the `robocopy` lines
+archive or in one folder): `QNX650\`, `qnxconfig\`, `hmi-libs\`, `pem\` and `password.txt`. An installed toolchain and license are copied into `local\` first (the `robocopy` lines
 above). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git), AES-encrypted, file names hidden too
 (`-mhe=on`; `-p` asks for the password):
 
@@ -128,7 +127,7 @@ above). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git
 cd local
 ```
 ```
-"C:\Program Files\7-Zip\7z.exe" a -mhe=on -p ..\local.7z QNX650 qnxconfig hmi-libs pem
+"C:\Program Files\7-Zip\7z.exe" a -mhe=on -p ..\local.7z QNX650 qnxconfig hmi-libs pem password.txt
 ```
 
 Upload it where the runner can download it, e.g. as an asset of a release. To use it on a PC: extract it into
@@ -161,7 +160,7 @@ python scripts/build_all.py --compare installer/payload
 
 `--compare` is optional (an installer payload, for example unpacked from a release ZIP); `--version` sets the payload's
 version (default: today's date); `-j N` runs N compilers at once (default: one per CPU). `--install` also installs the payload on the car and reboots the head unit (the root
-password from `local\password.txt`, first line, else it is asked for first; `--car <ip>`, `--force` as in the installer): build and deploy in one command,
+password from `local\password.txt`, first line; `--car <ip>`, `--force` as in the installer): build and deploy in one command,
 `python scripts\build_all.py --install`. The run takes about 5 minutes (most of it Mbed TLS) and leaves:
 
 - `build/qnx-build-<time>/programs/` - all programs for the head unit, plus `boot.sh` / `restart.sh`

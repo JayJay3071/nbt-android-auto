@@ -13,9 +13,9 @@ What it does:
   4. puts all of it with src/ into build/qnx-build-<time>/work/ and compiles it there (scripts/build_qnx.py)
   5. writes the programs to build/qnx-build-<time>/programs/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
-  7. with local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
+  7. makes the installer payload with local/pem/{cert,key,ca}.pem (installer/make_payload.py)
   8. with --install: installs the payload on the car and reboots the head unit (installer/nbt_aa_installer.py; the
-     root password comes from local/password.txt or is asked for at the start, so the rest runs unattended)
+     root password comes from local/password.txt, checked at the start, so the rest runs unattended)
 
 Requirements: Python 3.8+; --install also paramiko 3.x. On Linux / macOS git on PATH (on Windows the build fetches
 its own git, MinGit).
@@ -24,7 +24,6 @@ Examples:
   python scripts/build_all.py --compare installer/payload
 """
 import argparse
-import getpass
 import hashlib
 import re
 import shutil
@@ -185,17 +184,15 @@ def main():
 
     if (ROOT / ".local").is_dir() and not local_setup.LOCAL.exists():
         raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
-    complete, payload = local_setup.checklist(need_payload=args.install)
-    if not complete:
+    if not local_setup.checklist():
         raise SystemExit("missing files in local (above): nothing built")
     car = car_login(args.car) if args.install else None
     local_setup.use_mingit()
     fetch_nbt_aad(NBT_AAD)
     out = build(args.compare, args.jobs)
-    if payload:
-        version = [args.version] if args.version else []
-        subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
-                        "--pem-dir", str(local_setup.AA_PEM)], check=True)
+    version = [args.version] if args.version else []
+    subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
+                    "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
         install_on_car(*car, force=args.force)
     print("done in", build_qnx.duration(time.monotonic() - started))
@@ -209,16 +206,13 @@ def installer():
 
 
 def car_login(host):
-    """The head unit's root password, from local/password.txt (first line) or asked for before the build, checked by
-    logging in once, so the build runs unattended."""
+    """The head unit's root password from local/password.txt (first line), checked by logging in once before the
+    build, so the build runs unattended."""
     tool = installer()
     if tool.paramiko is None:
         raise SystemExit('--install needs paramiko: pip install "paramiko>=3.4,<4"')
-    if local_setup.PASSWORD.is_file():
-        lines = local_setup.PASSWORD.read_text(encoding="utf-8-sig").splitlines()
-        password = lines[0] if lines else ""
-    else:
-        password = getpass.getpass("root password of the head unit %s: " % host)
+    lines = local_setup.PASSWORD.read_text(encoding="utf-8-sig").splitlines()
+    password = lines[0] if lines else ""
     try:
         tool.Nbt(host, 22, "root", password=password).close()
     except tool.InstallError as error:
