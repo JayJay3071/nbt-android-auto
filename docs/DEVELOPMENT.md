@@ -7,27 +7,104 @@ Built from this repository, the programs are byte-identical to the ones in insta
 
 ## What you need
 
-- **QNX Software Development Platform 6.5.0** for Windows hosts (the win32 installer; its installed folder, e.g.
-  `C:\QNX650`, goes to `local\QNX650`). It can be downloaded from QNX; it is not part of this repository. The compiler
-  is `qcc -V4.4.2,gcc_ntox86` (C) / `gcc_ntox86_cpp` (C++). See [Setting up QNX 6.5.0](#setting-up-qnx-650) below.
-- A Windows, macOS or Linux machine with Python 3.10+ for the installer and the helper scripts.
-- An NBT with SSH root access for testing. A few proprietary libraries have to be copied **from your own NBT** for
-  linking (see below). Never commit them.
+- A Windows PC with Python 3.8+. Git is not needed: the build fetches its own (MinGit).
+- The **QNX SDP 6.5.0** toolchain for Windows hosts and its license, see [The local folder](#the-local-folder).
+- An NBT with SSH root access. Two libraries have to be copied **from your own NBT** for linking the plugin. They are
+  BMW software: never commit or publish them.
 
-Private files belong in `local/` and build output in `build/`; both are ignored by git.
+Private files belong in `local\` and build output in `build\`; both are ignored by git.
 
-## Setting up QNX 6.5.0
+## The local folder
 
-1. Download **QNX SDP 6.5.0** for Windows hosts (win32) from QNX, the same release (6.5.0 or 6.5.0 SP1) as the
-   programs were built with so far.
-2. Install it (e.g. to `C:\QNX650`) and activate it, then copy the installed folder to `local\QNX650\` of the
-   repository, and `C:\Program Files\QNX Software Systems` (the license, in its `license\` folder; `qcc` stops with
-   "license check failed" without it) to `local\qnxconfig\`. The build uses only these two: it sets `QNX_HOST`
-   (`local\QNX650\host\win32\x86`), `QNX_TARGET` (`local\QNX650\target\qnx6`), `PATH` and `QNX_CONFIGURATION`
-   (`local\qnxconfig`) itself, as `qnx650-env.bat` does.
+`python scripts\build_all.py` checks these first. When something it needs is missing, it prints the list (green
+check: there, red cross: missing, dash: optional) and stops. CI takes the same files from `local.7z`, see
+[Building on GitHub](#building-on-github).
+
+| In `local\` | What | Needed | In `local.7z` (CI) |
+|---|---|---|---|
+| `QNX650\` | the QNX SDP 6.5.0 toolchain, unless it is installed in `C:\QNX650` | yes | yes |
+| `qnxconfig\` | its license, unless it is installed in `C:\Program Files (x86)\QNX Software Systems` | yes | yes |
+| `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so` | the two HMI libraries from your car | yes | yes |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | the Android Auto TLS identity | for the payload and `--install` | yes |
+| `password.txt` | the car's SSH password | no (else it is asked for) | no |
+
+Set the SSH shortcut of [WORKFLOW.md](WORKFLOW.md#ssh-shortcut) (`%CAR%`) for the commands below, and run them in
+`cmd` in the repository folder.
+
+### The toolchain: `C:\QNX650` or `QNX650\`
+
+1. Download [QNXSDP65.7z](https://archive.org/download/qnxsdp-65.7z/QNXSDP65.7z) and unpack it: it holds an ISO.
+2. Open the ISO and run `qnxsdp-6.5.0-x86-201007091524-win32.exe`.
+3. Install to `C:\QNX650`.
+4. At the end the wizard may hang on a blank page: the toolchain is installed by then, close the wizard.
+
+The build finds it in this order: the folder named in the variable `NBT_QNX650`, then `C:\QNX650`, then
+`local\QNX650` (a copy of the installed folder, e.g. on a PC without the installer, and in CI):
+```
+robocopy C:\QNX650 local\QNX650 /E
+```
+
+### Its license: installed or `qnxconfig\`
+
+The installer puts the license into `C:\Program Files (x86)\QNX Software Systems\license\`. `qcc` stops with "license
+check failed" without it. The build finds it in this order: the folder named in `QNX_CONFIGURATION` (the folder that
+contains `license\`), then `C:\Program Files (x86)\QNX Software Systems`, then `local\qnxconfig` (a copy):
+```
+robocopy "C:\Program Files (x86)\QNX Software Systems" local\qnxconfig /E
+```
+
+### `hmi-libs\`: the two HMI libraries from your car
+
+1. Check that they are where the HMI loads them from:
+```
+%CAR% "ls -l /opt/hmi/lib/libAppFramework.A.so /opt/hmi/lib/libCoreFramework.A.so"
+```
+2. Make the folder:
+```
+mkdir local\hmi-libs
+```
+3. Copy both (read only on the car):
+```
+%CAR% "cat /opt/hmi/lib/libAppFramework.A.so" > local\hmi-libs\libAppFramework.A.so
+```
+```
+%CAR% "cat /opt/hmi/lib/libCoreFramework.A.so" > local\hmi-libs\libCoreFramework.A.so
+```
+
+### `pem\`: the Android Auto identity
+
+The three files are in `payload/rt/` of an official release of the project this fork is based on, e.g.
+[NBT-AndroidAuto-Python-2026.11.28.zip](https://github.com/JayJay3071/nbt-android-auto/releases/download/v2026.11.28/NBT-AndroidAuto-Python-2026.11.28.zip)
+from [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto/releases).
+
+1. Download it:
+```
+curl -L -o local\jayjay.zip https://github.com/JayJay3071/nbt-android-auto/releases/download/v2026.11.28/NBT-AndroidAuto-Python-2026.11.28.zip
+```
+2. Make the folder:
+```
+mkdir local\pem
+```
+3. Take the three files out of it:
+```
+tar -xf local\jayjay.zip -C local\pem --strip-components=3 NBT-AndroidAuto-Python-2026.11.28/payload/rt/cert.pem NBT-AndroidAuto-Python-2026.11.28/payload/rt/key.pem NBT-AndroidAuto-Python-2026.11.28/payload/rt/ca.pem
+```
+
+### `password.txt`: the car's SSH password
+
+For `--install`, which installs on the car without asking. The first line is the root password, usually `ts&SK412`:
+```
+echo ts^&SK412>local\password.txt
+```
+
+### Fetched by the build itself
+
+Once, into `local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it unmodified, the build applies our
+changes to a copy), Mbed TLS, FFmpeg (its compiled libraries are kept in `ffmpeg-lib-<key>\` and reused), yasm, the
+CarPlay libraries, and MinGit 2.56.1 (`mingit-2.56.1\`: Git for Windows' portable build, used for every git call of
+the build). All are pinned and checked (commit, SHA-256); nothing is installed.
 
 To compile something by hand, in `cmd`:
-
 ```
 C:\QNX650\qnx650-env.bat
 ```
@@ -35,41 +112,17 @@ C:\QNX650\qnx650-env.bat
 qcc -V4.4.2,gcc_ntox86 -O2 -Wall -Wextra src\hello_nbt.c -o hello_nbt
 ```
 
-## The build on this PC
-
-`python scripts/build_all.py` compiles everything with `local\QNX650` and makes the installer payload when the Android
-Auto certificates are there; CI does the same. It first checks the files you provide; when a required one is missing
-it prints the checklist (green check: there, red cross: missing, dash: optional) and stops. The files, all in `local\`
-(not committed; CI takes the same files from `local.7z`, see [Building on GitHub](#building-on-github)):
-
-| File | Content | In `local.7z` (CI) |
-|---|---|---|
-| `QNX650\` | the QNX SDP 6.5.0 toolchain, see [Setting up QNX 6.5.0](#setting-up-qnx-650) | yes |
-| `qnxconfig\` | its license: a copy of `C:\Program Files\QNX Software Systems` | yes |
-| `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | yes |
-| `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | yes |
-| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | yes |
-| `password.txt` | optional: the head unit's root password (first line) for `--install`; without it, it is asked for | no |
-
-The HMI libraries are BMW software from your own NBT (copy them read only from the HMI's library directory): never
-commit or publish them.
-
-Fetched by the build itself, once, into `local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it
-unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg (its compiled libraries are kept in
-`ffmpeg-lib-<key>\` and reused), yasm, the CarPlay libraries, and on Windows MinGit 2.56.1 (`mingit-2.56.1\`: Git for
-Windows' portable build, used for every git call of the build, so Git need not be installed). All are pinned and
-checked (commit, SHA-256); nothing is installed.
-
 ## Building on GitHub
 
 `.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Windows runner and uploads the
 programs, the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner fills
 `local/` from one encrypted archive, `local.7z`, and runs `scripts/build_all.py`, as on a PC.
 
-`local.7z` holds the files of [The build on this PC](#the-build-on-this-pc) (not in the repository; at the top of the
+`local.7z` holds the files of [The local folder](#the-local-folder) (not in the repository; at the top of the
 archive or in one folder): `QNX650\`, `qnxconfig\`, `hmi-libs\` and `pem\` (without `pem\` no release is made; `password.txt` is
-not needed and is ignored). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git), AES-encrypted,
-file names hidden too (`-mhe=on`; `-p` asks for the password):
+not needed and is ignored). An installed toolchain and license are copied into `local\` first (the `robocopy` lines
+above). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git), AES-encrypted, file names hidden too
+(`-mhe=on`; `-p` asks for the password):
 
 ```
 cd local
@@ -100,7 +153,7 @@ the secrets.
 
 Which program is built from which files: [src/README.md](../src/README.md).
 
-Once: the files in `local\` of [The build on this PC](#the-build-on-this-pc). Every build:
+Once: fill [the local folder](#the-local-folder). Every build:
 
 ```sh
 python scripts/build_all.py --compare installer/payload

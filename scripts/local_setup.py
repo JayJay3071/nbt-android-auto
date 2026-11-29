@@ -1,13 +1,14 @@
 """The private files of the build in local/ (not committed; CI takes the same files from the encrypted
 archive local.7z):
 
-  QNX650/                        the QNX SDP 6.5.0 toolchain (the installed folder, e.g. C:\\QNX650)
-  qnxconfig/                     its license: a copy of C:\\Program Files\\QNX Software Systems (license/ in it)
+  QNX650/                        the QNX SDP 6.5.0 toolchain, if it is not installed in C:\\QNX650 (or NBT_QNX650)
+  qnxconfig/                     its license (license/ in it), if it is not installed in C:\\Program Files (x86)\\QNX
+                                 Software Systems (or QNX_CONFIGURATION)
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
   hmi-libs/libCoreFramework.A.so
   pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload; optional: without them the
                                  programs are built but no payload is made
-  password.txt                   optional: the head unit's root password (first line) for build_all.py --install
+  password.txt                   optional: the car's SSH password (first line, usually ts&SK412) for --install
 
 Fetched by the build itself: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries (build_all.py), and on Windows MinGit
 (Git for Windows' portable build, for every git call of the build), pinned and SHA-256 checked, into
@@ -88,19 +89,23 @@ def checklist(need_payload=False):
     there, payload possible)."""
     windows = os.name == "nt"
     payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
-    qcc = (build_qnx.host_dir() / "usr" / "bin" / ("qcc.exe" if windows else "qcc")).relative_to(ROOT).as_posix()
+    sdp, configuration = build_qnx.find_sdp(), build_qnx.find_configuration()
     items = [
         # (needed, there, what, where CI takes it from)
-        (True, build_qnx.toolchain_ok(), "%s  (QNX SDP 6.5.0 toolchain, the QNX650 folder)" % qcc, "local.7z"),
-        (True, build_qnx.license_ok(), "local/qnxconfig/license  (its license: C:/Program Files/QNX Software Systems)",
-         "local.7z"),
+        (True, build_qnx.toolchain_ok(),
+         "QNX SDP 6.5.0 toolchain: %s" % sdp if build_qnx.toolchain_ok() else
+         "QNX SDP 6.5.0 toolchain  (in %s, C:/QNX650 or local/QNX650)" % build_qnx.SDP_VARIABLE, "local.7z"),
+        (True, build_qnx.license_ok(),
+         "its license: %s" % (configuration / "license") if build_qnx.license_ok() else
+         "its license  (license/ in %s, C:/Program Files (x86)/QNX Software Systems or local/qnxconfig)"
+         % build_qnx.CONFIGURATION_VARIABLE, "local.7z"),
         (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), "local/hmi-libs/libAppFramework.A.so", "local.7z"),
         (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), "local/hmi-libs/libCoreFramework.A.so", "local.7z"),
         (need_payload, (AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto, for the payload)",
          "local.7z"),
         (need_payload, (AA_PEM / "key.pem").is_file(), "local/pem/key.pem", "local.7z"),
         (need_payload, (AA_PEM / "ca.pem").is_file(), "local/pem/ca.pem", "local.7z"),
-        (False, PASSWORD.is_file(), "local/password.txt  (head unit's root password for --install; else asked)", "-"),
+        (False, PASSWORD.is_file(), "local/password.txt  (the car's SSH password for --install; else asked)", "-"),
     ]
     if not windows:
         items.append((True, shutil.which("git") is not None, "git on PATH", "-"))
@@ -115,9 +120,7 @@ def checklist(need_payload=False):
     for needed, there, what, source in items:
         mark = there_mark if there else (missing_mark if needed else absent_mark)
         where = "" if source == "-" else "[%s]" % source
-        name, _, note = what.partition("  ")
-        print("  %s %-78s %s" % (mark, (name.replace("/", "\\") if windows else name) + ("  " + note if note else ""),
-                                 where))
+        print("  %s %-78s %s" % (mark, what.replace("/", "\\") if windows else what, where))
     if not payload and not need_payload:
         print("  (without the three .pem files the programs are built, but no installer payload is made)")
     print("  fetched by the build: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries" +
