@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -60,12 +61,31 @@ class Build:
     def __init__(self, work, out, log, jobs):
         self.work, self.out, self.log = work, out, log
         self.qcc, self.ar, self.strip = tool("qcc"), tool("ntox86-ar"), tool("ntox86-strip")
-        self.pool = ThreadPoolExecutor(max_workers=max(1, jobs))
+        self.jobs = max(1, jobs)
+        self.pool = ThreadPoolExecutor(max_workers=self.jobs)
+        self.started = time.monotonic()
+        self.current, self.times = None, []   # the section running, (section, seconds) of the finished ones
 
     def say(self, text):
         print(text, flush=True)
         self.log.write(text + "\n")
         self.log.flush()
+
+    def section(self, title=None):
+        """End the running section (its time is kept), start the next one (title) if any."""
+        now = time.monotonic()
+        if self.current:
+            self.times.append((self.current[0], now - self.current[1]))
+        self.current = (title.split(" (")[0], now) if title else None
+        if title:
+            self.say("== " + title)
+
+    def say_times(self):
+        self.section()
+        self.say("== compile times (%d compiler%s at once)" % (self.jobs, "" if self.jobs == 1 else "s"))
+        for name, seconds in self.times:
+            self.say("  %-58s %s" % (name, duration(seconds)))
+        self.say("  %-58s %s" % ("total", duration(time.monotonic() - self.started)))
 
     def run(self, args, cwd, quiet=False):
         """One command; its output goes to build.log (and the console unless quiet). Returns True on success."""
@@ -100,6 +120,11 @@ class Build:
 
     def cxx(self, *args):
         return [self.qcc, *CXX, *args]
+
+
+def duration(seconds):
+    minutes, seconds = divmod(int(round(seconds)), 60)
+    return "%d min %02d s" % (minutes, seconds) if minutes else "%d s" % seconds
 
 
 def makefile_list(text, name):
@@ -320,10 +345,10 @@ def compile_all(b, work, out, hmi_libs):
                                                                      "libmbedcrypto.a")]
     aainc = tlsinc + ["-I" + (w / "reference/src").as_posix(), "-I" + (w / "reference/include").as_posix()]
 
-    b.say("== Mbed TLS 3.6.7 static libraries (a few minutes)")
+    b.section("Mbed TLS 3.6.7 static libraries (a few minutes)")
     mbedtls(b)
 
-    b.say("== NBT-AAD core: libnbt_aa_core.a")
+    b.section("NBT-AAD core: libnbt_aa_core.a")
     core = w / "core"
     core.mkdir(exist_ok=True)
     b.must_all([(b.cxx(*aainc, "-c", "reference/src/%s.cpp" % c, "-o", "core/%s.o" % c.split("/")[-1]), w)
@@ -332,7 +357,7 @@ def compile_all(b, work, out, hmi_libs):
                                               "crash_handler")]
     b.must([b.ar, "rcs", "libnbt_aa_core.a", *core_objects], w)
 
-    b.say("== oneplus_native (USB/AOA + TLS + Android Auto session)")
+    b.section("oneplus_native (USB/AOA + TLS + Android Auto session)")
     b.must(b.cc("-Wall", "-Wextra", "-DNBT_AA_TLS_HANDSHAKE", "-DNBT_AA_CAPTURE", "-c", "oneplus_aoa.c",
                 "-o", (w / "oneplus_aoa.o").as_posix()), a)
     b.must(b.cxx(*aainc, "aa_video_capture.cpp", "aa_media_out.cpp", "aa_mic.cpp", "tls_usb_probe.cpp",
@@ -340,13 +365,13 @@ def compile_all(b, work, out, hmi_libs):
                  (w / "libnbt_aa_core.a").as_posix(), *tlslibs, "-lsocket", "-lm", "-lusbdi",
                  "-o", o("oneplus_native")), a)
 
-    b.say("== native_service, decode_runner, fifo_http, accessory_window")
+    b.section("native_service, decode_runner, fifo_http, accessory_window")
     b.must_all([(b.cc("-O2", "-Wall", "-Wextra", "nbt_native_service.c", "-o", o("native_service")), a),
                 (b.cc("-O2", "-Wall", "-Wextra", "nbt_decode_runner.c", "-o", o("decode_runner")), a),
                 (b.cc("-Wall", "-Wextra", "nbt_fifo_http.c", "-lsocket", "-o", o("fifo_http")), a),  # no -O
                 (b.cc("-Wall", "-Wextra", "accessory_window.c", "-o", o("accessory_window")), a)])
 
-    b.say("== nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
+    b.section("nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
     knob = a / "knob"
     ref = ["ref/dsi_client.cpp", "ref/most/client.cpp"]
     b.must_all([(b.cxx("-Iref", "nbt_knob.cpp", *ref, "ref/car/ccs_input.cpp", "-o", o("nbt_knob")), knob),
@@ -354,10 +379,10 @@ def compile_all(b, work, out, hmi_libs):
                 (b.cxx("-Iref", "nbt_cluster.cpp", *ref, "-o", o("nbt_cluster"), "-lm"), knob),
                 (b.cxx("-Iref", "nbt_key.cpp", *ref, "-o", o("nbt_key")), knob)])
 
-    b.say("== nbt_a2i_beep (test: beeps into an io-amp input)")
+    b.section("nbt_a2i_beep (test: beeps into an io-amp input)")
     b.must(b.cc("-Wall", (a / "audio/nbt_a2i_beep.c").as_posix(), "-o", o("nbt_a2i_beep"), "-lm"), w)
 
-    b.say("== nbt_decoder (decoder mode: FFmpeg 2.8.22 H.264 decoder + the car's video interface)")
+    b.section("nbt_decoder (decoder mode: FFmpeg 2.8.22 H.264 decoder + the car's video interface)")
     if not (w / "ffmpeg-config" / "KEY").is_file():
         b.say("SKIPPED: no FFmpeg sources (build_all.py could not get them)")
     else:
@@ -371,23 +396,24 @@ def compile_all(b, work, out, hmi_libs):
         except SystemExit as error:
             b.say("SKIPPED: FFmpeg build failed (%s)" % error)
 
-    b.say("== HMI plugin libNbtAndroidAuto.so")
+    b.section("HMI plugin libNbtAndroidAuto.so")
     b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
             "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAuto.so"),
             "-L" + hmi_libs.as_posix(), "-lAppFramework.A", "-lCoreFramework.A"], w / "src/idrive")
 
-    b.say("== nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)")
+    b.section("nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)")
     if not b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", *tlsinc, "nbt_carplay_probe.c", *tlslibs,
                       "-lusbdi", "-o", o("nbt_carplay_probe")), w / "src/carplay"):
         b.say("SKIPPED: nbt_carplay_probe did not compile (see above)")
 
-    b.say("== nbt_carplay (CarPlay: lwIP, Monocypher, Mbed TLS, libopus, FAAD2; docs/CARPLAY.md)")
+    b.section("nbt_carplay (CarPlay: lwIP, Monocypher, Mbed TLS, libopus, FAAD2; docs/CARPLAY.md)")
     if not all((w / d).is_dir() for d in ("lwip/src", "monocypher/src", "opus/celt", "faad2/libfaad")):
         b.say("SKIPPED: no lwIP / Monocypher / libopus / FAAD2 sources (build_all.py could not get them)")
     else:
         carplay(b, tlsinc, tlslibs)
 
     built = sorted(p.name for p in out.iterdir() if p.is_file())
+    b.say_times()
     b.say("== built")
     for name in built:
         b.say("  %-24s %9d bytes" % (name, (out / name).stat().st_size))

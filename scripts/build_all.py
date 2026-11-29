@@ -181,6 +181,7 @@ def main():
     parser.add_argument("--car", default="169.254.199.99", help="--install: the head unit's IP address")
     parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
     args = parser.parse_args()
+    started = time.monotonic()
 
     if (ROOT / ".local").is_dir() and not local_setup.LOCAL.exists():
         raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
@@ -197,6 +198,7 @@ def main():
                         "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
         install_on_car(*car, force=args.force)
+    print("done in", build_qnx.duration(time.monotonic() - started))
     return 0
 
 
