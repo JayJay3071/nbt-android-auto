@@ -1,19 +1,14 @@
 # Builds every program of the package on each push with scripts/build_all.py (the QNX 6.5.0 VM booted with QEMU/KVM
-# on a GitHub-hosted runner; the secrets below become its files in .local/), and uploads them as an artifact (docs/DEVELOPMENT.md, "Building on GitHub"). On the default branch it also
-# publishes a release: the Windows installer (.exe, double-click) and the Python installer with its payload (ZIP), no
-# sources (GitHub adds its source archives itself), described by the commits since the previous release.
+# on a GitHub-hosted runner), and uploads them as an artifact (docs/DEVELOPMENT.md, "Building on GitHub"). On the default
+# branch it also publishes a release: the Windows installer (.exe, double-click) and the Python installer with its
+# payload (ZIP), no sources (GitHub adds its source archives itself), described by the commits since the previous
+# release.
 #
-# Needs, in the repository settings (Settings > Secrets and variables > Actions > Secrets), all as secrets:
-#   RES_7Z_PASSWORD        password of res.7z and of the two library archives
-#   QNX_SSH_KEY            private key of the VM's build user (the contents of nbt_qnx_build_rsa)
-#   QNX_HOST_KEY           the VM's public host key, as in its /etc/ssh/ssh_host_rsa_key.pub ("ssh-rsa AAAA...")
-#   QNX_USER               the VM's build user (not root)
-#   HMI_LIBAPPFRAMEWORK    libAppFramework.A.7z (libAppFramework.A.so from the NBT, encrypted), base64-encoded
-#   HMI_LIBCOREFRAMEWORK   libCoreFramework.A.7z (libCoreFramework.A.so, encrypted), base64-encoded
-#                          (a secret holds at most 48 KB)
-#   VM_ARCHIVE_URL         where res.7z (the VM disk qnx.qcow2, encrypted) is downloaded from
-#   HU_CERT_PEM, HU_KEY_PEM, HU_CA_PEM   the head unit's TLS identity for the payload (cert.pem, key.pem, ca.pem as in
-#                          rt/ of a release payload: the public NBT-AAD identity); without them no release is made
+# Everything build_all.py needs in .local/ comes from one encrypted archive, .local.7z: the same files as on a PC
+# (qnx.qcow2, hmi-libs/, ssh_config, known_hosts, nbt_qnx_build_rsa, pem/; without pem/ no release is made). Two
+# secrets (Settings > Secrets and variables > Actions > Secrets):
+#   VM_ARCHIVE_URL         where .local.7z is downloaded from
+#   RES_7Z_PASSWORD        its password
 # The VM disk must start its network (DHCP) and sshd by itself at boot.
 #
 # Only push and manual runs: no pull_request trigger, so code from other people's pull requests never gets the secrets.
@@ -57,69 +52,37 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: The VM disk into .local
+      - name: .local from .local.7z
         env:
           RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
         run: |
           if [ -z "$VM_ARCHIVE_URL" ]; then echo "the secret VM_ARCHIVE_URL is not set"; exit 1; fi
-          mkdir -p "$RUNNER_TEMP/vm" .local
-          curl -fsSL -o "$RUNNER_TEMP/vm/res.7z" "$VM_ARCHIVE_URL"
-          7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/vm" "$RUNNER_TEMP/vm/res.7z"
-          rm "$RUNNER_TEMP/vm/res.7z"
-          disk=$(find "$RUNNER_TEMP/vm" -name '*.qcow2' | head -n 1)
-          test -n "$disk"
-          mv "$disk" .local/qnx.qcow2
-
-      - name: The HMI libraries into .local
-        env:
-          RES_7Z_PASSWORD: ${{ secrets.RES_7Z_PASSWORD }}
-          HMI_LIBAPPFRAMEWORK: ${{ secrets.HMI_LIBAPPFRAMEWORK }}
-          HMI_LIBCOREFRAMEWORK: ${{ secrets.HMI_LIBCOREFRAMEWORK }}
-        run: |
-          if [ -z "$HMI_LIBAPPFRAMEWORK" ] || [ -z "$HMI_LIBCOREFRAMEWORK" ]; then
-            echo "the secrets HMI_LIBAPPFRAMEWORK / HMI_LIBCOREFRAMEWORK are not set"
-            exit 1
-          fi
-          lib="$RUNNER_TEMP/hmi-libs"
-          mkdir -p "$lib" .local/hmi-libs
-          printf '%s' "$HMI_LIBAPPFRAMEWORK" | base64 -d > "$lib/libAppFramework.A.7z"
-          printf '%s' "$HMI_LIBCOREFRAMEWORK" | base64 -d > "$lib/libCoreFramework.A.7z"
-          for name in libAppFramework.A libCoreFramework.A; do
-            7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$lib/$name" "$lib/$name.7z"
-            found=$(find "$lib/$name" -name "$name.so" | head -n 1)
-            test -n "$found"
-            mv "$found" ".local/hmi-libs/$name.so"
+          if [ -z "$RES_7Z_PASSWORD" ]; then echo "the secret RES_7Z_PASSWORD is not set"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/local" .local
+          curl -fsSL -o "$RUNNER_TEMP/.local.7z" "$VM_ARCHIVE_URL"
+          7z x -bso0 -bsp0 -p"$RES_7Z_PASSWORD" -o"$RUNNER_TEMP/local" "$RUNNER_TEMP/.local.7z"
+          rm "$RUNNER_TEMP/.local.7z"
+          # the files may sit in a folder inside the archive: the one with qnx.qcow2 is .local
+          disk=$(find "$RUNNER_TEMP/local" -name qnx.qcow2 | head -n 1)
+          if [ -z "$disk" ]; then echo ".local.7z has no qnx.qcow2"; exit 1; fi
+          shopt -s dotglob
+          mv "$(dirname "$disk")"/* .local/
+          rm -rf "$RUNNER_TEMP/local" .local/password.txt
+          # packed on Windows: OpenSSH wants LF line ends in its files
+          for file in .local/ssh_config .local/known_hosts .local/nbt_qnx_build_rsa .local/pem/*.pem; do
+            if [ -f "$file" ]; then sed -i 's/\r$//' "$file"; fi
           done
-          rm -rf "$lib"
+          chmod 600 .local/nbt_qnx_build_rsa 2>/dev/null || true
+          ls -R .local
 
-      - name: SSH settings into .local
-        env:
-          QNX_SSH_KEY: ${{ secrets.QNX_SSH_KEY }}
-          QNX_HOST_KEY: ${{ secrets.QNX_HOST_KEY }}
-          QNX_USER: ${{ secrets.QNX_USER }}
-        run: |
-          umask 077
-          printf '%s\n' "$QNX_SSH_KEY" > .local/nbt_qnx_build_rsa
-          printf '[127.0.0.1]:2222 %s\n' "$QNX_HOST_KEY" > .local/known_hosts
-          sed "s/^\( *User \).*/\1$QNX_USER/" config/ssh_config.example > .local/ssh_config
-
-      - name: Android Auto certificates into .local (release only)
+      - name: Release version
         id: version
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        env:
-          HU_CERT_PEM: ${{ secrets.HU_CERT_PEM }}
-          HU_KEY_PEM: ${{ secrets.HU_KEY_PEM }}
-          HU_CA_PEM: ${{ secrets.HU_CA_PEM }}
         run: |
-          if [ -z "$HU_CERT_PEM" ] || [ -z "$HU_KEY_PEM" ] || [ -z "$HU_CA_PEM" ]; then
-            echo "HU_CERT_PEM / HU_KEY_PEM / HU_CA_PEM not set: no release"
+          if [ ! -f .local/pem/cert.pem ] || [ ! -f .local/pem/key.pem ] || [ ! -f .local/pem/ca.pem ]; then
+            echo "no pem/cert.pem, key.pem, ca.pem in .local.7z: no release"
             exit 0
           fi
-          umask 077
-          mkdir -p .local/pem
-          printf '%s\n' "$HU_CERT_PEM" > .local/pem/cert.pem
-          printf '%s\n' "$HU_KEY_PEM" > .local/pem/key.pem
-          printf '%s\n' "$HU_CA_PEM" > .local/pem/ca.pem
           echo "version=$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
       - name: Build

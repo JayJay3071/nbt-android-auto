@@ -1,15 +1,15 @@
 """The QNX 6.5.0 build VM, booted with QEMU for one build (scripts/build_all.py, on a PC and in CI alike).
 
-The files you provide, in .local/ (not committed; the CI secret with the same content in brackets):
+The files you provide, in .local/ (not committed; CI takes the same files from the encrypted archive .local.7z):
 
-  qnx.qcow2                      the VM disk (fetched by you; CI: VM_ARCHIVE_URL + RES_7Z_PASSWORD, res.7z)
-  hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder (CI: HMI_LIBAPPFRAMEWORK)
-  hmi-libs/libCoreFramework.A.so (CI: HMI_LIBCOREFRAMEWORK)
-  ssh_config                     Host qnx-build -> 127.0.0.1 port 2222, the VM's build user (CI: QNX_USER)
-  known_hosts                    the VM's host key for [127.0.0.1]:2222 (CI: QNX_HOST_KEY)
-  nbt_qnx_build_rsa              the build user's private key (CI: QNX_SSH_KEY); .pub next to it
-  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload (CI: HU_CERT_PEM, HU_KEY_PEM,
-                                 HU_CA_PEM); optional: without them the programs are built but no payload is made
+  qnx.qcow2                      the VM disk (fetched by you)
+  hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
+  hmi-libs/libCoreFramework.A.so
+  ssh_config                     Host qnx-build -> 127.0.0.1 port 2222, the VM's build user
+  known_hosts                    the VM's host key for [127.0.0.1]:2222
+  nbt_qnx_build_rsa              the build user's private key; .pub next to it
+  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload; optional: without them the
+                                 programs are built but no payload is made
 
 Fetched by the build itself: NBT-AAD (build_all.py), and on Windows MinGit (Git for Windows' portable build, for every
 git call of the build), 7-Zip and QEMU, pinned releases (SHA-256 / SHA-512 checked), into .local/mingit-<version>/,
@@ -136,26 +136,26 @@ def marks():
 
 
 def checklist(need_payload=False):
-    """Check every file the build needs; print the list (each with its CI secret) only when one that is needed is
-    missing. need_payload (--install): the three .pem files count as needed. Returns (all needed there, payload
-    possible)."""
+    """Check every file the build needs; print the list (marked [.local.7z]: CI takes it from there) only when one
+    that is needed is missing. need_payload (--install): the three .pem files count as needed. Returns (all needed there,
+    payload possible)."""
     windows = os.name == "nt"
     payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
     items = [
-        # (needed, there, what, CI secret)
-        (True, (LOCAL / "qnx.qcow2").is_file(), r".local\qnx.qcow2  (the VM disk)", "VM_ARCHIVE_URL + RES_7Z_PASSWORD"),
+        # (needed, there, what, where CI takes it from)
+        (True, (LOCAL / "qnx.qcow2").is_file(), r".local\qnx.qcow2  (the VM disk)", ".local.7z"),
         (True, (HMI_LIBS / "libAppFramework.A.so").is_file(), r".local\hmi-libs\libAppFramework.A.so",
-         "HMI_LIBAPPFRAMEWORK"),
+         ".local.7z"),
         (True, (HMI_LIBS / "libCoreFramework.A.so").is_file(), r".local\hmi-libs\libCoreFramework.A.so",
-         "HMI_LIBCOREFRAMEWORK"),
-        (True, ssh_config_ok(), r".local\ssh_config  (Host qnx-build, HostName 127.0.0.1, Port 2222, User)", "QNX_USER"),
-        (True, known_host_ok(), r".local\known_hosts  (an entry for [127.0.0.1]:2222)", "QNX_HOST_KEY"),
-        (True, KEY.is_file(), r".local\nbt_qnx_build_rsa  (private key)", "QNX_SSH_KEY"),
+         ".local.7z"),
+        (True, ssh_config_ok(), r".local\ssh_config  (Host qnx-build, HostName 127.0.0.1, Port 2222, User)", ".local.7z"),
+        (True, known_host_ok(), r".local\known_hosts  (an entry for [127.0.0.1]:2222)", ".local.7z"),
+        (True, KEY.is_file(), r".local\nbt_qnx_build_rsa  (private key)", ".local.7z"),
         (False, KEY.with_suffix(".pub").is_file(), r".local\nbt_qnx_build_rsa.pub  (public key, in the VM)", "-"),
         (need_payload, (AA_PEM / "cert.pem").is_file(), r".local\pem\cert.pem  (Android Auto, for the payload)",
-         "HU_CERT_PEM"),
-        (need_payload, (AA_PEM / "key.pem").is_file(), r".local\pem\key.pem", "HU_KEY_PEM"),
-        (need_payload, (AA_PEM / "ca.pem").is_file(), r".local\pem\ca.pem", "HU_CA_PEM"),
+         ".local.7z"),
+        (need_payload, (AA_PEM / "key.pem").is_file(), r".local\pem\key.pem", ".local.7z"),
+        (need_payload, (AA_PEM / "ca.pem").is_file(), r".local\pem\ca.pem", ".local.7z"),
         (False, PASSWORD.is_file(), r".local\password.txt  (head unit's root password for --install; else asked)", "-"),
     ]
     if not windows:
@@ -167,11 +167,12 @@ def checklist(need_payload=False):
             print("note: no .local/pem/{cert,key,ca}.pem: the programs are built, but no installer payload is made")
         return complete, payload
     there_mark, missing_mark, absent_mark = marks()
-    print("Build: files in .local (CI secret in brackets); %s there, %s missing, %s optional"
+    print("Build: files in .local ([.local.7z]: CI takes it from .local.7z); %s there, %s missing, %s optional"
           % (there_mark, missing_mark, absent_mark))
-    for needed, there, what, secret in items:
+    for needed, there, what, source in items:
         mark = there_mark if there else (missing_mark if needed else absent_mark)
-        print("  %s %-78s [%s]" % (mark, what if windows else what.replace("\\", "/"), secret))
+        where = "" if source == "-" else "[%s]" % source
+        print("  %s %-78s %s" % (mark, what if windows else what.replace("\\", "/"), where))
     if (LOCAL / "known_hosts").is_file() and not known_host_ok():
         plain = subprocess.run(["ssh-keygen", "-F", "127.0.0.1", "-f", str(LOCAL / "known_hosts")],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

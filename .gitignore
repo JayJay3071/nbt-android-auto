@@ -1,5 +1,6 @@
 # Private development files: car dumps, SSH configs, keys, head-unit libraries, logs
 /.local/
+/.local.7z
 /build/
 
 # Keys and host pinning

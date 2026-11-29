@@ -1,6 +1,6 @@
 # For scripts/build_all.py: copy to .local/ssh_config and replace the User value (the VM's build user, not
-# root; the CI secret QNX_USER). The key is .local/nbt_qnx_build_rsa (build_all.py passes it itself), the host key
-# .local/known_hosts with a line "[127.0.0.1]:2222 ssh-rsa AAAA..." (the CI secret QNX_HOST_KEY after the host field).
+# root). The key is .local/nbt_qnx_build_rsa (build_all.py passes it itself), the host key .local/known_hosts with a
+# line "[127.0.0.1]:2222 ssh-rsa AAAA..." (the contents of the VM's /etc/ssh/ssh_host_rsa_key.pub after the host field).
 Host qnx-build
     HostName 127.0.0.1
     Port 2222

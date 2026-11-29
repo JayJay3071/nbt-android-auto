@@ -41,19 +41,19 @@ export PATH=$QNX_HOST/usr/bin:$PATH
 `python scripts/build_all.py` boots the build VM from `.local\qnx.qcow2` itself, builds, ends the VM, and makes the
 installer payload when the Android Auto certificates are there. No VMware / VirtualBox and no host-only network; CI
 does the same. It first checks the files you provide; when a required one is missing it prints the checklist (green check: there, red cross: missing, dash: optional) and stops. The
-files, all in `.local\` (not committed; the CI secret with the same content in brackets):
+files, all in `.local\` (not committed; CI takes the same files from `.local.7z`, see [Building on GitHub](#building-on-github)):
 
-| File | Content | |
+| File | Content | In `.local.7z` (CI) |
 |---|---|---|
-| `qnx.qcow2` | the VM disk (fetch it however you get it) | `VM_ARCHIVE_URL` + `RES_7Z_PASSWORD` |
-| `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | `HMI_LIBAPPFRAMEWORK` |
-| `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | `HMI_LIBCOREFRAMEWORK` |
-| `ssh_config` | from `config/ssh_config.example`, with the VM's build user | `QNX_USER` |
-| `known_hosts` | `[127.0.0.1]:2222 ssh-rsa AAAA...`: the VM's host key | `QNX_HOST_KEY` |
-| `nbt_qnx_build_rsa` | the build user's private key (its ACL is set to you only: Windows' OpenSSH requires it) | `QNX_SSH_KEY` |
-| `nbt_qnx_build_rsa.pub` | its public half (optional, for reference; it is in the VM) | - |
-| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` |
-| `password.txt` | optional: the head unit's root password (first line) for `--install`; without it, it is asked for | - |
+| `qnx.qcow2` | the VM disk (fetch it however you get it) | yes |
+| `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | yes |
+| `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | yes |
+| `ssh_config` | from `config/ssh_config.example`, with the VM's build user | yes |
+| `known_hosts` | `[127.0.0.1]:2222 ssh-rsa AAAA...`: the VM's host key | yes |
+| `nbt_qnx_build_rsa` | the build user's private key (its ACL is set to you only: Windows' OpenSSH requires it) | yes |
+| `nbt_qnx_build_rsa.pub` | its public half (optional, for reference; it is in the VM) | no |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | yes |
+| `password.txt` | optional: the head unit's root password (first line) for `--install`; without it, it is asked for | no |
 
 The HMI libraries are BMW software from your own NBT (copy them read only from the HMI's library directory): never
 commit or publish them.
@@ -79,29 +79,29 @@ then `ssh -F .local/ssh_config -i .local/nbt_qnx_build_rsa -o UserKnownHostsFile
 ## Building on GitHub
 
 `.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Ubuntu runner and uploads the programs,
-the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner writes the secrets
-below into the `.local\` files of [The build VM with QEMU](#the-build-vm-with-qemu) and runs `scripts/build_all.py`,
-as on a PC (QEMU with KVM).
+the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner fills `.local/` from
+one encrypted archive, `.local.7z`, and runs `scripts/build_all.py`, as on a PC (QEMU with KVM).
 
-The VM disk is not in the repository: the runner downloads `res.7z` (the VM disk `qnx.qcow2`, AES-encrypted with a
-password; packed with `7z a -mhe=on -p res.7z qnx.qcow2`, so even the file names stay hidden) from a release. Converting
-a VMware disk: see [Setting up QNX 6.5.0](#setting-up-qnx-650).
+`.local.7z` holds the files of [The build VM with QEMU](#the-build-vm-with-qemu) (not in the repository; at the top of
+the archive or in one folder): `qnx.qcow2`, `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so`,
+`ssh_config`, `known_hosts`, `nbt_qnx_build_rsa` and `pem\` (without `pem\` no release is made; `password.txt` is not
+needed and is ignored). Packed in `.local\` with the build's own 7-Zip into `.local.7z` next to it (ignored by git),
+AES-encrypted, file names hidden too (`-mhe=on`; `-p` asks for the password):
 
-Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+```
+cd .local
+```
+```
+7zip-25.01\7z.exe a -mhe=on -p ..\.local.7z qnx.qcow2 hmi-libs ssh_config known_hosts nbt_qnx_build_rsa pem
+```
+
+Upload it where the runner can download it, e.g. as an asset of a release. Converting a VMware disk: see
+[Setting up QNX 6.5.0](#setting-up-qnx-650). Repository secrets (Settings > Secrets and variables > Actions > Secrets):
 
 | Name | Value |
 |---|---|
-| `RES_7Z_PASSWORD` | the password of `res.7z` and of the two library archives |
-| `QNX_SSH_KEY` | the build user's private key (the contents of `nbt_qnx_build_rsa`) |
-| `QNX_HOST_KEY` | the VM's public host key, the contents of its `/etc/ssh/ssh_host_rsa_key.pub` |
-| `QNX_USER` | the VM's build user (not root) |
-| `HMI_LIBAPPFRAMEWORK` | `libAppFramework.A.7z` (`libAppFramework.A.so` from the NBT, encrypted with the same password), base64-encoded |
-| `HMI_LIBCOREFRAMEWORK` | `libCoreFramework.A.7z` (`libCoreFramework.A.so`), base64-encoded |
-| `VM_ARCHIVE_URL` | where `res.7z` is downloaded from |
-| `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` | the contents of `cert.pem`, `key.pem`, `ca.pem` from `rt/` of a release payload (the public NBT-AAD head-unit identity); without them no release is made |
-
-A secret holds at most 48 KB. Base64 of a file in PowerShell, to the clipboard:
-`[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\libCoreFramework.A.7z")) | Set-Clipboard`
+| `VM_ARCHIVE_URL` | where `.local.7z` is downloaded from |
+| `RES_7Z_PASSWORD` | its password |
 
 On the default branch the workflow also publishes a release `v<date>.<run number>-<first 8 characters of the commit>`:
 the Windows installer `NBT-AndroidAuto-Installer-<version>.exe` (one file, the payload inside; built on a Windows runner
