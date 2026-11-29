@@ -76,11 +76,11 @@ Click **Save diagnostic logs** in the installer and attach the zip to a
 | [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md) | Controller, steering wheel, audio sources, microphone and iDrive page in detail |
 | [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md) | Development log of the Android Auto USB and TLS bring-up |
 | [src/README.md](src/README.md) | Which program on the head unit comes from which source files |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setting up the QNX 6.5 build VM, working on the car |
+| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setting up the QNX 6.5 toolchain, building, working on the car |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Everyday build, install and debug commands |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
-Everything builds from this repository with one command in a QNX 6.5.0 VM: `python scripts/build_all.py`.
+Everything builds from this repository with one command and the QNX SDP 6.5.0 toolchain: `python scripts/build_all.py`.
 
 ## Credits and license
 

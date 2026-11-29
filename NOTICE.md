@@ -39,7 +39,7 @@ download the release archive.
 H.264 decoder and no GPL or non-free parts, licensed under the GNU Lesser General Public License 2.1 or later
 (<https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html>). FFmpeg is not included in this repository; the build
 scripts download that tag, and [scripts/ffmpeg_qnx.py](scripts/ffmpeg_qnx.py),
-[scripts/build-ffmpeg-qnx.sh](scripts/build-ffmpeg-qnx.sh) and `src/android_auto/decoder/ffmpeg/` (configuration,
+[scripts/build_qnx.py](scripts/build_qnx.py) and `src/android_auto/decoder/ffmpeg/` (configuration,
 list of files with their SHA-256) rebuild the same libraries, so `nbt_decoder` can be relinked against a modified
 FFmpeg. The assembly is built with yasm 1.3.0 (BSD), which is not part of the binaries.
 
@@ -136,7 +136,7 @@ permission below. They contain no code from NBT-AAD or the rest of this project:
 
 - the decoder `nbt_decoder`: `src/android_auto/decoder/nbt_decoder.c`, `src/android_auto/decoder/ffmpeg/objects.txt`
   and `src/android_auto/decoder/ffmpeg/sources.txt`, and the FFmpeg build scripts `scripts/ffmpeg_qnx.py` and
-  `scripts/build-ffmpeg-qnx.sh`
+  `scripts/build_qnx.py`
 - its hardware decoding path: `src/android_auto/decoder/nbt_hwdec.h`
 - its trip computer box: the icons in `src/android_auto/decoder/nbt_panel_font.h` (the glyph bitmaps rendered from
   DejaVu Sans stay under the DejaVu / Bitstream Vera font license, see [DejaVu fonts](#dejavu-fonts)) and their

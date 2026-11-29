@@ -16,8 +16,8 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 1. **Android Auto audio.** Today music goes over Bluetooth. The plan and current findings are in
    [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md) (audio source switching over MOST, like the video path).
-2. **Build automation.** `scripts/build_all.py` builds everything in the VM (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md));
-   a GitHub Actions job that at least builds the installer from a release payload would still help.
+2. **Build automation.** `scripts/build_all.py` builds everything with the QNX toolchain, CI on each push (see
+   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 3. **Other cars and NBT software levels**, and possibly NBT Evo (different DSI library).
 4. **Latency**: the Cinemo HTTP buffer adds controller delay. Hardware decoding (`-wd 1`) was tried and made it worse
    (larger io-nme queue), see the comment in `src/android_auto/nbt_decode_runner.c`.
@@ -28,8 +28,8 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 - Get an overview first: [src/README.md](src/README.md) shows which source file becomes which program on the head unit.
 
-- To build anything for the head unit you need **QNX 6.5.0** in a VM. You can download it from QNX; the setup (video
-  walkthrough and a BIOS date tip) is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setting-up-qnx-650).
+- To build anything for the head unit you need the **QNX SDP 6.5.0** toolchain for Windows. You can download it from
+  QNX; the setup is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setting-up-qnx-650).
 
 - Read the safety rules in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#safety-rules-learned-the-hard-way). Some
   experiments restart the head unit; a few rules keep the car usable.

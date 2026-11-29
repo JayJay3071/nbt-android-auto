@@ -176,10 +176,10 @@ so FFmpeg's `configure` and assembler cannot run there (details in `scripts/ffmp
   and GCC 4.4.2 and are kept in `src/android_auto/decoder/ffmpeg/` with the list of needed files and their SHA-256.
 - `build_all.py` clones FFmpeg `n2.8.22` once into `local/`, checks every file, assembles the 22 assembly files with
   yasm 1.3.0 (on Windows the official `yasm-1.3.0-win64.exe`, downloaded once into `local/`, SHA-256 checked) and
-  sends sources and objects to the VM.
-- `scripts/build-ffmpeg-qnx.sh` probes the QNX C library for the values configure would have checked, compiles the
-  C files with qcc and puts everything into `libavcodec.a` / `libavutil.a`. The libraries are kept in
-  `~/.nbt-build/ffmpeg-<key>` in the VM and reused until an input changes (the first build takes a few minutes).
+  puts sources and objects into the work folder.
+- `scripts/build_qnx.py` probes the QNX C library for the values configure would have checked, compiles the C files
+  with qcc and puts everything into `libavcodec.a` / `libavutil.a`. The libraries are kept in
+  `local/ffmpeg-lib-<key>` and reused until an input changes (the first build takes a few minutes).
 
 Without the assembly the car decoded a picture in ~10 ms, with it ~7 ms.
 

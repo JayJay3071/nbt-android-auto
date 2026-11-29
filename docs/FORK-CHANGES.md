@@ -156,7 +156,8 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 - `nbt_key`: `--watch`, `back`, `source`, `cm <fkt> <op> <bytes>` (see [WORKFLOW.md](WORKFLOW.md)).
 - `scripts/nbt_reset.py`: reboot the head unit from a laptop over ENET (UDS 11 01 through the gateway), kept as a
   reference.
-- `build_all.py` boots the QNX VM itself with QEMU (`local/qnx.qcow2`); `--install` installs and reboots the car.
+- `build_all.py` compiles with the QNX SDP 6.5.0 Windows toolchain in `local/QNX650` (`scripts/build_qnx.py`; no QNX
+  VM any more, CI on a Windows runner); `--install` installs and reboots the car.
 
 ## Open issues
 

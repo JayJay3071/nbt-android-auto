@@ -1,4 +1,4 @@
-"""lwIP, Monocypher, libopus and FAAD2 for nbt_carplay (src/carplay), taken by build_all.py into the VM archive.
+"""lwIP, Monocypher, libopus and FAAD2 for nbt_carplay (src/carplay), taken by build_all.py into the work folder.
 
 SPDX-License-Identifier: GPL-3.0-only
 Copyright (C) 2026 Valentin Radu
@@ -13,7 +13,7 @@ Copyright (C) 2026 Valentin Radu
   FAAD2 2.11.2 (GPL-2.0-or-later, https://github.com/knik0/faad2, tag 2.11.2): wireless CarPlay's AAC-LC (media)
 
 Each is cloned once into local/ (only the tag, without CR LF conversion) and must be at the expected commit; only its
-source folders go into the archive (lwip/src/..., monocypher/src/..., opus/celt/..., faad2/libfaad/...). None is part
+source folders go into the work folder (lwip/src/..., monocypher/src/..., opus/celt/..., faad2/libfaad/...). None is part
 of this repository.
 """
 import subprocess

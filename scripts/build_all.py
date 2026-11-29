@@ -1,8 +1,7 @@
-"""Build every program of the installed package from this repository in the QNX 6.5.0 VM, booted with QEMU.
+"""Build every program of the installed package from this repository with the QNX SDP 6.5.0 toolchain in local/QNX650.
 
 What it does:
-  0. checks the files it needs in local/ (scripts/local_vm.py prints the list, with the CI secret of each), boots the
-     VM from local/qnx.qcow2 with QEMU (fetched on Windows) and copies the two HMI libraries into it
+  0. checks the files it needs in local/ (scripts/local_setup.py prints the list when one is missing)
   1. clones NBT-AAD once into local/reference-nbt-aad at commit 41975f2 (the checkout must stay unmodified)
   2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in local/), applies the legacy-UTCTime patch and the
      QNX configuration; clones FFmpeg n2.8.22 once into local/ for nbt_decoder (files SHA-256 checked, see
@@ -11,15 +10,15 @@ What it does:
      see scripts/carplay_deps.py)
   3. prepares the NBT-AAD core: upstream milestone-7 + scripts/aa_session_overlay.py + patches/*.patch + our
      Mbed TLS crypto backend (src/android_auto/aa_cryptor_mbedtls.cpp)
-  4. sends everything plus src/ and scripts/build-qnx.sh to the VM and runs the build there
-  5. fetches the programs into build/qnx-build-<time>/ and creates the plugin's text/image files
+  4. puts all of it with src/ into build/qnx-build-<time>/work/ and compiles it there (scripts/build_qnx.py)
+  5. writes the programs to build/qnx-build-<time>/programs/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
-  7. ends the VM and, with local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
+  7. with local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
   8. with --install: installs the payload on the car and reboots the head unit (installer/nbt_aa_installer.py; the
      root password comes from local/password.txt or is asked for at the start, so the rest runs unattended)
 
-Requirements: Python 3.8+, OpenSSH (ssh/scp); --install also paramiko 3.x. On Linux / macOS git and
-qemu-system-x86_64 on PATH (on Windows the build fetches its own git, MinGit, and QEMU).
+Requirements: Python 3.8+; --install also paramiko 3.x. On Linux / macOS git on PATH (on Windows the build fetches
+its own git, MinGit).
 Examples:
   python scripts/build_all.py --install
   python scripts/build_all.py --compare installer/payload
@@ -27,7 +26,6 @@ Examples:
 import argparse
 import getpass
 import hashlib
-import io
 import re
 import shutil
 import subprocess
@@ -38,7 +36,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-import local_vm
+import build_qnx
+import local_setup
 from aa_session_overlay import harden_session
 from carplay_deps import add_carplay_deps
 from ffmpeg_qnx import add_ffmpeg
@@ -46,7 +45,6 @@ from mbedtls_legacy_time import patch_x509
 from mbedtls_empty_name import patch_x509_empty_name
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = "qnx-build"
 NBT_AAD_URL = "https://github.com/Sq00ky/Supra-iDrive6-Android-Auto"
 NBT_AAD = ROOT / "local/reference-nbt-aad"
 NBT_AAD_REVISION = "41975f269b065dbdbc77af9f568387cd22b9ed27"
@@ -68,19 +66,16 @@ def git(*args, cwd=None):
     return subprocess.run(["git", *args], cwd=cwd, check=True, stdout=subprocess.PIPE).stdout.decode().strip()
 
 
-class Archive:
-    """Deterministic tar archive (fixed owner, mode and an old timestamp the VM clock accepts)."""
+class Stage:
+    """The work folder the toolchain compiles in: add(name, data) writes work/<name>."""
 
-    def __init__(self, path):
-        self.tar = tarfile.open(path, "w", format=tarfile.GNU_FORMAT)
+    def __init__(self, folder):
+        self.folder = folder
 
-    def add(self, name, data, mode=0o600):
-        info = tarfile.TarInfo(name)
-        info.size, info.mode, info.mtime = len(data), mode, 946684800
-        self.tar.addfile(info, io.BytesIO(data))
-
-    def close(self):
-        self.tar.close()
+    def add(self, name, data, mode=None):
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
 def text(path):
@@ -167,7 +162,6 @@ def add_repo_sources(archive):
         for path in sorted((ROOT / folder).rglob("*")):
             if path.is_file() and path.suffix in (".c", ".cpp", ".h", ".hpp"):
                 archive.add(path.relative_to(ROOT).as_posix(), text(path))
-    archive.add("build-qnx.sh", text(ROOT / "scripts/build-qnx.sh"), 0o700)
 
 
 def add_expected(archive, payload):
@@ -187,26 +181,19 @@ def main():
     parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
     args = parser.parse_args()
 
-    if (ROOT / ".local").is_dir() and not local_vm.LOCAL.exists():
+    if (ROOT / ".local").is_dir() and not local_setup.LOCAL.exists():
         raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
-    complete, payload = local_vm.checklist(need_payload=args.install)
+    complete, payload = local_setup.checklist(need_payload=args.install)
     if not complete:
         raise SystemExit("missing files in local (above): nothing built")
     car = car_login(args.car) if args.install else None
-    local_vm.use_mingit()
+    local_setup.use_mingit()
     fetch_nbt_aad(NBT_AAD)
-    local_vm.protect_key()
-    ssh = ["-F", str(local_vm.LOCAL / "ssh_config"), "-o", "UserKnownHostsFile=" + str(local_vm.LOCAL / "known_hosts"),
-           "-i", str(local_vm.KEY), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
-    process = local_vm.boot(ssh)
-    try:
-        out = build(ssh, local_vm.copy_hmi_libs(ssh), args.compare)
-    finally:
-        local_vm.stop(process)
+    out = build(args.compare)
     if payload:
         version = [args.version] if args.version else []
         subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
-                        "--pem-dir", str(local_vm.AA_PEM)], check=True)
+                        "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
         install_on_car(*car, force=args.force)
     return 0
@@ -224,8 +211,8 @@ def car_login(host):
     tool = installer()
     if tool.paramiko is None:
         raise SystemExit('--install needs paramiko: pip install "paramiko>=3.4,<4"')
-    if local_vm.PASSWORD.is_file():
-        lines = local_vm.PASSWORD.read_text(encoding="utf-8-sig").splitlines()
+    if local_setup.PASSWORD.is_file():
+        lines = local_setup.PASSWORD.read_text(encoding="utf-8-sig").splitlines()
         password = lines[0] if lines else ""
     else:
         password = getpass.getpass("root password of the head unit %s: " % host)
@@ -250,59 +237,36 @@ def install_on_car(host, password, force=False):
         raise SystemExit("head unit: %s" % error)
 
 
-def build(ssh, hmi_libs, compare):
-    """The build in the VM (over SSH); returns the local output folder build/qnx-build-<time>."""
-    def remote(command, timeout=60):
-        return subprocess.run(["ssh", *ssh, HOST, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=timeout)
-
-    probe = remote('test "`uname -s`" = QNX && test "`uname -r`" = 6.5.0 && test "`id -u`" != 0 && echo VM_OK')
-    if b"VM_OK" not in probe.stdout:
-        raise SystemExit("The host is not a QNX 6.5.0 VM with a non-root user:\n" + probe.stdout.decode(errors="replace"))
-
+def build(compare):
+    """Stage everything in build/qnx-build-<time>/work and compile it there; returns build/qnx-build-<time>."""
     run_id = "qnx-build-" + time.strftime("%Y%m%dT%H%M%S")
     out = ROOT / "build" / run_id
-    out.mkdir(parents=True)
-    archive_path = out / "source.tar"
-    archive = Archive(archive_path)
-    add_mbedtls(archive)
-    add_nbt_aad(archive, NBT_AAD)
-    add_repo_sources(archive)
+    work = out / "work"
+    work.mkdir(parents=True)
+    stage = Stage(work)
+    add_mbedtls(stage)
+    add_nbt_aad(stage, NBT_AAD)
+    add_repo_sources(stage)
     try:
-        add_ffmpeg(archive)   # FFmpeg for nbt_decoder; without it the other programs are still built
+        add_ffmpeg(stage)   # FFmpeg for nbt_decoder; without it the other programs are still built
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
         print("FFmpeg not available, nbt_decoder is skipped:", error)
     try:
-        add_carplay_deps(archive)   # lwIP, Monocypher, libopus, FAAD2 for nbt_carplay; without them it is skipped
+        add_carplay_deps(stage)   # lwIP, Monocypher, libopus, FAAD2 for nbt_carplay; without them it is skipped
     except (OSError, subprocess.CalledProcessError, SystemExit) as error:
         print("lwIP / Monocypher not available, nbt_carplay is skipped:", error)
     if compare:
-        add_expected(archive, compare.resolve())
-    archive.close()
-
-    folder = ".nbt-build/" + run_id
-    remote("umask 077; mkdir -p " + folder)
-    subprocess.run(["scp", "-O", "-q", *ssh, str(archive_path), "%s:%s/source.tar" % (HOST, folder)],
-                   check=True, timeout=300)
-    print("building in the VM:", folder, flush=True)
-    result = remote("cd %s && tar xf source.tar && HMI_LIBS=%s sh build-qnx.sh" % (folder, hmi_libs), timeout=1800)
-    log = result.stdout.decode(errors="replace")
-    (out / "build.log").write_text(log, encoding="utf-8")
-    print(log[log.find("== oneplus_native"):] if "== oneplus_native" in log else log[-3000:])
-    if result.returncode != 0 or "BUILD_QNX_DONE" not in log:
-        remote("rm -rf " + folder)   # the log is kept locally; a full VM disk fails the next link (user 2026-11-12)
-        raise SystemExit("VM build failed, full log: " + str(out / "build.log"))
+        add_expected(stage, compare.resolve())
 
     programs = out / "programs"
-    programs.mkdir()
+    print("compiling in", work, flush=True)
+    try:
+        built = build_qnx.build(work, programs, local_setup.HMI_LIBS, out / "build.log")
+    except SystemExit as error:
+        raise SystemExit("%s\nfull log: %s" % (error, out / "build.log"))
     for name in PROGRAMS:
-        fetched = subprocess.run(["scp", "-O", "-q", *ssh, "%s:%s/out/%s" % (HOST, folder, name), str(programs / name)],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if fetched.returncode != 0:
+        if name not in built:
             print("not built:", name)
-    # every run made a new folder in the VM and nothing removed it: the VM disk filled up ("final link failed: Bad file
-    # descriptor", user 2026-11-12). The programs are fetched now, so the folder goes.
-    remote("rm -rf " + folder)
     resources = out / "plugin-resources"
     subprocess.run([sys.executable, str(ROOT / "src/idrive/make_aa_entry_resources.py"), str(resources)], check=True)
     shutil.copy(ROOT / "scripts/nbt-aa-boot.sh", programs / "boot.sh")

@@ -1,14 +1,15 @@
 # Development guide
 
 This page explains how the pieces are built and how to work on the car safely. **One command builds every program of
-the installed package** in the QNX VM: `python scripts/build_all.py` (see [Building everything](#building-everything)).
+the installed package** with the QNX SDP 6.5.0 toolchain on your PC: `python scripts/build_all.py` (see
+[Building everything](#building-everything)).
 Built from this repository, the programs are byte-identical to the ones in installer 2026.11.10.2 (details below).
 
 ## What you need
 
-- **QNX Software Development Platform 6.5.0 (x86)** installed in a VM disk (`local/qnx.qcow2`; the build boots it
-  with QEMU). It can be downloaded from QNX; it is not part of this repository. The compiler is `qcc -V4.4.2,gcc_ntox86` (C) / `gcc_ntox86_cpp` (C++).
-  See [Setting up QNX 6.5.0](#setting-up-qnx-650) below.
+- **QNX Software Development Platform 6.5.0** for Windows hosts (the win32 installer; its installed folder, e.g.
+  `C:\QNX650`, goes to `local\QNX650`). It can be downloaded from QNX; it is not part of this repository. The compiler
+  is `qcc -V4.4.2,gcc_ntox86` (C) / `gcc_ntox86_cpp` (C++). See [Setting up QNX 6.5.0](#setting-up-qnx-650) below.
 - A Windows, macOS or Linux machine with Python 3.10+ for the installer and the helper scripts.
 - An NBT with SSH root access for testing. A few proprietary libraries have to be copied **from your own NBT** for
   linking (see below). Never commit them.
@@ -17,41 +18,33 @@ Private files belong in `local/` and build output in `build/`; both are ignored 
 
 ## Setting up QNX 6.5.0
 
-1. Download **QNX 6.5.0** from QNX.
-2. Install it in a VM. This video shows everything you need, step by step:
-   [QNX 6.5.0 setup on YouTube](https://www.youtube.com/watch?v=3yjVaIwzPsc&t=182s).
-3. Give it an unprivileged build user with key login (the public key from `local/nbt_qnx_build_rsa.pub` in its
-   `~/.ssh/authorized_keys`), and let it start its network and sshd by itself at boot: QEMU's network is DHCP on the
-   e1000 card (`wm0`), e.g. in `/etc/rc.d/rc.local`: `dhcp.client -i wm0` and `/usr/sbin/sshd`.
-4. The build boots the VM disk with QEMU: a VMware / VirtualBox disk is converted once with
-   `qemu-img convert -f vmdk -O qcow2 QNX.vmdk local/qnx.qcow2`. The clock is not an issue: QEMU starts the VM on
-   2011-11-18 (QNX 6.5.0's license is expired at today's date).
+1. Download **QNX SDP 6.5.0** for Windows hosts (win32) from QNX, the same release (6.5.0 or 6.5.0 SP1) as the
+   programs were built with so far.
+2. Install it (e.g. to `C:\QNX650`) and copy the installed folder to `local\QNX650\` of the repository. The build
+   uses only that folder: it sets `QNX_HOST` (`local\QNX650\host\win32\x86`), `QNX_TARGET`
+   (`local\QNX650\target\qnx6`) and `PATH` itself, as `qnx650-env.bat` does.
 
-The old QNX OpenSSH 5.2 needs `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa` and `MACs +hmac-sha1`
-(`config/ssh_config.example` has them, only for this host). Environment for a build shell in the VM:
+To compile something by hand, in `cmd`:
 
-```sh
-export QNX_HOST=/usr/qnx650/host/qnx6/x86
-export QNX_TARGET=/usr/qnx650/target/qnx6
-export PATH=$QNX_HOST/usr/bin:$PATH
+```
+C:\QNX650\qnx650-env.bat
+```
+```
+qcc -V4.4.2,gcc_ntox86 -O2 -Wall -Wextra src\hello_nbt.c -o hello_nbt
 ```
 
-## The build VM with QEMU
+## The build on this PC
 
-`python scripts/build_all.py` boots the build VM from `local\qnx.qcow2` itself, builds, ends the VM, and makes the
-installer payload when the Android Auto certificates are there. No VMware / VirtualBox and no host-only network; CI
-does the same. It first checks the files you provide; when a required one is missing it prints the checklist (green check: there, red cross: missing, dash: optional) and stops. The
-files, all in `local\` (not committed; CI takes the same files from `local.7z`, see [Building on GitHub](#building-on-github)):
+`python scripts/build_all.py` compiles everything with `local\QNX650` and makes the installer payload when the Android
+Auto certificates are there; CI does the same. It first checks the files you provide; when a required one is missing
+it prints the checklist (green check: there, red cross: missing, dash: optional) and stops. The files, all in `local\`
+(not committed; CI takes the same files from `local.7z`, see [Building on GitHub](#building-on-github)):
 
 | File | Content | In `local.7z` (CI) |
 |---|---|---|
-| `qnx.qcow2` | the VM disk (fetch it however you get it) | yes |
+| `QNX650\` | the QNX SDP 6.5.0 toolchain, see [Setting up QNX 6.5.0](#setting-up-qnx-650) | yes |
 | `hmi-libs\libAppFramework.A.so` | from the NBT's HMI library folder | yes |
 | `hmi-libs\libCoreFramework.A.so` | from the NBT's HMI library folder | yes |
-| `ssh_config` | from `config/ssh_config.example`, with the VM's build user | yes |
-| `known_hosts` | `[127.0.0.1]:2222 ssh-rsa AAAA...`: the VM's host key | yes |
-| `nbt_qnx_build_rsa` | the build user's private key (its ACL is set to you only: Windows' OpenSSH requires it) | yes |
-| `nbt_qnx_build_rsa.pub` | its public half (optional, for reference; it is in the VM) | no |
 | `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | yes |
 | `password.txt` | optional: the head unit's root password (first line) for `--install`; without it, it is asked for | no |
 
@@ -59,54 +52,41 @@ The HMI libraries are BMW software from your own NBT (copy them read only from t
 commit or publish them.
 
 Fetched by the build itself, once, into `local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it
-unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg and the CarPlay libraries, and on Windows
-MinGit 2.56.1 (`mingit-2.56.1\`: Git for Windows' portable build, used for every git call of the build, so Git need not
-be installed), 7-Zip 25.01 (`7zip-25.01\`, only to unpack QEMU) and QEMU: a pinned release of Stefan Weil's Windows build (`QEMU_VERSION` in
-`scripts/local_vm.py`), unpacked from its installer into `local\qemu-<version>\`. All are pinned and checked
-(commit, SHA-256 / SHA-512); nothing is installed. QEMU runs with WHPX (Windows feature "Windows Hypervisor Platform";
-enable it in `optionalfeatures`, reboot) and falls back to plain emulation, much slower, when WHPX is not there. On
-Linux / macOS `git` and the `qemu-system-x86_64` on PATH are used (KVM / HVF). The disk is opened with `-snapshot`: every build
-starts from the same clean VM; QEMU's output goes to `local\qemu.log`.
-
-To start the VM by hand (e.g. to look around in it):
-
-```
-qemu-system-x86_64 -accel whpx,kernel-irqchip=off -m 256 -drive file=qnx.qcow2,format=qcow2,if=ide -nic user,model=e1000,hostfwd=tcp::2222-:22 -rtc base=2011-11-18T00:00:00 -display none
-```
-
-then `ssh -F local/ssh_config -i local/nbt_qnx_build_rsa -o UserKnownHostsFile=local/known_hosts qnx-build`.
+unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg (its compiled libraries are kept in
+`ffmpeg-lib-<key>\` and reused), yasm, the CarPlay libraries, and on Windows MinGit 2.56.1 (`mingit-2.56.1\`: Git for
+Windows' portable build, used for every git call of the build, so Git need not be installed). All are pinned and
+checked (commit, SHA-256); nothing is installed.
 
 ## Building on GitHub
 
-`.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Ubuntu runner and uploads the programs,
-the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner fills `local/` from
-one encrypted archive, `local.7z`, and runs `scripts/build_all.py`, as on a PC (QEMU with KVM).
+`.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Windows runner and uploads the
+programs, the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner fills
+`local/` from one encrypted archive, `local.7z`, and runs `scripts/build_all.py`, as on a PC.
 
-`local.7z` holds the files of [The build VM with QEMU](#the-build-vm-with-qemu) (not in the repository; at the top of
-the archive or in one folder): `qnx.qcow2`, `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so`,
-`ssh_config`, `known_hosts`, `nbt_qnx_build_rsa` and `pem\` (without `pem\` no release is made; `password.txt` is not
-needed and is ignored). Packed in `local\` with the build's own 7-Zip into `local.7z` next to it (ignored by git),
-AES-encrypted, file names hidden too (`-mhe=on`; `-p` asks for the password):
+`local.7z` holds the files of [The build on this PC](#the-build-on-this-pc) (not in the repository; at the top of the
+archive or in one folder): `QNX650\`, `hmi-libs\` and `pem\` (without `pem\` no release is made; `password.txt` is
+not needed and is ignored). Packed in `local\` with 7-Zip into `local.7z` next to it (ignored by git), AES-encrypted,
+file names hidden too (`-mhe=on`; `-p` asks for the password):
 
 ```
 cd local
 ```
 ```
-7zip-25.01\7z.exe a -mhe=on -p ..\local.7z qnx.qcow2 hmi-libs ssh_config known_hosts nbt_qnx_build_rsa pem
+"C:\Program Files\7-Zip\7z.exe" a -mhe=on -p ..\local.7z QNX650 hmi-libs pem
 ```
 
 Upload it where the runner can download it, e.g. as an asset of a release. To use it on a PC: extract it into
-`local\` in the repository folder (7-Zip: "Extract to local\"). Converting a VMware disk: see
-[Setting up QNX 6.5.0](#setting-up-qnx-650). Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+`local\` in the repository folder (7-Zip: "Extract to local\"). Repository secrets (Settings > Secrets and variables >
+Actions > Secrets):
 
 | Name | Value |
 |---|---|
-| `VM_ARCHIVE_URL` | where `local.7z` is downloaded from |
+| `VM_ARCHIVE_URL` | where `local.7z` is downloaded from (the name is from when it held a VM disk) |
 | `RES_7Z_PASSWORD` | its password |
 
 On the default branch the workflow also publishes a release `v<date>.<run number>-<first 8 characters of the commit>`:
-the Windows installer `NBT-AndroidAuto-Installer-<version>.exe` (one file, the payload inside; built on a Windows runner
-with `installer/build_windows.ps1`), the Python installer (`nbt_aa_installer.py`, `requirements.txt`, its README and
+the Windows installer `NBT-AndroidAuto-Installer-<version>.exe` (one file, the payload inside; built with
+`installer/build_windows.ps1`), the Python installer (`nbt_aa_installer.py`, `requirements.txt`, its README and
 the `payload/` made by `installer/make_payload.py --built`) as one ZIP, and `SHA256SUMS.txt`. The description links every commit since the previous release of the workflow.
 GitHub adds the source archives to every release itself.
 
@@ -117,7 +97,7 @@ the secrets.
 
 Which program is built from which files: [src/README.md](../src/README.md).
 
-Once: the files in `local\` of [The build VM with QEMU](#the-build-vm-with-qemu). Every build:
+Once: the files in `local\` of [The build on this PC](#the-build-on-this-pc). Every build:
 
 ```sh
 python scripts/build_all.py --compare installer/payload
@@ -130,10 +110,11 @@ password from `local\password.txt`, first line, else it is asked for first; `--c
 
 - `build/qnx-build-<time>/programs/` - all programs for the head unit, plus `boot.sh` / `restart.sh`
 - `build/qnx-build-<time>/plugin-resources/` - plugin XML, manifest and the text/image ZIPs
-- `build/qnx-build-<time>/build.log` - the full VM log with the comparison table
+- `build/qnx-build-<time>/build.log` - every compiler command and its output, with the comparison table
+- `build/qnx-build-<time>/work/` - the sources as they were compiled
 - `installer/payload/` - the installer payload, with the three `.pem` files in `local\pem\`
 
-What `build_all.py` puts together (on your PC) and `scripts/build-qnx.sh` compiles (in the VM):
+What `build_all.py` puts together and `scripts/build_qnx.py` compiles:
 
 | Step | What |
 |---|---|
