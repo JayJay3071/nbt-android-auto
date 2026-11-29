@@ -3,8 +3,7 @@ Usage: python installer/make_payload.py [version]
        python installer/make_payload.py [version] --built build/qnx-build-<time> [--pem-dir <folder>]
 The payload contains binaries and the head-unit TLS identity; it is not committed (see .gitignore) but bundled into the
 release builds. Rebuild libNbtAndroidAuto.so in the QNX VM after any change to src/idrive/aa_entry_plugin.cpp first.
---built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders,
-plus nbt_reset ("Restart system" on the Android Auto page);
+--built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders;
 the PEM files (public NBT-AAD head-unit identity) then come from --pem-dir (default: rt/ of an existing payload,
 e.g. unpacked from a release ZIP).
 """
@@ -64,9 +63,6 @@ def built_files(built, pem_dir):
         else:
             source = programs / leaf
         result.append((source, name, target, mode))
-    # "Restart system" on the Android Auto page (src/idrive/reboot); the car-specific "gateway" file next to it is written
-    # by the installer itself (its Gateway field or the HSFZ search), not part of the payload
-    result.append((programs / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'))
     return result
 
 

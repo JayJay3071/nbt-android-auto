@@ -2,6 +2,9 @@
 """Reboot the NBT head unit over ENET with a diagnostic ECU reset (UDS 11 01, hardReset), the same request
 Tool32's STEUERGERAETE_RESET sends. Python 3 standard library only.
 
+Kept as a reference: the package reboots with QNX's "shutdown -S reboot" since 2026-11-29 (the page's "Restart
+system", nbt_aa_installer.py --cli reboot, build_all.py --install). This needs no SSH login, only the ENET cable.
+
     python nbt_reset.py                 find the gateway with the HSFZ 6811 broadcast, then reset
     python nbt_reset.py --host IP       skip discovery, use this gateway address
     python nbt_reset.py --type 2        reset type: 1 hardReset (default), 2 keyOffOnReset, 3 softReset

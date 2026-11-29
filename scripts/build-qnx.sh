@@ -87,10 +87,6 @@ else
   echo "SKIPPED: no libAppFramework.A.so / libCoreFramework.A.so in $HMI_LIBS (copy them from your NBT)"
 fi
 
-echo "== nbt_reset (Restart system on the Android Auto page)"
-cd $W/src/idrive/reboot
-$CC -O2 -Wall -Wextra nbt_reset.c -lsocket -o $OUT/nbt_reset
-
 echo "== nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)"
 cd $W/src/carplay
 if ! $CC -O2 -Wall -Wextra -Wc,-std=gnu99 $TLSINC nbt_carplay_probe.c $TLSLIBS -lusbdi -o $OUT/nbt_carplay_probe; then
