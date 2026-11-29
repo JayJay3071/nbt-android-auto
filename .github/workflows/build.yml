@@ -1,8 +1,8 @@
-# Builds every program of the package on each push with scripts/build_all.py (the QNX SDP 6.5.0 Windows toolchain, on
-# a GitHub-hosted Windows runner), and uploads them as an artifact (docs/DEVELOPMENT.md, "Building on GitHub"). On the
-# default branch it also publishes a release: the Windows installer (.exe, double-click) and the Python installer with
-# its payload (ZIP), no sources (GitHub adds its source archives itself), described by the commits since the previous
-# release.
+# One job on a GitHub-hosted Windows runner, as on a PC: builds every program of the package on each push with
+# scripts/build_all.py (the QNX SDP 6.5.0 Windows toolchain) and uploads them as an artifact (docs/DEVELOPMENT.md,
+# "Building on GitHub"). On the default branch it also publishes a release: the Windows installer (.exe, double-click)
+# and the Python installer with its payload (ZIP), no sources (GitHub adds its source archives itself), described by the
+# commits since the previous release.
 #
 # Everything build_all.py needs in local/ comes from one encrypted archive, local.7z: the same files as on a PC
 # (QNX650/, qnxconfig/, hmi-libs/, pem/; without pem/ no release is made). Two secrets (Settings > Secrets and variables > Actions >
@@ -28,8 +28,6 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -37,6 +35,8 @@ jobs:
       VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the release notes: the commits since the previous release
 
       - uses: actions/setup-python@v5
         with:
@@ -110,44 +110,11 @@ jobs:
           ./installer/build_windows.ps1 -Python (Get-Command python).Source
           Move-Item installer/dist/NBT-AndroidAuto-Installer.exe "release/NBT-AndroidAuto-Installer-${{ steps.version.outputs.version }}.exe"
 
-      - name: Upload the release files
-        if: steps.version.outputs.version
-        uses: actions/upload-artifact@v4
-        with:
-          name: release
-          path: release/
-          if-no-files-found: error
-
-      - name: Build log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-${{ github.run_number }}-${{ steps.short.outputs.sha }}
-          path: build/qnx-build-*/build.log
-          if-no-files-found: ignore
-
-      - name: Remove the private files
-        if: always()
-        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig
-
-  release:
-    needs: build
-    if: needs.build.outputs.version
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # the commits since the previous release
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: release
-          path: release
-
       - name: Release
+        if: steps.version.outputs.version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           tag="v$VERSION"
           (cd release && sha256sum * > SHA256SUMS.txt)
@@ -170,3 +137,15 @@ jobs:
             git log --no-merges --format="- [%h](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/%H) %s" $range
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --target "$GITHUB_SHA" --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.md" release/*
+
+      - name: Build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}-${{ steps.short.outputs.sha }}
+          path: build/qnx-build-*/build.log
+          if-no-files-found: ignore
+
+      - name: Remove the private files
+        if: always()
+        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig
