@@ -13,7 +13,7 @@ Every file is written as <name>.tmp, read back and compared byte by byte, and on
 running HMI never sees a half-written file. Uninstall removes exactly these two directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs [--host 169.254.199.99] [--gateway 169.254.x.x]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|reboot [--host 169.254.199.99] [--gateway 169.254.x.x]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
 """
 import argparse
@@ -86,6 +86,8 @@ T = {
     'done_uninstall': ('Entfernt. Nach dem naechsten iDrive-Neustart ist der Menuepunkt weg.',
                        'Removed. The menu entry is gone after the next iDrive restart.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
+    'rebooting': ('Starte die Head Unit neu (shutdown -S reboot) ...', 'Rebooting the head unit (shutdown -S reboot) ...'),
+    'rebooted': ('Die Head Unit startet neu.', 'The head unit is rebooting.'),
     'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "System neu starten"): %s',
                       'Found and stored the gateway of the car (for "Restart system"): %s'),
     'gateway_missing': ('Gateway des Autos nicht gefunden: "System neu starten" auf der Seite geht erst, wenn seine '
@@ -388,6 +390,27 @@ def save_logs(nbt, log, target_zip, root=''):
     log('%d files saved: %s' % (count, target_zip))
 
 
+def reboot(nbt, log):
+    """Reboot the head unit with QNX's shutdown (an orderly shutdown, then the reboot). The SSH connection ends with
+    it, so a closed channel counts as done; an exit code (shutdown not found, refused) as failure."""
+    log(tr('rebooting'))
+    transport = nbt.client.get_transport()
+    channel = transport.open_session(timeout=20)
+    channel.exec_command('shutdown -S reboot')
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if channel.exit_status_ready():
+            code = channel.recv_exit_status()
+            if code != 0:
+                err = channel.recv_stderr(65536) if channel.recv_stderr_ready() else b''
+                raise InstallError('shutdown -S reboot failed (%d): %s' % (code, err.decode('utf-8', 'replace')))
+            break
+        if channel.closed or not transport.is_active():
+            break
+        time.sleep(0.1)
+    log(tr('rebooted'))
+
+
 def checked_gateway(text):
     """The gateway field as an IPv4 address, '' if empty; InstallError if it is something else (it goes into a file
     the head unit's page passes to a program)."""
@@ -412,6 +435,8 @@ def run_cli(args):
                       args.root)
         elif args.cli == 'install':
             install(nbt, print, args.root, force=args.force, gateway=checked_gateway(args.gateway))
+        elif args.cli == 'reboot':
+            reboot(nbt, print)
         else:
             uninstall(nbt, print, args.root)
     finally:
@@ -556,7 +581,7 @@ def run_gui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'reboot'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')

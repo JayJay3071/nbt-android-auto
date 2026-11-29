@@ -15,12 +15,17 @@ What it does:
   5. fetches the programs into build/qnx-build-<time>/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
   7. ends the VM and, with .local/pem/{cert,key,ca}.pem, makes the installer payload (installer/make_payload.py)
+  8. with --install: installs the payload on the car and reboots the head unit (installer/nbt_aa_installer.py; the
+     root password comes from .local/password.txt or is asked for at the start, so the rest runs unattended)
 
-Requirements: Python 3.8+, git, OpenSSH (ssh/scp); on Linux / macOS qemu-system-x86_64 on PATH.
-Example:
+Requirements: Python 3.8+, OpenSSH (ssh/scp); --install also paramiko 3.x. On Linux / macOS git and
+qemu-system-x86_64 on PATH (on Windows the build fetches its own git, MinGit, and QEMU).
+Examples:
+  python scripts/build_all.py --install
   python scripts/build_all.py --compare installer/payload
 """
 import argparse
+import getpass
 import hashlib
 import io
 import re
@@ -176,11 +181,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compare", type=Path, help="installer payload folder to compare with (e.g. installer/payload)")
     parser.add_argument("--version", help="version of the installer payload (default: today's date)")
+    parser.add_argument("--install", action="store_true",
+                        help="then install the payload on the car and reboot the head unit")
+    parser.add_argument("--car", default="169.254.199.99", help="--install: the head unit's IP address")
+    parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
     args = parser.parse_args()
 
-    complete, payload = local_vm.checklist()
+    complete, payload = local_vm.checklist(need_payload=args.install)
     if not complete:
         raise SystemExit("missing files in .local (above): nothing built")
+    car = car_login(args.car) if args.install else None
+    local_vm.use_mingit()
     fetch_nbt_aad(NBT_AAD)
     local_vm.protect_key()
     ssh = ["-F", str(local_vm.LOCAL / "ssh_config"), "-o", "UserKnownHostsFile=" + str(local_vm.LOCAL / "known_hosts"),
@@ -194,7 +205,47 @@ def main():
         version = [args.version] if args.version else []
         subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
                         "--pem-dir", str(local_vm.AA_PEM)], check=True)
+    if car:
+        install_on_car(*car, force=args.force)
     return 0
+
+
+def installer():
+    sys.path.insert(0, str(ROOT / "installer"))
+    import nbt_aa_installer
+    return nbt_aa_installer
+
+
+def car_login(host):
+    """The head unit's root password, from .local/password.txt (first line) or asked for before the build, checked by
+    logging in once, so the build runs unattended."""
+    tool = installer()
+    if tool.paramiko is None:
+        raise SystemExit('--install needs paramiko: pip install "paramiko>=3.4,<4"')
+    if local_vm.PASSWORD.is_file():
+        lines = local_vm.PASSWORD.read_text(encoding="utf-8-sig").splitlines()
+        password = lines[0] if lines else ""
+    else:
+        password = getpass.getpass("root password of the head unit %s: " % host)
+    try:
+        tool.Nbt(host, 22, "root", password=password).close()
+    except tool.InstallError as error:
+        raise SystemExit("head unit: %s" % error)
+    return host, password
+
+
+def install_on_car(host, password, force=False):
+    """The fresh installer/payload onto the car (as installer --cli install), then the reboot."""
+    tool = installer()
+    try:
+        nbt = tool.Nbt(host, 22, "root", password=password)
+        try:
+            tool.install(nbt, print, force=force)
+            tool.reboot(nbt, print)
+        finally:
+            nbt.close()
+    except tool.InstallError as error:
+        raise SystemExit("head unit: %s" % error)
 
 
 def build(ssh, hmi_libs, compare):

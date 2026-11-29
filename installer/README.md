@@ -53,7 +53,8 @@ python3 nbt_aa_installer.py --cli install
 ```
 
 The first line installs paramiko (version 4 no longer supports the NBT's old `ssh-rsa`), the second opens the window,
-the third installs from the terminal (`--gateway <ip>` sets the gateway address, otherwise it is searched). The `payload/` folder must be next to the script.
+the third installs from the terminal (`--gateway <ip>` sets the gateway address, otherwise it is searched);
+`--cli reboot` reboots the head unit (`shutdown -S reboot`). The `payload/` folder must be next to the script.
 
 ## For developers
 

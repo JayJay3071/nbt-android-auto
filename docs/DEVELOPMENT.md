@@ -52,18 +52,20 @@ files, all in `.local\` (not committed; the CI secret with the same content in b
 | `known_hosts` | `[127.0.0.1]:2222 ssh-rsa AAAA...`: the VM's host key | `QNX_HOST_KEY` |
 | `nbt_qnx_build_rsa` | the build user's private key (its ACL is set to you only: Windows' OpenSSH requires it) | `QNX_SSH_KEY` |
 | `nbt_qnx_build_rsa.pub` | its public half (optional, for reference; it is in the VM) | - |
-| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload) | `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | Android Auto TLS identity, from `rt/` of a release payload (optional: without them no payload; needed for `--install`) | `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` |
+| `password.txt` | optional: the head unit's root password (first line) for `--install`; without it, it is asked for | - |
 
 The HMI libraries are BMW software from your own NBT (copy them read only from the HMI's library directory): never
 commit or publish them.
 
 Fetched by the build itself, once, into `.local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it
-unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg and the CarPlay libraries, and on Windows 7-Zip
-25.01 (`7zip-25.01\`, only to unpack QEMU) and QEMU: a pinned release of Stefan Weil's Windows build (`QEMU_VERSION` in
+unmodified, the build applies our changes to a copy), Mbed TLS, FFmpeg and the CarPlay libraries, and on Windows
+MinGit 2.56.1 (`mingit-2.56.1\`: Git for Windows' portable build, used for every git call of the build, so Git need not
+be installed), 7-Zip 25.01 (`7zip-25.01\`, only to unpack QEMU) and QEMU: a pinned release of Stefan Weil's Windows build (`QEMU_VERSION` in
 `scripts/local_vm.py`), unpacked from its installer into `.local\qemu-<version>\`. All are pinned and checked
 (commit, SHA-256 / SHA-512); nothing is installed. QEMU runs with WHPX (Windows feature "Windows Hypervisor Platform";
 enable it in `optionalfeatures`, reboot) and falls back to plain emulation, much slower, when WHPX is not there. On
-Linux / macOS the `qemu-system-x86_64` on PATH is used (KVM / HVF). The disk is opened with `-snapshot`: every build
+Linux / macOS `git` and the `qemu-system-x86_64` on PATH are used (KVM / HVF). The disk is opened with `-snapshot`: every build
 starts from the same clean VM; QEMU's output goes to `.local\qemu.log`.
 
 To start the VM by hand (e.g. to look around in it):
@@ -121,7 +123,9 @@ python scripts/build_all.py --compare installer/payload
 ```
 
 `--compare` is optional (an installer payload, for example unpacked from a release ZIP); `--version` sets the payload's
-version (default: today's date). The run takes about 5 minutes (most of it Mbed TLS) and leaves:
+version (default: today's date). `--install` also installs the payload on the car and reboots the head unit (the root
+password from `.local\password.txt`, first line, else it is asked for first; `--car <ip>`, `--force` as in the installer): build and deploy in one command,
+`python scripts\build_all.py --install`. The run takes about 5 minutes (most of it Mbed TLS) and leaves:
 
 - `build/qnx-build-<time>/programs/` - all programs for the head unit, plus `boot.sh` / `restart.sh`
 - `build/qnx-build-<time>/plugin-resources/` - plugin XML, manifest and the text/image ZIPs

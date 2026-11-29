@@ -24,23 +24,18 @@ The head unit's shell has no `head`: use `sed 3q` instead (`tail` exists). Its `
 git am "%USERPROFILE%\Downloads\<patch file>.patch"
 ```
 
-2. Build and package (boots the QNX VM from `.local\qnx.qcow2` with QEMU; the payload is made with the PEM files
-   in `.local\pem`):
+2. Build, install on the car and reboot the head unit, in one go (takes the root password from `.local\password.txt`,
+   first line, or asks for it first; then runs by itself: boots the QNX VM from `.local\qnx.qcow2` with QEMU, builds, makes the payload with the PEM files in
+   `.local\pem`, installs it, reboots with `shutdown -S reboot`):
 ```
-python scripts\build_all.py
-```
-
-3. Install:
-```
-python installer\nbt_aa_installer.py --cli install
+python scripts\build_all.py --install
 ```
 Files already on the head unit with the same content are not written again (`same` in the output). To write
-everything anyway, add `--force`.
+everything anyway, add `--force`; another head unit address: `--car <ip>`.
 
-4. Reboot the head unit: Multimedia → CarPlay / Android Auto → **Restart system**, or from the laptop:
-```
-python scripts\nbt_reset.py
-```
+Separately: `python scripts\build_all.py` only builds; `python installer\nbt_aa_installer.py --cli install` installs
+the last payload; `python installer\nbt_aa_installer.py --cli reboot` reboots. Or on the car: Multimedia → CarPlay /
+Android Auto → **Restart system**.
 
 Undo the last patch before it is pushed: `git reset --hard HEAD~1`. Undo a pushed commit: `git revert <commit>`.
 

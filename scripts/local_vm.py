@@ -11,8 +11,9 @@ The files you provide, in .local/ (not committed; the CI secret with the same co
   pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload (CI: HU_CERT_PEM, HU_KEY_PEM,
                                  HU_CA_PEM); optional: without them the programs are built but no payload is made
 
-Fetched by the build itself: NBT-AAD (build_all.py), and on Windows 7-Zip and QEMU, both pinned releases (SHA-256 /
-SHA-512 checked), into .local/7zip-<version>/ and .local/qemu-<version>/; nothing is installed. QEMU is Stefan Weil's
+Fetched by the build itself: NBT-AAD (build_all.py), and on Windows MinGit (Git for Windows' portable build, for every
+git call of the build), 7-Zip and QEMU, pinned releases (SHA-256 / SHA-512 checked), into .local/mingit-<version>/,
+.local/7zip-<version>/ and .local/qemu-<version>/; nothing is installed. QEMU is Stefan Weil's
 Windows build (qemu.weilnetz.de), unpacked from its installer with 7-Zip. It runs with WHPX ("Windows Hypervisor
 Platform" feature) and falls back to plain emulation (TCG, much slower) when WHPX is not there. On Linux / macOS the
 QEMU on PATH is used (KVM / HVF). The disk is opened with -snapshot: every build starts from the same clean VM.
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +44,13 @@ SEVEN_ZIP_VERSION = "25.01"
 SEVEN_ZIP_URL = "https://github.com/ip7z/7zip/releases/download/%s/" % SEVEN_ZIP_VERSION
 SEVEN_ZIP_FILES = {"7zr.exe": "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875",
                    "7z2501-x64.exe": "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f"}
+# MinGit (Git for Windows without the shell and GUI): git for the build on Windows, which has none by default
+MINGIT_VERSION = "2.56.1"
+MINGIT_URL = ("https://github.com/git-for-windows/git/releases/download/v%s.windows.1/MinGit-%s-64-bit.zip"
+              % (MINGIT_VERSION, MINGIT_VERSION))
+MINGIT_SHA256 = "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd"   # as in its release notes
 KEY = LOCAL / "nbt_qnx_build_rsa"
+PASSWORD = LOCAL / "password.txt"   # optional: the head unit's root password for build_all.py --install
 HMI_LIBS = LOCAL / "hmi-libs"
 AA_PEM = LOCAL / "pem"
 
@@ -57,6 +65,25 @@ def download(url, path, algorithm, expected):
         path.unlink()
         raise SystemExit("%s: %s mismatch, deleted" % (path, algorithm.upper()))
     return digest
+
+
+def use_mingit():
+    """Windows: the pinned MinGit, fetched once into .local/mingit-<version>/, first on PATH for this process and the
+    programs it starts (every "git" of the build). Elsewhere the system's git."""
+    if os.name != "nt":
+        return
+    folder = LOCAL / ("mingit-" + MINGIT_VERSION)
+    if not (folder / "cmd" / "git.exe").is_file():
+        archive = LOCAL / ("MinGit-%s-64-bit.zip" % MINGIT_VERSION)
+        download(MINGIT_URL, archive, "sha256", MINGIT_SHA256)
+        with zipfile.ZipFile(archive) as source:
+            for name in source.namelist():
+                path = Path(name)
+                if path.is_absolute() or ".." in path.parts or ":" in name:
+                    raise SystemExit("MinGit archive: unexpected path " + name)
+            source.extractall(folder)
+        archive.unlink()
+    os.environ["PATH"] = str(folder / "cmd") + os.pathsep + os.environ.get("PATH", "")
 
 
 def seven_zip():
@@ -110,7 +137,8 @@ def marks():
 
 def checklist(need_payload=False):
     """Check every file the build needs; print the list (each with its CI secret) only when one that is needed is
-    missing. need_payload: the three .pem files count as needed. Returns (all needed there, payload possible)."""
+    missing. need_payload (--install): the three .pem files count as needed. Returns (all needed there, payload
+    possible)."""
     windows = os.name == "nt"
     payload = all((AA_PEM / name).is_file() for name in ("cert.pem", "key.pem", "ca.pem"))
     items = [
@@ -128,8 +156,10 @@ def checklist(need_payload=False):
          "HU_CERT_PEM"),
         (need_payload, (AA_PEM / "key.pem").is_file(), r".local\pem\key.pem", "HU_KEY_PEM"),
         (need_payload, (AA_PEM / "ca.pem").is_file(), r".local\pem\ca.pem", "HU_CA_PEM"),
+        (False, PASSWORD.is_file(), r".local\password.txt  (head unit's root password for --install; else asked)", "-"),
     ]
     if not windows:
+        items.append((True, shutil.which("git") is not None, "git on PATH", "-"))
         items.append((True, shutil.which("qemu-system-x86_64") is not None, "qemu-system-x86_64 on PATH", "-"))
     complete = all(there for needed, there, _, _ in items if needed)
     if complete:
@@ -151,7 +181,8 @@ def checklist(need_payload=False):
     if not payload and not need_payload:
         print("  (without the three .pem files the programs are built, but no installer payload is made)")
     print("  fetched by the build: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries" +
-          (", 7-Zip %s, QEMU %s" % (SEVEN_ZIP_VERSION, QEMU_VERSION) if windows else ""), flush=True)
+          (", MinGit %s, 7-Zip %s, QEMU %s" % (MINGIT_VERSION, SEVEN_ZIP_VERSION, QEMU_VERSION) if windows else ""),
+          flush=True)
     return complete, payload
 
 
