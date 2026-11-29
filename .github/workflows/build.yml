@@ -34,11 +34,11 @@ jobs:
     env:
       VM_ARCHIVE_URL: ${{ secrets.VM_ARCHIVE_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # the release notes: the commits since the previous release
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -76,7 +76,7 @@ jobs:
         run: python scripts/build_all.py ${VERSION:+--version "$VERSION"}
 
       - name: Upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nbt-android-auto-${{ github.run_number }}-${{ steps.short.outputs.sha }}
           path: |
@@ -136,7 +136,7 @@ jobs:
 
       - name: Build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: build-log-${{ github.run_number }}-${{ steps.short.outputs.sha }}
           path: build/qnx-build-*/build.log
