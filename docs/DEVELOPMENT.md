@@ -107,7 +107,7 @@ python scripts/build_all.py --compare installer/payload
 ```
 
 `--compare` is optional (an installer payload, for example unpacked from a release ZIP); `--version` sets the payload's
-version (default: today's date). `--install` also installs the payload on the car and reboots the head unit (the root
+version (default: today's date); `-j N` runs N compilers at once (default: one per CPU). `--install` also installs the payload on the car and reboots the head unit (the root
 password from `local\password.txt`, first line, else it is asked for first; `--car <ip>`, `--force` as in the installer): build and deploy in one command,
 `python scripts\build_all.py --install`. The run takes about 5 minutes (most of it Mbed TLS) and leaves:
 

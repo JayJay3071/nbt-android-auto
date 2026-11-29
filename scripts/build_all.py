@@ -175,6 +175,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compare", type=Path, help="installer payload folder to compare with (e.g. installer/payload)")
     parser.add_argument("--version", help="version of the installer payload (default: today's date)")
+    parser.add_argument("-j", "--jobs", type=int, help="compiler runs at once (default: one per CPU)")
     parser.add_argument("--install", action="store_true",
                         help="then install the payload on the car and reboot the head unit")
     parser.add_argument("--car", default="169.254.199.99", help="--install: the head unit's IP address")
@@ -189,7 +190,7 @@ def main():
     car = car_login(args.car) if args.install else None
     local_setup.use_mingit()
     fetch_nbt_aad(NBT_AAD)
-    out = build(args.compare)
+    out = build(args.compare, args.jobs)
     if payload:
         version = [args.version] if args.version else []
         subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
@@ -237,7 +238,7 @@ def install_on_car(host, password, force=False):
         raise SystemExit("head unit: %s" % error)
 
 
-def build(compare):
+def build(compare, jobs=None):
     """Stage everything in build/qnx-build-<time>/work and compile it there; returns build/qnx-build-<time>."""
     run_id = "qnx-build-" + time.strftime("%Y%m%dT%H%M%S")
     out = ROOT / "build" / run_id
@@ -261,7 +262,7 @@ def build(compare):
     programs = out / "programs"
     print("compiling in", work, flush=True)
     try:
-        built = build_qnx.build(work, programs, local_setup.HMI_LIBS, out / "build.log")
+        built = build_qnx.build(work, programs, local_setup.HMI_LIBS, out / "build.log", jobs)
     except SystemExit as error:
         raise SystemExit("%s\nfull log: %s" % (error, out / "build.log"))
     for name in PROGRAMS:

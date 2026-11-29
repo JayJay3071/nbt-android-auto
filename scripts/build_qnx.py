@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,9 +57,10 @@ def use_toolchain():
 
 
 class Build:
-    def __init__(self, work, out, log):
+    def __init__(self, work, out, log, jobs):
         self.work, self.out, self.log = work, out, log
         self.qcc, self.ar, self.strip = tool("qcc"), tool("ntox86-ar"), tool("ntox86-strip")
+        self.pool = ThreadPoolExecutor(max_workers=max(1, jobs))
 
     def say(self, text):
         print(text, flush=True)
@@ -67,17 +69,31 @@ class Build:
 
     def run(self, args, cwd, quiet=False):
         """One command; its output goes to build.log (and the console unless quiet). Returns True on success."""
-        result = subprocess.run(args, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        text = result.stdout.decode(errors="replace")
-        self.log.write("$ " + " ".join(str(a) for a in args) + "\n" + text)
+        return self.run_all([(args, cwd)], quiet)[0]
+
+    def run_all(self, jobs, quiet=False):
+        """Independent commands [(args, cwd), ...] in parallel (--jobs at a time); their output goes to build.log in
+        the given order (and to the console unless quiet). Returns one True / False per command."""
+        def one(job):
+            args, cwd = job
+            result = subprocess.run(args, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            return result.returncode == 0, result.stdout.decode(errors="replace")
+
+        results = list(self.pool.map(one, jobs))
+        for (args, _), (_, text) in zip(jobs, results):
+            self.log.write("$ " + " ".join(str(a) for a in args) + "\n" + text)
+            if text.strip() and not quiet:
+                print(text.rstrip(), flush=True)
         self.log.flush()
-        if text.strip() and not quiet:
-            print(text.rstrip(), flush=True)
-        return result.returncode == 0
+        return [ok for ok, _ in results]
 
     def must(self, args, cwd, quiet=False):
-        if not self.run(args, cwd, quiet):
-            raise SystemExit("build failed: " + " ".join(str(a) for a in args[:3]) + " ... (see build.log)")
+        self.must_all([(args, cwd)], quiet)
+
+    def must_all(self, jobs, quiet=False):
+        for (args, _), ok in zip(jobs, self.run_all(jobs, quiet)):
+            if not ok:
+                raise SystemExit("build failed: " + " ".join(str(a) for a in args[:3]) + " ... (see build.log)")
 
     def cc(self, *args):
         return [self.qcc, *CC, *args]
@@ -108,10 +124,11 @@ def mbedtls(b):
     crypto = makefile_list(makefile, "OBJS_CRYPTO") + third_objects
     flags = ["-Wall", "-Wextra", "-Wformat=2", "-Wno-format-nonliteral", "-I.", "-I../include",
              "-D_FILE_OFFSET_BITS=64", *["-I" + i for i in includes], "-O2", "-D_QNX_SOURCE", "-Wc,-std=gnu99"]
-    for name, objects in (("libmbedcrypto.a", crypto), ("libmbedx509.a", makefile_list(makefile, "OBJS_X509")),
-                          ("libmbedtls.a", makefile_list(makefile, "OBJS_TLS"))):
-        for obj in objects:
-            b.must(b.cc(*flags, "-o", obj, "-c", obj[:-2] + ".c"), lib, quiet=True)
+    libraries = (("libmbedcrypto.a", crypto), ("libmbedx509.a", makefile_list(makefile, "OBJS_X509")),
+                 ("libmbedtls.a", makefile_list(makefile, "OBJS_TLS")))
+    b.must_all([(b.cc(*flags, "-o", obj, "-c", obj[:-2] + ".c"), lib) for _, objects in libraries for obj in objects],
+               quiet=True)
+    for name, objects in libraries:
         b.must([b.ar, "-src", name, *objects], lib, quiet=True)
 
 
@@ -148,34 +165,36 @@ def ffmpeg(b):
         config.write_text(text)
         probed.append("%s=%d" % (name, ok))
 
-    # what the QNX C library has (configure would find this out): compile and link a call
-    def probe(name, headers, statements):
+    # what the QNX C library has (configure would find this out): compile and link a call; each probe in its own
+    # file, all at once
+    names, jobs = [], []
+    for name, headers, statements in PROBES:
         lines = ["#include <%s>" % h for h in headers.split()]
         lines += ["int main(void) { volatile double d = 0.5; volatile float f = 0.5f; char b[64]; (void)d; (void)f; "
                   "(void)b;", "  %s; return 0; }" % statements]
-        (build / "probe.c").write_text("\n".join(lines) + "\n")
-        set_value(name, int(b.run(b.cc(*defs, *std, "probe.c", "-o", "probe", "-lm"), build, quiet=True)))
-
-    for name, headers, statements in PROBES:
-        probe(name, headers, statements)
+        (build / ("probe-%s.c" % name)).write_text("\n".join(lines) + "\n")
+        names.append(name)
+        jobs.append((b.cc(*defs, *std, "probe-%s.c" % name, "-o", "probe-" + name, "-lm"), build))
     # registers the inline assembly (CABAC) may use: not ebx with position-independent code, not ebp with a frame
     # pointer (configure's checks, in a function compiled with FFmpeg's options)
     for name, asm in (("HAVE_EBX_AVAILABLE", '"" :: "b"(0)'),
                       ("HAVE_EBP_AVAILABLE", '"xorl %%ebp, %%ebp" ::: "%ebp"')):
-        (build / "probe.c").write_text("void f(void); void f(void) { __asm__ volatile(%s); } int main(void) { f(); "
-                                       "return 0; }\n" % asm)
-        probe_cmd = b.cc(*defs, *std, "-Wc,-O3", "-Wc,-fomit-frame-pointer", "probe.c", "-o", "probe")
-        set_value(name, int(b.run(probe_cmd, build, quiet=True)))
+        (build / ("probe-%s.c" % name)).write_text("void f(void); void f(void) { __asm__ volatile(%s); } "
+                                                   "int main(void) { f(); return 0; }\n" % asm)
+        names.append(name)
+        jobs.append((b.cc(*defs, *std, "-Wc,-O3", "-Wc,-fomit-frame-pointer", "probe-%s.c" % name,
+                          "-o", "probe-" + name), build))
+    for name, ok in zip(names, b.run_all(jobs, quiet=True)):
+        set_value(name, int(ok))
     b.say("FFmpeg: C library probes: " + " ".join(probed))
     cflags = ["-I" + (out / "include").as_posix(), "-I" + (w / "ffmpeg").as_posix(), *defs, "-DHAVE_AV_CONFIG_H",
               "-D__unix__", *std, "-Wc,-march=i686", "-Wc,-O3", "-Wc,-fomit-frame-pointer", "-Wc,-fno-math-errno",
               "-Wc,-fno-signed-zeros", "-Wc,-fno-tree-vectorize", "-Wc,-Werror=return-type"]
     sources = [n for n in (cfg / "objects.txt").read_text().split() if n.endswith(".c")]
     b.say("FFmpeg: compiling %d files (a few minutes)" % len(sources))
-    for name in sources:
-        obj = build / (name.replace("/", "_")[:-2] + ".o")
-        # relative source name, from the work folder, as before: FFmpeg's assertions embed it (__FILE__)
-        b.must(b.cc(*cflags, "-c", "ffmpeg/" + name, "-o", obj.as_posix()), w, quiet=True)
+    # relative source names, from the work folder, as before: FFmpeg's assertions embed them (__FILE__)
+    b.must_all([(b.cc(*cflags, "-c", "ffmpeg/" + name, "-o", (build / (name.replace("/", "_")[:-2] + ".o")).as_posix()),
+                 w) for name in sources], quiet=True)
     for obj in (w / "ffmpeg-asm").glob("*.o"):   # the assembly, assembled with yasm by build_all.py
         shutil.copy(obj, build / obj.name)
     for lib in ("libavcodec", "libavutil"):
@@ -243,142 +262,151 @@ def carplay(b, tlsinc, tlslibs):
     inc = ["-I" + p.as_posix() for p in (w / "src/carplay", w / "src/carplay/lwip_port", lw / "include",
                                          w / "monocypher/src", w / "monocypher/src/optional", w / "opus/include",
                                          w / "faad2/include")] + tlsinc
-    ok = True
+    jobs = []
     # third-party code without warnings; ours with
     third = [lw / name for name in LWIP] + [w / "monocypher/src/monocypher.c",
                                             w / "monocypher/src/optional/monocypher-ed25519.c"]
     for c in third:
-        ok &= b.run(b.cc("-O2", "-w", "-Wc,-std=gnu99", *inc, "-c", c.as_posix(),
-                         "-o", (objects / (c.stem + ".o")).as_posix()), w)
+        jobs.append((b.cc("-O2", "-w", "-Wc,-std=gnu99", *inc, "-c", c.as_posix(),
+                          "-o", (objects / (c.stem + ".o")).as_posix()), w))
     # libopus (floating point, no SIMD) and FAAD2 (as its CMake build), objects prefixed against name clashes
     o = w / "opus"
     skip = {"opus_custom_demo.c", "opus_compare.c", "opus_demo.c", "repacketizer_demo.c"}
+    opus_inc = ["-I" + (o / d).as_posix() for d in ("include", "celt", "silk", "silk/float")]
     for folder in ("celt", "silk", "silk/float", "src"):
         for c in sorted((o / folder).glob("*.c")):
             if c.name in skip:
                 continue
-            ok &= b.run(b.cc("-O2", "-w", "-Wc,-std=gnu99", "-DOPUS_BUILD", "-DUSE_ALLOCA", "-DHAVE_LRINTF",
-                             "-DHAVE_LRINT", *["-I" + (o / d).as_posix() for d in ("include", "celt", "silk",
-                                                                                     "silk/float")],
-                             "-c", c.as_posix(), "-o", (objects / ("opus-" + c.stem + ".o")).as_posix()), w)
+            jobs.append((b.cc("-O2", "-w", "-Wc,-std=gnu99", "-DOPUS_BUILD", "-DUSE_ALLOCA", "-DHAVE_LRINTF",
+                              "-DHAVE_LRINT", *opus_inc, "-c", c.as_posix(),
+                              "-o", (objects / ("opus-" + c.stem + ".o")).as_posix()), w))
     for c in sorted((w / "faad2" / "libfaad").glob("*.c")):
-        ok &= b.run(b.cc("-O2", "-w", "-Wc,-std=gnu99", "-DHAVE_INTTYPES_H=1", "-DHAVE_MEMCPY=1", "-DHAVE_STRING_H=1",
-                         "-DHAVE_STRINGS_H=1", "-DHAVE_SYS_STAT_H=1", "-DHAVE_SYS_TYPES_H=1", "-DHAVE_LRINTF=1",
-                         '-DPACKAGE_VERSION="2.11.2"', "-I" + (w / "faad2/include").as_posix(),
-                         "-I" + (w / "faad2/libfaad").as_posix(), "-c", c.as_posix(),
-                         "-o", (objects / ("faad-" + c.stem + ".o")).as_posix()), w)
+        jobs.append((b.cc("-O2", "-w", "-Wc,-std=gnu99", "-DHAVE_INTTYPES_H=1", "-DHAVE_MEMCPY=1",
+                          "-DHAVE_STRING_H=1", "-DHAVE_STRINGS_H=1", "-DHAVE_SYS_STAT_H=1", "-DHAVE_SYS_TYPES_H=1",
+                          "-DHAVE_LRINTF=1", '-DPACKAGE_VERSION="2.11.2"', "-I" + (w / "faad2/include").as_posix(),
+                          "-I" + (w / "faad2/libfaad").as_posix(), "-c", c.as_posix(),
+                          "-o", (objects / ("faad-" + c.stem + ".o")).as_posix()), w))
     for c in CARPLAY:
-        ok &= b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", *inc, "-c", c + ".c",
-                         "-o", (objects / ("cp-" + c.split("/")[-1] + ".o")).as_posix()), w / "src/carplay")
+        jobs.append((b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", *inc, "-c", c + ".c",
+                          "-o", (objects / ("cp-" + c.split("/")[-1] + ".o")).as_posix()), w / "src/carplay"))
+    ok = all(b.run_all(jobs))
     # relative object names: one command line for a few hundred objects stays short
     link = sorted("carplay-obj/" + p.name for p in objects.glob("*.o"))
     if not (ok and b.run(b.cc(*link, *tlslibs, "-lusbdi", "-lm", "-o", (b.out / "nbt_carplay").as_posix()), w)):
         b.say("SKIPPED: nbt_carplay did not compile (see build.log)")
 
 
-def build(work, out, hmi_libs, log_path):
-    """All programs into out/; returns the names built. Raises SystemExit when a required program fails."""
-    def o(name):
-        return (out / name).as_posix()
-
+def build(work, out, hmi_libs, log_path, jobs=None):
+    """All programs into out/, up to `jobs` compiler runs at once (default: one per CPU); returns the names built.
+    Raises SystemExit when a required program fails."""
     use_toolchain()
     out.mkdir(parents=True, exist_ok=True)
     with open(log_path, "w", encoding="utf-8") as log:
-        b = Build(work, out, log)
-        w = work
-        a = w / "src" / "android_auto"
-        tlsinc = ["-I" + (w / "mbedtls-3.6.7/include").as_posix()]
-        tlslibs = [(w / "mbedtls-3.6.7/library" / n).as_posix() for n in ("libmbedtls.a", "libmbedx509.a",
-                                                                         "libmbedcrypto.a")]
-        aainc = tlsinc + ["-I" + (w / "reference/src").as_posix(), "-I" + (w / "reference/include").as_posix()]
+        b = Build(work, out, log, jobs or os.cpu_count() or 1)
+        try:
+            return compile_all(b, work, out, hmi_libs)
+        finally:
+            b.pool.shutdown()
 
-        b.say("== Mbed TLS 3.6.7 static libraries (a few minutes)")
-        mbedtls(b)
 
-        b.say("== NBT-AAD core: libnbt_aa_core.a")
-        core = w / "core"
-        core.mkdir(exist_ok=True)
-        for c in ("aa_session", "aa_cryptor", "audio/audio_acks", "sdr_builder", "crash_handler"):
-            b.must(b.cxx(*aainc, "-c", "reference/src/%s.cpp" % c, "-o", "core/%s.o" % c.split("/")[-1]), w)
-        core_objects = ["core/%s.o" % n for n in ("aa_session", "aa_cryptor", "audio_acks", "sdr_builder",
-                                                  "crash_handler")]
-        b.must([b.ar, "rcs", "libnbt_aa_core.a", *core_objects], w)
+def compile_all(b, work, out, hmi_libs):
+    def o(name):
+        return (out / name).as_posix()
 
-        b.say("== oneplus_native (USB/AOA + TLS + Android Auto session)")
-        b.must(b.cc("-Wall", "-Wextra", "-DNBT_AA_TLS_HANDSHAKE", "-DNBT_AA_CAPTURE", "-c", "oneplus_aoa.c",
-                    "-o", (w / "oneplus_aoa.o").as_posix()), a)
-        b.must(b.cxx(*aainc, "aa_video_capture.cpp", "aa_media_out.cpp", "aa_mic.cpp", "tls_usb_probe.cpp",
-                     (w / "oneplus_aoa.o").as_posix(), (w / "core/aa_cryptor.o").as_posix(),
-                     (w / "libnbt_aa_core.a").as_posix(), *tlslibs, "-lsocket", "-lm", "-lusbdi",
-                     "-o", o("oneplus_native")), a)
+    w = work
+    a = w / "src" / "android_auto"
+    tlsinc = ["-I" + (w / "mbedtls-3.6.7/include").as_posix()]
+    tlslibs = [(w / "mbedtls-3.6.7/library" / n).as_posix() for n in ("libmbedtls.a", "libmbedx509.a",
+                                                                     "libmbedcrypto.a")]
+    aainc = tlsinc + ["-I" + (w / "reference/src").as_posix(), "-I" + (w / "reference/include").as_posix()]
 
-        b.say("== native_service, decode_runner, fifo_http, accessory_window")
-        b.must(b.cc("-O2", "-Wall", "-Wextra", "nbt_native_service.c", "-o", o("native_service")), a)
-        b.must(b.cc("-O2", "-Wall", "-Wextra", "nbt_decode_runner.c", "-o", o("decode_runner")), a)
-        b.must(b.cc("-Wall", "-Wextra", "nbt_fifo_http.c", "-lsocket", "-o", o("fifo_http")), a)  # no -O: as shipped
-        b.must(b.cc("-Wall", "-Wextra", "accessory_window.c", "-o", o("accessory_window")), a)
+    b.say("== Mbed TLS 3.6.7 static libraries (a few minutes)")
+    mbedtls(b)
 
-        b.say("== nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
-        knob = a / "knob"
-        ref = ["ref/dsi_client.cpp", "ref/most/client.cpp"]
-        b.must(b.cxx("-Iref", "nbt_knob.cpp", *ref, "ref/car/ccs_input.cpp", "-o", o("nbt_knob")), knob)
-        b.must(b.cxx("-Iref", "nbt_hwvideo.cpp", *ref, "-o", o("nbt_hwvideo")), knob)
-        b.must(b.cxx("-Iref", "nbt_cluster.cpp", *ref, "-o", o("nbt_cluster"), "-lm"), knob)
-        b.must(b.cxx("-Iref", "nbt_key.cpp", *ref, "-o", o("nbt_key")), knob)
+    b.say("== NBT-AAD core: libnbt_aa_core.a")
+    core = w / "core"
+    core.mkdir(exist_ok=True)
+    b.must_all([(b.cxx(*aainc, "-c", "reference/src/%s.cpp" % c, "-o", "core/%s.o" % c.split("/")[-1]), w)
+                for c in ("aa_session", "aa_cryptor", "audio/audio_acks", "sdr_builder", "crash_handler")])
+    core_objects = ["core/%s.o" % n for n in ("aa_session", "aa_cryptor", "audio_acks", "sdr_builder",
+                                              "crash_handler")]
+    b.must([b.ar, "rcs", "libnbt_aa_core.a", *core_objects], w)
 
-        b.say("== nbt_a2i_beep (test: beeps into an io-amp input)")
-        b.must(b.cc("-Wall", (a / "audio/nbt_a2i_beep.c").as_posix(), "-o", o("nbt_a2i_beep"), "-lm"), w)
+    b.say("== oneplus_native (USB/AOA + TLS + Android Auto session)")
+    b.must(b.cc("-Wall", "-Wextra", "-DNBT_AA_TLS_HANDSHAKE", "-DNBT_AA_CAPTURE", "-c", "oneplus_aoa.c",
+                "-o", (w / "oneplus_aoa.o").as_posix()), a)
+    b.must(b.cxx(*aainc, "aa_video_capture.cpp", "aa_media_out.cpp", "aa_mic.cpp", "tls_usb_probe.cpp",
+                 (w / "oneplus_aoa.o").as_posix(), (w / "core/aa_cryptor.o").as_posix(),
+                 (w / "libnbt_aa_core.a").as_posix(), *tlslibs, "-lsocket", "-lm", "-lusbdi",
+                 "-o", o("oneplus_native")), a)
 
-        b.say("== nbt_decoder (decoder mode: FFmpeg 2.8.22 H.264 decoder + the car's video interface)")
-        if not (w / "ffmpeg-config" / "KEY").is_file():
-            b.say("SKIPPED: no FFmpeg sources (build_all.py could not get them)")
-        else:
-            try:
-                ffmpeg(b)
-                if not b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99",
-                                  "-I" + (w / "ffmpeg-lib/include").as_posix(), "-I" + (w / "ffmpeg").as_posix(),
-                                  (a / "decoder/nbt_decoder.c").as_posix(), (w / "ffmpeg-lib/libavcodec.a").as_posix(),
-                                  (w / "ffmpeg-lib/libavutil.a").as_posix(), "-lm", "-o", o("nbt_decoder")), w):
-                    b.say("SKIPPED: nbt_decoder did not compile (see above)")
-            except SystemExit as error:
-                b.say("SKIPPED: FFmpeg build failed (%s)" % error)
+    b.say("== native_service, decode_runner, fifo_http, accessory_window")
+    b.must_all([(b.cc("-O2", "-Wall", "-Wextra", "nbt_native_service.c", "-o", o("native_service")), a),
+                (b.cc("-O2", "-Wall", "-Wextra", "nbt_decode_runner.c", "-o", o("decode_runner")), a),
+                (b.cc("-Wall", "-Wextra", "nbt_fifo_http.c", "-lsocket", "-o", o("fifo_http")), a),  # no -O
+                (b.cc("-Wall", "-Wextra", "accessory_window.c", "-o", o("accessory_window")), a)])
 
-        b.say("== HMI plugin libNbtAndroidAuto.so")
-        b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
-                "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAuto.so"),
-                "-L" + hmi_libs.as_posix(), "-lAppFramework.A", "-lCoreFramework.A"], w / "src/idrive")
+    b.say("== nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
+    knob = a / "knob"
+    ref = ["ref/dsi_client.cpp", "ref/most/client.cpp"]
+    b.must_all([(b.cxx("-Iref", "nbt_knob.cpp", *ref, "ref/car/ccs_input.cpp", "-o", o("nbt_knob")), knob),
+                (b.cxx("-Iref", "nbt_hwvideo.cpp", *ref, "-o", o("nbt_hwvideo")), knob),
+                (b.cxx("-Iref", "nbt_cluster.cpp", *ref, "-o", o("nbt_cluster"), "-lm"), knob),
+                (b.cxx("-Iref", "nbt_key.cpp", *ref, "-o", o("nbt_key")), knob)])
 
-        b.say("== nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)")
-        if not b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", *tlsinc, "nbt_carplay_probe.c", *tlslibs,
-                          "-lusbdi", "-o", o("nbt_carplay_probe")), w / "src/carplay"):
-            b.say("SKIPPED: nbt_carplay_probe did not compile (see above)")
+    b.say("== nbt_a2i_beep (test: beeps into an io-amp input)")
+    b.must(b.cc("-Wall", (a / "audio/nbt_a2i_beep.c").as_posix(), "-o", o("nbt_a2i_beep"), "-lm"), w)
 
-        b.say("== nbt_carplay (CarPlay: lwIP, Monocypher, Mbed TLS, libopus, FAAD2; docs/CARPLAY.md)")
-        if not all((w / d).is_dir() for d in ("lwip/src", "monocypher/src", "opus/celt", "faad2/libfaad")):
-            b.say("SKIPPED: no lwIP / Monocypher / libopus / FAAD2 sources (build_all.py could not get them)")
-        else:
-            carplay(b, tlsinc, tlslibs)
+    b.say("== nbt_decoder (decoder mode: FFmpeg 2.8.22 H.264 decoder + the car's video interface)")
+    if not (w / "ffmpeg-config" / "KEY").is_file():
+        b.say("SKIPPED: no FFmpeg sources (build_all.py could not get them)")
+    else:
+        try:
+            ffmpeg(b)
+            if not b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99",
+                              "-I" + (w / "ffmpeg-lib/include").as_posix(), "-I" + (w / "ffmpeg").as_posix(),
+                              (a / "decoder/nbt_decoder.c").as_posix(), (w / "ffmpeg-lib/libavcodec.a").as_posix(),
+                              (w / "ffmpeg-lib/libavutil.a").as_posix(), "-lm", "-o", o("nbt_decoder")), w):
+                b.say("SKIPPED: nbt_decoder did not compile (see above)")
+        except SystemExit as error:
+            b.say("SKIPPED: FFmpeg build failed (%s)" % error)
 
-        built = sorted(p.name for p in out.iterdir() if p.is_file())
-        b.say("== built")
+    b.say("== HMI plugin libNbtAndroidAuto.so")
+    b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
+            "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAuto.so"),
+            "-L" + hmi_libs.as_posix(), "-lAppFramework.A", "-lCoreFramework.A"], w / "src/idrive")
+
+    b.say("== nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)")
+    if not b.run(b.cc("-O2", "-Wall", "-Wextra", "-Wc,-std=gnu99", *tlsinc, "nbt_carplay_probe.c", *tlslibs,
+                      "-lusbdi", "-o", o("nbt_carplay_probe")), w / "src/carplay"):
+        b.say("SKIPPED: nbt_carplay_probe did not compile (see above)")
+
+    b.say("== nbt_carplay (CarPlay: lwIP, Monocypher, Mbed TLS, libopus, FAAD2; docs/CARPLAY.md)")
+    if not all((w / d).is_dir() for d in ("lwip/src", "monocypher/src", "opus/celt", "faad2/libfaad")):
+        b.say("SKIPPED: no lwIP / Monocypher / libopus / FAAD2 sources (build_all.py could not get them)")
+    else:
+        carplay(b, tlsinc, tlslibs)
+
+    built = sorted(p.name for p in out.iterdir() if p.is_file())
+    b.say("== built")
+    for name in built:
+        b.say("  %-24s %9d bytes" % (name, (out / name).stat().st_size))
+
+    expected = w / "expected"
+    if expected.is_dir():
+        b.say("== compare with expected/ (SAME = byte-identical, SAME-STRIPPED = identical without symbol tables)")
+        cmp = w / "cmp"
+        cmp.mkdir(exist_ok=True)
         for name in built:
-            b.say("  %-24s %9d bytes" % (name, (out / name).stat().st_size))
-
-        expected = w / "expected"
-        if expected.is_dir():
-            b.say("== compare with expected/ (SAME = byte-identical, SAME-STRIPPED = identical without symbol tables)")
-            cmp = w / "cmp"
-            cmp.mkdir(exist_ok=True)
-            for name in built:
-                if not (expected / name).is_file():
-                    b.say("NO-REFERENCE  " + name)
-                    continue
-                if (out / name).read_bytes() == (expected / name).read_bytes():
-                    b.say("SAME          " + name)
-                    continue
-                shutil.copy(out / name, cmp / "a")
-                shutil.copy(expected / name, cmp / "b")
-                b.run([b.strip, "a", "b"], cmp, quiet=True)
-                same = (cmp / "a").read_bytes() == (cmp / "b").read_bytes()
-                b.say(("SAME-STRIPPED " if same else "DIFFERENT     ") + name)
-        return built
+            if not (expected / name).is_file():
+                b.say("NO-REFERENCE  " + name)
+                continue
+            if (out / name).read_bytes() == (expected / name).read_bytes():
+                b.say("SAME          " + name)
+                continue
+            shutil.copy(out / name, cmp / "a")
+            shutil.copy(expected / name, cmp / "b")
+            b.run([b.strip, "a", "b"], cmp, quiet=True)
+            same = (cmp / "a").read_bytes() == (cmp / "b").read_bytes()
+            b.say(("SAME-STRIPPED " if same else "DIFFERENT     ") + name)
+    return built
