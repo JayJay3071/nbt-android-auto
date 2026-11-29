@@ -1,8 +1,8 @@
 # Development guide
 
 This page explains how the pieces are built and how to work on the car safely. **One command builds every program of
-the installed package** with the QNX SDP 6.5.0 toolchain on your PC: `python scripts/build_all.py` (see
-[Building everything](#building-everything)).
+the installed package** with the QNX SDP 6.5.0 toolchain on your PC: `python scripts/build_all.py`, and with
+`--install` it also installs it on the car and reboots the head unit (see [Building everything](#building-everything)).
 Built from this repository, the programs are byte-identical to the ones in installer 2026.11.10.2 (details below).
 
 ## What you need
@@ -162,16 +162,28 @@ the secrets.
 
 Which program is built from which files: [src/README.md](../src/README.md).
 
-Once: fill [the local folder](#the-local-folder). Every build:
+Once: fill [the local folder](#the-local-folder). Then, with the laptop on the car's ENET cable and the ignition on,
+build, install on the car and reboot the head unit in one command:
 
-```sh
-python scripts/build_all.py --compare installer/payload
+```
+python scripts\build_all.py --install
 ```
 
-`--compare` is optional (an installer payload, for example unpacked from a release ZIP); `--version` sets the payload's
-version (default: today's date); `-j N` runs N compilers at once (default: one per CPU). `--install` also installs the payload on the car and reboots the head unit (the root
-password from `local\password.txt`, first line; `--car <ip>`, `--force` as in the installer): build and deploy in one command,
-`python scripts\build_all.py --install`. The run takes about 5 minutes (most of it Mbed TLS) and leaves:
+It logs in to the head unit first (root, the password from `local\password.txt`), so a wrong password or a missing
+cable stops it before the build; then it builds, makes the payload, installs it as the installer does (files with the
+same content are not written again) and reboots the head unit with `shutdown -S reboot`. It needs paramiko 3.x
+(`pip install "paramiko>=3.4,<4"`). `--car <ip>`: another head unit address (default `169.254.199.99`); `--force`:
+write every file, also the unchanged ones.
+
+Only build (no car needed):
+
+```
+python scripts\build_all.py
+```
+
+`--compare installer\payload` compares the result with an installer payload (for example unpacked from a release
+ZIP); `--version` sets the payload's version (default: today's date); `-j N` runs N compilers at once (default: one per
+CPU). It prints how long each part took and leaves:
 
 - `build/qnx-build-<time>/programs/` - all programs for the head unit, plus `boot.sh` / `restart.sh`
 - `build/qnx-build-<time>/plugin-resources/` - plugin XML, manifest and the text/image ZIPs
