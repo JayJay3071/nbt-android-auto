@@ -55,6 +55,52 @@ export QNX_TARGET=/usr/qnx650/target/qnx6
 export PATH=$QNX_HOST/usr/bin:$PATH
 ```
 
+## Building on GitHub
+
+`.github/workflows/build.yml` builds everything on each push on a GitHub-hosted Ubuntu runner and uploads the programs,
+the plugin resources and the build log as an artifact (the run's page, "Artifacts"). The runner boots the QNX VM itself
+with QEMU and KVM and runs `scripts/build_all.py` against it, as on a PC.
+
+The VM disk is not in the repository: the runner downloads `res.7z` (the VM disk `qnx.qcow2`, AES-encrypted with a
+password; packed with `7z a -mhe=on -p res.7z qnx.qcow2`, so even the file names stay hidden) from a release. Converting
+a VMware disk: `qemu-img convert -f vmdk -O qcow2 QNX.vmdk qnx.qcow2`. Before packing, the VM must:
+
+- start its network and sshd by itself at boot (QEMU's network: DHCP on the e1000 card, `wm0`), e.g. in
+  `/etc/rc.d/rc.local`: `dhcp.client -i wm0` and `/usr/sbin/sshd`;
+- have the HMI libraries in `~/.nbt-build/hmi-libs` of the build user, unless they come from the two secrets below
+  (the runner then copies them into the VM).
+
+Repository secrets (Settings > Secrets and variables > Actions > Secrets):
+
+| Name | Value |
+|---|---|
+| `RES_7Z_PASSWORD` | the password of `res.7z` and of the two library archives |
+| `QNX_SSH_KEY` | the build user's private key (the contents of `nbt_qnx_build_rsa`) |
+| `QNX_HOST_KEY` | the VM's public host key, the contents of its `/etc/ssh/ssh_host_rsa_key.pub` |
+| `QNX_USER` | the VM's build user (not root) |
+| `HMI_LIBAPPFRAMEWORK` | `libAppFramework.A.7z` (`libAppFramework.A.so` from the NBT, encrypted with the same password), base64-encoded |
+| `HMI_LIBCOREFRAMEWORK` | `libCoreFramework.A.7z` (`libCoreFramework.A.so`), base64-encoded |
+| `VM_ARCHIVE_URL` | where `res.7z` is downloaded from |
+| `HU_CERT_PEM`, `HU_KEY_PEM`, `HU_CA_PEM` | the contents of `cert.pem`, `key.pem`, `ca.pem` from `rt/` of a release payload (the public NBT-AAD head-unit identity); without them no release is made |
+
+A secret holds at most 48 KB. Base64 of a file in PowerShell, to the clipboard:
+`[Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\libCoreFramework.A.7z")) | Set-Clipboard`
+
+On the default branch the workflow also publishes a release `v<date>.<run number>-<first 8 characters of the commit>`:
+the Windows installer `NBT-AndroidAuto-Installer-<version>.exe` (one file, the payload inside; built on a Windows runner
+with `installer/build_windows.ps1`), the Python installer (`nbt_aa_installer.py`, `requirements.txt`, its README and
+the `payload/` made by `installer/make_payload.py --built`) as one ZIP, and `SHA256SUMS.txt`. The description links every commit since the previous release of the workflow.
+GitHub adds the source archives to every release itself.
+
+The workflow runs on pushes and by hand ("Run workflow"), never for pull requests, so other people's code never gets
+the secrets. The same VM runs on a Windows PC with QEMU (WHPX):
+
+```
+qemu-system-x86_64 -accel whpx,kernel-irqchip=off -m 256 -drive file=qnx.qcow2,format=qcow2,if=ide -nic user,model=e1000,hostfwd=tcp::2222-:22 -rtc base=2011-11-18T00:00:00 -display none
+```
+
+(`-rtc base=2011-11-18`: QNX 6.5.0's license is expired at today's date), then `ssh -p 2222 ... user@127.0.0.1` (in `.local/ssh_config`: `HostName 127.0.0.1`, `Port 2222`).
+
 ## Building everything
 
 Which program is built from which files: [src/README.md](../src/README.md).
