@@ -141,7 +141,3 @@ jobs:
           name: build-log-${{ github.run_number }}-${{ steps.short.outputs.sha }}
           path: build/qnx-build-*/build.log
           if-no-files-found: ignore
-
-      - name: Remove the private files
-        if: always()
-        run: rm -rf local/pem local/hmi-libs local/QNX650 local/qnxconfig local/password.txt
