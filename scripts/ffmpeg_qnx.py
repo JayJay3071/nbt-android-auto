@@ -15,8 +15,8 @@ toolchain), and the toolchain has no yasm. Instead:
     objects.txt the .c and .asm files that go into libavcodec.a and libavutil.a (the same objects
     "make libavcodec/libavcodec.a libavutil/libavutil.a" builds for this configuration).
   - build_all.py takes the files from an FFmpeg checkout at tag n2.8.22 (cloned into local/ once), assembles the .asm
-    files here with yasm 1.3.0 (the yasm on PATH, or on Windows the official yasm-1.3.0-win64.exe, downloaded once into
-    local/, SHA-256 checked) into ELF objects, and scripts/build_qnx.py compiles the .c files with qcc and puts
+    files here with yasm 1.3.0 (on Windows always the official yasm-1.3.0-win64.exe, downloaded once into local/,
+    SHA-256 checked; elsewhere the yasm on PATH) into ELF objects, and scripts/build_qnx.py compiles the .c files with qcc and puts
     everything into libavcodec.a and libavutil.a.
 
 FFmpeg is LGPL 2.1 or later; with these options no GPL or non-free parts are enabled.
@@ -153,14 +153,15 @@ def checkout():
 
 
 def yasm():
-    """yasm 1.3.0: the one on PATH, or on Windows the official release binary (downloaded once, SHA-256 checked)."""
-    found = shutil.which("yasm")
-    if found:
-        version = subprocess.run([found, "--version"], stdout=subprocess.PIPE).stdout.decode(errors="replace")
-        if version.startswith("yasm 1.3.0"):
-            return found
+    """yasm 1.3.0: on Windows always the official release binary (downloaded once, SHA-256 checked), never one that
+    happens to be on PATH (GitHub's Windows runners have Strawberry Perl's); elsewhere the one on PATH."""
     if os.name != "nt":
-        raise SystemExit("yasm 1.3.0 not found (install it, e.g. apt install yasm)")
+        found = shutil.which("yasm")
+        version = subprocess.run([found, "--version"], stdout=subprocess.PIPE).stdout.decode(errors="replace") \
+            if found else ""
+        if not version.startswith("yasm 1.3.0"):
+            raise SystemExit("yasm 1.3.0 not found (install it, e.g. apt install yasm)")
+        return found
     exe = ROOT / "local" / "yasm-1.3.0-win64.exe"
     if not exe.exists():
         exe.parent.mkdir(exist_ok=True)
