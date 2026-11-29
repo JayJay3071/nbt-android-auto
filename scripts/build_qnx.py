@@ -82,7 +82,7 @@ def license_ok():
 
 
 def use_toolchain():
-    """QNX_HOST / QNX_TARGET / PATH as qnx650-env sets them, and QNX_CONFIGURATION (the license), for this process and
+    """QNX_HOST / QNX_TARGET / PATH for the toolchain, and QNX_CONFIGURATION (the license), for this process and
     the compilers it starts."""
     sdp, configuration = find_sdp(), find_configuration()
     print("toolchain %s, license %s" % (sdp, configuration), flush=True)

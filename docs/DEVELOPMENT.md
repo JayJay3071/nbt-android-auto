@@ -104,9 +104,19 @@ changes to a copy), Mbed TLS, FFmpeg (its compiled libraries are kept in `ffmpeg
 CarPlay libraries, and MinGit 2.56.1 (`mingit-2.56.1\`: Git for Windows' portable build, used for every git call of
 the build). All are pinned and checked (commit, SHA-256); nothing is installed.
 
-To compile something by hand, in `cmd`:
+To compile something by hand, in `cmd` (the same variables the build sets; with the toolchain in `C:\QNX650` and the
+license where the installer puts it):
 ```
-C:\QNX650\qnx650-env.bat
+set QNX_HOST=C:\QNX650\host\win32\x86
+```
+```
+set QNX_TARGET=C:\QNX650\target\qnx6
+```
+```
+set QNX_CONFIGURATION=C:\Program Files (x86)\QNX Software Systems
+```
+```
+set PATH=%QNX_HOST%\usr\bin;%PATH%
 ```
 ```
 qcc -V4.4.2,gcc_ntox86 -O2 -Wall -Wextra src\hello_nbt.c -o hello_nbt
