@@ -31,8 +31,10 @@ from build_all import (MBEDTLS_SHA256, NBT_AAD_REVISION, PROGRAMS, ROOT, Archive
 OPEN_PROGRAMS = ("nbt_android_auto", "native_service", "decode_runner", "fifo_http", "accessory_window", "nbt_knob",
                  "nbt_hwvideo", "nbt_cluster", "audioconn", "nbt_key", "nbt_a2i_beep", "nbt_reset", "nbt_dtc",
                  "libNbtAndroidAuto.so")
-# opt-in only (--programs): nbt_decoder needs FFmpeg prepared with yasm 1.3.0 on the host (scripts/ffmpeg_qnx.py)
-OPTIONAL_PROGRAMS = ("nbt_decoder",)
+# opt-in only (--programs): nbt_decoder needs FFmpeg prepared with yasm 1.3.0 on the host (scripts/ffmpeg_qnx.py);
+# nbt_a2i_play switches the car to JayJay3071's sound path (audio.fifo) once installed. His iPod-over-Bluetooth
+# programs (nbt_aa_wms, nbt_ipod_tap, nbt_aa_ipod, nbt_bt_inject) need the QNX SDP's resource manager headers: VM build
+OPTIONAL_PROGRAMS = ("nbt_decoder", "nbt_a2i_play")
 HMI_LIBRARIES = ("libAppFramework.A.so", "libCoreFramework.A.so")
 
 

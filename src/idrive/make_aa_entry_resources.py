@@ -74,6 +74,7 @@ ENGLISH = {
     50: 'Android Auto stopped',
     51: 'Show logs ...',
     52: 'Logs',
+    53: 'Restart the NBT first',
 }
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

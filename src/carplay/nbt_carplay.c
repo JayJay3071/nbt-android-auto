@@ -98,8 +98,8 @@ static void* ncm_rx(void* arg)
         unsigned actual = 0;
         const int rc = usb_xfer(&g_usb.ncm_in, b, g_usb.ntb_in + 2048, 1000, &actual);
         if (actual) {
-            if (!reads++)
-                hexdump("ncm: first transfer in", b, actual < 48 ? actual : 48);
+            if (reads++ < 6)   /* whole, to read a block format the parser does not know (car 2026-11-24: "ncmx") */
+                hexdump("ncm: transfer in", b, actual < 512 ? actual : 512);
             bytes += actual;
             ncm_input(b, actual);
         } else {

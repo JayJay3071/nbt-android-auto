@@ -1,4 +1,7 @@
 /* nbt_decoder: Android Auto's picture through the car's own video path (2026-11-19).
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Valentin Radu
+ * (license and the author's additional permissions: NOTICE.md, "GPLv3 parts by Valentin Radu")
  *
  * The phone's H.264 (Annex B, from native_service's FIFO) is decoded on the CPU with FFmpeg 2.8 (H.264 only, with its
  * SIMD assembly, scripts/ffmpeg_qnx.py) and handed to libnmsdk's INvVideo, which converts every picture into its own
@@ -87,6 +90,14 @@
 #define STATE_FILE "/fs/ram3/nbt-aa-state"
 #define LAYER_VIDEO 1052
 #define STREAM_ID (-28)   /* -> layer 1024, EARLYVIDEO */
+/* NBT project 2026-11-24 (F07, no camera): the first KD stream becomes the window server's "driving stream"
+ * (slog: "NEW STREAM ... drivingStream <ours>, stream[0] <ours>, stream[1] 0") and its surfaces never come back:
+ * VideoFrame failed 0x800f0053 from the 5th picture on, no picture at all. As manakievska-source described in
+ * issue #8, a placeholder stream has to exist first. It is made by a second process (nbt_decoder --dummy, started
+ * by the main one; valinet's second stream in the same process took over the window): a small stream on the
+ * stock VIDEO layer (id 0 -> 1052), kept hidden and never fed. */
+#define DUMMY_STREAM_ID 0
+static int g_stream_id = STREAM_ID;
 
 /* ---- the car's interfaces ---- */
 
@@ -143,6 +154,7 @@ static struct {
     int panel;  /* --panel: this process is the trip computer box (started by the main one) */
     const char* self;
     int hwscale; /* --hw-scale: hardware decoding with --rows into stream buffers of the whole coded height (scaled twice) */
+    int dummy;   /* --dummy: this process only holds the placeholder stream (see DUMMY_STREAM_ID) */
 } g_opt = {0, 0, 1280, 480, 30, 0, 5000, 50, 0, 0, 0, 0, 0};
 
 /* rows of a decoded picture that are shown */
@@ -305,7 +317,7 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         return -1;
     }
     const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)g_opt.fps, 0, decoder, 0, 0, 0, 50000000u, 0,
-                                    surfaces, STREAM_ID};
+                                    surfaces, g_stream_id};
     r = ((nv_configure_fn)nv_method(nv, NV_CONFIGURE))(nv, g_car.stream, &conf);
     if (r < 0) {
         say("video: VideoConfigure failed 0x%08x", r);
@@ -337,8 +349,13 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         if (fd >= 0)
             close(fd);
     }
+    if (!g_opt.dummy) {   /* for native_service: the stream for the phone's picture exists (its format is fixed now) */
+        const int fd = open("decoder.picture", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0)
+            close(fd);
+    }
     say("video: stream %dx%d (buffers %dx%d) at %d fps, id %d, %s (window %lu, %dx%d on the display)", w, h, w, out_h,
-        g_opt.fps, STREAM_ID, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
+        g_opt.fps, g_stream_id, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
         g_opt.height);
     panel_open();
     return 0;
@@ -1207,7 +1224,7 @@ static void vol_policy(void)
 
 static void panel_open(void)
 {
-    if (g_opt.panel || g_panelc.tried)   /* no master switch any more (user 2026-11-23): iDrive's page decides */
+    if (g_opt.panel || g_opt.dummy || g_panelc.tried)   /* no master switch any more (user 2026-11-23): iDrive's page decides */
         return;
     g_panelc.tried = 1;
     if (g_opt.width < PANEL_X + PANEL_W) {
@@ -2010,12 +2027,59 @@ static int run_panel(void)
     return 0;
 }
 
+/* --dummy: the placeholder stream, until the main process ends */
+static int run_dummy(void)
+{
+    g_stream_id = DUMMY_STREAM_ID;
+    g_car.window = (unsigned long)(LAYER_VIDEO + DUMMY_STREAM_ID);
+    if (car_stream_with(320, 240, 0, 2, 0, 0, 240) != 0)
+        return 2;
+    if (g_car.wal)
+        g_car.visible(g_car.wal, g_car.window, 0);
+    say("dummy: placeholder stream on window %lu, hidden", g_car.window);
+    const pid_t parent = getppid();
+    while (!g_quit && getppid() == parent)
+        usleep(500000);
+    car_release(1);
+    return 0;
+}
+
+/* main process: start the placeholder process and give it time to create its stream before ours exists */
+static void dummy_start(void)
+{
+    char* const args[] = {(char*)g_opt.self, (char*)"--dummy", 0};
+    pid_t pid;
+#ifdef __QNXNTO__
+    const int fds[3] = {0, 1, 2};
+    struct inheritance inh;
+    memset(&inh, 0, sizeof(inh));
+    inh.flags = SPAWN_NOZOMBIE | SPAWN_SETSIGMASK;
+    sigemptyset(&inh.sigmask);
+    pid = spawn(g_opt.self, 3, fds, &inh, args, environ);
+    const int r = pid == -1 ? errno : 0;
+#else
+    const int r = posix_spawn(&pid, g_opt.self, 0, 0, args, environ);
+#endif
+    if (r != 0) {
+        say("dummy: %s --dummy could not start: %s", g_opt.self, strerror(r));
+        return;
+    }
+    say("dummy: process %d started, 2 s for its stream", (int)pid);
+    /* ponytail: a fixed 2 s instead of a sign from the placeholder process that its stream exists; that was
+     * enough on the test car, a pipe back from the placeholder process would make it exact */
+    usleep(2000000);
+}
+
 static int run(void)
 {
     if (g_opt.panel)
         return run_panel();
     if (!g_opt.bench && car_open() != 0)
         return 2;
+    if (g_opt.dummy)
+        return run_dummy();
+    if (!g_opt.bench && access(RT_DIR "/dummy.off", F_OK) != 0)
+        dummy_start();
 
     for (;;) {
         if (g_opt.ready) {
@@ -2106,6 +2170,8 @@ int main(int argc, char** argv)
             g_opt.hwscale = 1;
         } else if (!strcmp(a, "--panel")) {
             g_opt.panel = 1;
+        } else if (!strcmp(a, "--dummy")) {
+            g_opt.dummy = 1;
         } else if (!strcmp(a, "--rows") && value) {
             g_opt.rows = atoi(argv[++i]);
             if (g_opt.rows < 2)
@@ -2118,7 +2184,7 @@ int main(int argc, char** argv)
             return usage();
     }
     g_opt.self = argv[0];
-    if (!g_opt.input && !g_opt.panel)
+    if (!g_opt.input && !g_opt.panel && !g_opt.dummy)
         return usage();
     g_opt.stale_ms = read_number("decoder.stale", 5000);
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
@@ -2130,6 +2196,8 @@ int main(int argc, char** argv)
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
     if (g_opt.panel)
         say("nbt_decoder --panel: the trip computer box");
+    if (g_opt.dummy)
+        say("nbt_decoder --dummy: the placeholder stream");
     else
         say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
