@@ -237,9 +237,10 @@ picture is `t0-8`/`t0-7`, the unit field `t0+4`, the bar `t0+7`.
 
 **Drawing.** Like iDrive: draw into the hidden picture of the pair (`220` clear, `21B` colour, `219` line width, `21D`
 polygon), swap with `20E [front][back]`, **then send `205 [panel][01]`** after every swap. Without the `205` the arrow
-stays invisible (car 2026-11-30, even though the swap was acknowledged). Texts: `210`. The distance number goes into
-text field `0x11` (digits only; the cluster adds the unit itself), the street name into the first field (about 24
-characters in the HUD).
+stays invisible (car 2026-11-30, even though the swap was acknowledged). Texts: `210`. Distance and unit go together
+into the unit field (third text field, e.g. `0x10` = "77 yd"); the second field (`0x0D`) shows digits only, and `0x11`
+takes text but is not shown after the `205` (live test, car 2026-11-30). The street name goes into the first field
+(about 24 characters in the HUD).
 
 **Waking the HUD without iDrive navigation.** The handles only exist after an iDrive route ran in that cluster power
 cycle. `nbt_cluster` starts and stops one on the navigation unit itself (`hudWake()`):

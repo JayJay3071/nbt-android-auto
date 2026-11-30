@@ -22,8 +22,9 @@ installer's new checkbox in the window (its logic is tested against a simulated 
   Details and the messages: [docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md).
 - **Windscreen HUD drawing.** The handles are taken from what iDrive draws or probed (they differ per boot), the arrow
   is drawn into the hidden picture and swapped in like iDrive does, followed by `205 [panel][01]`: without that the arrow
-  never showed. The arrow is drawn smaller than in the 6WB cluster (it did not always fit in the HUD), the distance number
-  goes into the field that adds the unit itself, and street names get 24 characters instead of 15 (they were cut at a
+  never showed. The arrow is drawn smaller than in the 6WB cluster (it did not always fit in the HUD), the distance and
+  unit go together into the unit field ("77 yd", tested live on the car; the field that looked like it adds the unit
+  itself takes the text but is not shown), and street names get 24 characters instead of 15 (they were cut at a
   `/`).
 - **Fix: distance number missing.** Newer Android Auto sends the distance text as `"0"` in message 0x8007; the number
   is now built from the meters and the phone's unit (km and miles with one decimal, yards, feet, metres).
