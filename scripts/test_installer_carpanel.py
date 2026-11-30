@@ -93,6 +93,11 @@ class CarPanelOptional(unittest.TestCase):
         with self.assertRaises(inst.InstallError):
             self.install(True, with_carpanel=False)
 
+    def test_stale_sound_path_files_are_removed(self):
+        nbt, _ = self.install(False)
+        removal = [c for c in nbt.commands if c.startswith('rm -f') and 'nbt_ipod_tap' in c]
+        self.assertTrue(removal and "'%s/iap.sh'" % inst.RT_DIR in removal[0])
+
 
 if __name__ == '__main__':
     unittest.main()
