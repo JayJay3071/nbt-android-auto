@@ -19,7 +19,7 @@ GERMAN = {
     2: 'Telefon per USB verbinden',
     3: 'Kein Telefon verbunden',
     4: 'Wird gestartet ...',
-    5: 'Geraet verbunden',
+    5: ' ',   # session running: no text (user 2026-11-30; a space, an empty text might show its id)
     6: 'Telefon neu anstecken',
     7: 'Geraet nicht unterstuetzt',
     8: 'Dienst laeuft nicht',
@@ -84,7 +84,7 @@ ENGLISH = {
     2: 'Connect phone via USB',
     3: 'No phone connected',
     4: 'Starting ...',
-    5: 'Device connected',
+    5: ' ',   # session running: no text (user 2026-11-30)
     6: 'Reconnect the phone',
     7: 'Unsupported device',
     8: 'Service not running',
