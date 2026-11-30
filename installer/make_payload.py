@@ -120,6 +120,21 @@ def main():
     if carplay.is_file():
         files.append((carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700'))
         print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
+    # JayJay's sound path, only when built (build_open.py --programs ...): boot.sh then uses it instead of the session's
+    # own sound; with nbt_aa_wms + nbt_ipod_tap + nbt_aa_ipod + iap.sh it is "iPod over Bluetooth"
+    sound = [n for n in ('nbt_a2i_play', 'nbt_aa_wms', 'nbt_ipod_tap', 'nbt_aa_ipod', 'nbt_bt_inject')
+             if (built / 'programs' / n).is_file()]
+    for name in sound:
+        files.append((built / 'programs' / name, 'rt/' + name, RT + '/' + name, '700'))
+    if {'nbt_aa_wms', 'nbt_ipod_tap', 'nbt_aa_ipod'} <= set(sound):
+        files.append((REPO / 'scripts' / 'nbt-aa-iap.sh', 'rt/iap.sh', RT + '/iap.sh', '700'))
+    if 'nbt_bt_inject' in sound:
+        files.append((REPO / 'scripts' / 'nbt-aa-bt-inject.sh', 'rt/bt-inject.sh', RT + '/bt-inject.sh', '700'))
+    if sound:
+        print('including JayJay\'s sound path:', ' '.join(sound))
+    # Valentin Radu's permission for binary releases wants its full text next to his programs (NOTICE.md)
+    files.append((REPO / 'PERMISSION-valinet-binary-releases.txt', 'rt/PERMISSION-valinet-binary-releases.txt',
+                  RT + '/PERMISSION-valinet-binary-releases.txt', '644'))
     dtc_texts = REPO / '.local' / 'dtc-texts.txt'   # tools/build_dtc_texts.py: BMW's texts, local and car only
     if dtc_texts.is_file():
         files.append((dtc_texts, 'rt/dtc-texts.txt', RT + '/dtc-texts.txt', '644'))

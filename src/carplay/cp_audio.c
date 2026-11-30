@@ -12,6 +12,8 @@
  * /fs/ram3/nbt-aa-prompt-ready. --audio-dump DIR: each stream also as a WAV file as it came (before conversion).
  */
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -126,7 +128,8 @@ struct stream {
     int started;
     unsigned first_sample;
     long long origin_ms;
-    unsigned long long packets, bad;
+    unsigned long long packets, bad, lost;   /* lost: gaps in the RTP sequence numbers (heard as short drop-outs) */
+    unsigned seq;
     FILE* wav;
     unsigned wav_bytes;
 };
@@ -210,6 +213,9 @@ static void* stream_thread(void* arg)
             continue;
         }
         m -= 16;
+        if (s->packets && get16(p + 2) != ((s->seq + 1) & 0xffff))
+            s->lost += (get16(p + 2) - s->seq - 1) & 0xffff;
+        s->seq = get16(p + 2);
         ++s->packets;
         if (!s->started) {
             s->started = 1;
@@ -237,7 +243,7 @@ static void* stream_thread(void* arg)
         pthread_mutex_unlock(&g_m);
         if (ms_now() - last_log > 30000) {
             last_log = ms_now();
-            say("audio %d: %llu packets, %llu not authentic", s->type, s->packets, s->bad);
+            say("audio %d: %llu packets, %llu not authentic, %llu lost", s->type, s->packets, s->bad, s->lost);
         }
     }
     return 0;
@@ -481,13 +487,45 @@ static void raise_priority(void)
     pthread_setschedparam(pthread_self(), SCHED_RR, &p);
 }
 
+/* This project's sound path instead of the A2I input (NBT_AA_AUDIO_FIFO, set by native_service): the FIFO that the
+ * service's sound program reads (nbt_aa_wms = "iPod over Bluetooth", or nbt_a2i_play), 48 kHz stereo as for Android
+ * Auto. Frames go out as they come and nothing while the iPhone is silent; what the reader does not take is dropped,
+ * as oneplus_native does. One write stays below PIPE_BUF, so it is taken whole or not at all. */
+static const char* g_fifo_path;
+static int g_fifo = -1;
+
+static void fifo_pump(void)
+{
+    static short b[2 * 960];
+    unsigned n;
+    pthread_mutex_lock(&g_m);
+    n = g_q[Q_MEDIA].count > g_q[Q_PROMPT].count ? g_q[Q_MEDIA].count : g_q[Q_PROMPT].count;
+    pthread_mutex_unlock(&g_m);
+    if (!n) {
+        sleep_ms(5);
+        return;
+    }
+    if (n > 960)
+        n = 960;
+    mix_main(b, n);
+    if (g_fifo < 0)
+        g_fifo = open(g_fifo_path, O_WRONLY | O_NONBLOCK);   /* fails while nobody reads */
+    if (g_fifo >= 0 && write(g_fifo, b, n * 4) < 0 && errno != EAGAIN) {
+        close(g_fifo);
+        g_fifo = -1;
+    }
+}
+
 static void* main_thread(void* arg)
 {
     long long next = ms_now() + 30000;
     (void)arg;
     raise_priority();
     while (!g_audio_stop) {
-        pump(&g_main, mix_main);
+        if (g_fifo_path)
+            fifo_pump();
+        else
+            pump(&g_main, mix_main);
         if (ms_now() >= next) {
             int i;
             next = ms_now() + 30000;
@@ -584,6 +622,17 @@ int audio_start(void)
 {
     if (g_running)
         return 0;
+    g_fifo_path = getenv("NBT_AA_AUDIO_FIFO");
+    if (g_fifo_path) {   /* no reserve: the reader of the FIFO buffers; prompts are mixed in (g_elsewhere stays 0) */
+        q_init(&g_q[Q_MEDIA], "media", RATE * 2, 0);
+        q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, 0);
+        say("audio: main output into %s (the service's sound program)", g_fifo_path);
+        g_audio_stop = 0;
+        if (pthread_create(&g_main_thread, 0, main_thread, 0))
+            return -1;
+        g_running = 1;
+        return 0;
+    }
     q_init(&g_q[Q_MEDIA], "media", RATE * 2, RATE / 10);
     q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE / 20);
     if (a2i_load(&g_a2i)) {
@@ -621,5 +670,8 @@ void audio_stop(void)
     if (g_prompt_on)
         pthread_join(g_prompt_thread, 0);
     out_close(&g_main);
+    if (g_fifo >= 0)
+        close(g_fifo);
+    g_fifo = -1;
     g_running = 0;
 }

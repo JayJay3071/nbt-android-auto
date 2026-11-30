@@ -14,9 +14,10 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 ## Where help is needed
 
-1. **Android Auto audio** now runs over USB (see [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md)). Still open:
-   testing on other cars, NBT software levels and phones, the microphone uplink (calls still use Bluetooth) and
-   buffer / latency tuning.
+1. **Android Auto audio on more cars.** Two sound paths exist now: the session's own output into the car (USB, f6 main
+   source, see [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md)) and JayJay3071's `audio.fifo` player with the
+   "iPod over Bluetooth" mode (handoffs of 2026-11-12 and 2026-11-24 in `docs/history/`). Open: tests on other cars,
+   NBT software levels and phones, the microphone uplink (calls still use Bluetooth) and buffer / latency tuning.
 2. **Build automation.** `scripts/build_all.py` builds everything in the VM; CI runs host tests (see
    [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#continuous-integration)). An installer build from a release payload
    would still help.
@@ -43,8 +44,11 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 - Code style: follow the surrounding code. C/C++ for QNX 6.5 (gcc 4.4, `-std=gnu++0x`, no exceptions/RTTI in the
   plugin), Python 3 for Linux/WSL host tools. Shell scripts for Linux/WSL and the car use plain `sh` (or `bash` where
   noted) with LF line endings.
-- By contributing you agree that your contribution is licensed under the project's
-  [PolyForm Noncommercial License 1.0.0](LICENSE).
+- By contributing you agree that your contribution is licensed like the file it changes ([NOTICE.md](NOTICE.md)
+  lists which is which): GPL-3.0-only with the project's additional permission for the project's own code and for new
+  files, GPL-3.0-only for Valentin Radu's parts (`nbt_decoder`, `src/carplay/`, `nbt_reset`), and the PolyForm
+  Noncommercial License 1.0.0 for the NBT-AAD-based files. You also agree that the project may include your
+  contribution in its noncommercial binary releases.
 
 ## Never commit
 

@@ -209,6 +209,8 @@ What `build_all.py` puts together (on your PC) and `scripts/build-qnx.sh` compil
 | `fifo_http` | C++, no optimisation |
 | `nbt_knob`, `nbt_hwvideo`, `nbt_cluster` | C++ `-O1`, with the MOST/DSI client from `knob/ref/` |
 | `libNbtAndroidAuto.so` | C++ shared library without exceptions/RTTI, linked against the two HMI libraries or opt-in stubs |
+| `nbt_a2i_play`, `nbt_aa_wms` (`-lm`), `nbt_ipod_tap`, `nbt_aa_ipod` | C, `-O2` (JayJay3071's sound path and iPod mode; open build: only `nbt_a2i_play`, opt-in with `--programs`; the others need the SDP's resource manager headers) |
+| `nbt_bt_inject` | C, no optimisation (as built for the car) |
 
 **Verified on 2026-11-11** against installer 2026.11.10.2: `native_service`, `decode_runner`, `fifo_http`,
 `accessory_window`, `nbt_knob`, `nbt_cluster` and `libNbtAndroidAuto.so` were byte-identical; the session executable,
@@ -276,13 +278,16 @@ Pin the NBT host key in `.local/nbt_known_hosts` first. The NBT shell lacks many
 
 ### Safety rules (learned the hard way)
 
+- **NEVER run `/sbin/shutdown` on the head unit**, including through scripts or automation. It causes a boot lock that
+  can only be cleared by disconnecting the vehicle battery. A diagnostic reset must go through the vehicle's ZGW
+  (central gateway); see the [NBT reset guide](../src/idrive/reboot/README.md).
 - **Never stop or restart stock processes** such as `io-nme` or `HmiMain3D`. Stop only your own processes, with SIGTERM.
 - **Do not revive the WAL sprite overlay** (`experiments/wal-overlay/`): unpaced sprite uploads deadlocked the
   `WalServer` and crashed the NVIDIA driver, which restarted the head unit.
 - **No standalone EGL experiments** on the car; one crashed it. Never copy VM-only libraries to the car.
 - Write files as `.tmp`, compare, then rename. Do not blindly repeat a command whose result is unknown.
 - Test new things in RAM (`/fs/ram3/...`) first; it is gone after a restart.
-- If the head unit hangs: hold the power button for about 30 s to restart the iDrive.
+- For an ordinary hang (not the `/sbin/shutdown` boot lock), hold the power button for about 30 s to restart iDrive.
 
 ## Open topics
 

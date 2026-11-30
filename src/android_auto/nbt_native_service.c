@@ -76,6 +76,7 @@ static long long ms(void)
  * bt-audio overrides both. A failed output or pending browser route falls back on the next session.
  * The knob reads its environment only at startup; its mode is tracked so it can be restarted between sessions. */
 static int audio_knob_mode = -1;
+static int g_fifo_sound;   /* nbt_a2i_play (or nbt_aa_wms for iPod over Bluetooth) runs and reads audio.fifo */
 static void set_audio_mode(void)
 {
     static int saved;
@@ -132,6 +133,23 @@ static void set_audio_mode(void)
     unsetenv("NBT_AA_PROMPT_OUT");
     unsetenv("NBT_AUDIOCONN");
     unsetenv("NBT_GUIDANCE_BT");
+    unsetenv("NBT_AA_AUDIO_FIFO");
+    /* JayJay's sound path (nbt_a2i_play / iPod over Bluetooth installed): the session hands the media PCM to the
+     * player through audio.fifo instead of playing it itself */
+    if (!why && !explicit_file && g_fifo_sound) {
+        printf("audio: Android Auto media through audio.fifo (nbt_a2i_play)\n");
+        setenv("NBT_AUDIO_MODE", "bt", 1);
+        setenv("NBT_SDR_DROP", "2,4", 1);
+        setenv("NBT_AA_AUDIO_FIFO", RUNTIME_DIR "/audio.fifo", 1);
+        setenv("NBT_PROMPT_CONN", "0", 1);
+        setenv("NBT_AUX_SOURCE", "bb", 1);
+        setenv("NBT_PLAY_AUX", "0", 1);
+        setenv("NBT_NAV_AUDIO", "0", 1);
+        setenv("NBT_AUX_PAUSE", "0", 1);
+        setenv("NBT_WHEEL_AUX_ONLY", "0", 1);
+        audio_knob_mode = 0;
+        return;
+    }
     if (!why && !explicit_file) {
         int prompts = access("prompts-off", F_OK) && access("audio-route.failed", F_OK) &&
                       !access("audioconn", X_OK) && (!prompt_conn || strtoul(prompt_conn, 0, 16));
@@ -337,6 +355,9 @@ typedef struct {
     int adopted; /* not our child: nbt_decoder kept from the previous service run (keep_decoder) */
 } Child;
 
+/* pid of an nbt_decoder kept from the previous service run (keep_decoder): not our child, so it cannot be reaped */
+static pid_t g_adopted;
+
 /* 1 while the child runs; reaps it (pid = 0) once it has ended */
 static int alive(Child* c)
 {
@@ -394,6 +415,8 @@ static void end_after(Child* c, long long grace_ms)
         kill(-c->pid, SIGKILL);
         while (!c->adopted && waitpid(c->pid, &c->status, 0) < 0 && errno == EINTR) {
         }
+        if (c->pid == g_adopted)
+            g_adopted = 0;
         c->pid = 0;
         c->adopted = 0;
     }
@@ -446,7 +469,7 @@ static Child spawn(char* const args[], const char* input, const char* log)
 /* The private status.txt plus a world-readable copy /fs/ram3/nbt-aa-state ("state=..", "phone=0|1") for the HMI plugin
  * (aa_entry_plugin). Rewritten at least every 2 s while the service runs, so a stale file means "service down".
  * States: waiting_for_phone, several_devices, waiting_for_hmi, connecting, unsupported_device, replug_required,
- *         starting_decoder, running, draining, stopped. */
+ *         restart_required, starting_decoder, running, draining, stopped. */
 static int g_phone_present;
 static int g_reboot; /* reboot.required: the picture comes back only after a reboot (decoder_ready) */
 static long long g_last_report;
@@ -495,6 +518,11 @@ static void keep_reported(unsigned session)
  * is a candidate. Accessory mode is 18d1:2d00, or 18d1:2d01 with USB debugging on. Exactly one candidate is required. */
 #define USB_VENDOR_PEIKER 0x2239
 #define USB_VENDOR_APPLE 0x05ac
+#define PHONE_CARPLAY 3 /* an iPhone while CarPlay mode is on: nbt_carplay takes it */
+
+/* CarPlay mode (from valinet's fork): with nbt_carplay in the runtime directory, decoder mode and no carplay.off,
+ * an Apple device is a candidate too; otherwise Apple devices are left alone as before */
+static int g_carplay;
 #define USB_VENDOR_GOOGLE 0x18d1
 #define AOA_PRODUCT_ACCESSORY 0x2d00
 #define AOA_PRODUCT_ACCESSORY_ADB 0x2d01
@@ -993,6 +1021,65 @@ static int decoder_ready(Child* ndec, char** ndargv, unsigned session)
     return !access("http.ready", F_OK) && alive(ndec);
 }
 
+/* ---- session history ------------------------------------------------------------------------------------------------- */
+
+/* Appends why a session (or its decoder) ended to a file that survives restarts and reboots: the tail of the session log
+ * without the per-frame lines, the decoder statistics and what the stock media service logged about our stream.
+ * Car 2026-11-11: the reason for a drop-out was lost again, the snapshot of the restart button only keeps the last
+ * three session logs and 400 system log lines. The installer's "save diagnostic logs" fetches the file. */
+#define HISTORY_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/sessions.log"
+
+static void history(const char* what, unsigned session, const char* decoder_log, long seconds)
+{
+    char cmd[900];
+    struct stat st;
+    int r;
+    if (!stat(HISTORY_FILE, &st) && st.st_size > 300000)
+        rename(HISTORY_FILE, HISTORY_FILE ".1");
+    snprintf(cmd, sizeof(cmd),
+             "{ echo \"=== `date` %s session %u after %ld s\";"
+             " grep -v -e 'Frame RX' -e ' Data: ' -e 'Streaming Media' -e '^.NAV' capture-%u.log | tail -25;"
+             " echo '--- decoder'; tail -12 %s;"
+             " echo '--- media service'; sloginfo | grep -e io-nme -e a2i | grep -v -e AVRCP -e 'no PTS' -e 'NmeGraph video' | tail -40; }"
+             " >> " HISTORY_FILE " 2>&1",
+             what, session, seconds, session, decoder_log);
+    r = system(cmd);
+    (void)r;
+}
+
+/* One kind of phone per start of the head unit (car 2026-11-24): an iPhone after an Android phone in the same
+ * nbt_decoder ended the car's hardware decoder on its first pictures (1280x720 Baseline, then 1280x480 High), and the
+ * decoder started in its place took the whole head unit down. decoder.picture is written by nbt_decoder with its
+ * stream for the phone's picture; decoder.kind then names the kind of phone whose session it was. Both are in the
+ * runtime directory (RAM), so they are gone after a restart of the head unit.
+ * ponytail: the other kind is refused until then (page: "restart the NBT first"); a decoder that can change the stream
+ * format inside one start would make this unnecessary. */
+static void kind_note(const char* kind)
+{
+    FILE* f;
+    if (access("decoder.picture", F_OK) != 0 || access("decoder.kind", F_OK) == 0)
+        return;
+    f = fopen("decoder.kind", "w");
+    if (f) {
+        fprintf(f, "%s\n", kind);
+        fclose(f);
+    }
+}
+
+/* 1 = another kind of phone had the decoder's picture stream in this start of the head unit */
+static int kind_blocked(const char* kind)
+{
+    char had[16] = "";
+    FILE* f = fopen("decoder.kind", "r");
+    if (!f)
+        return 0;
+    if (!fgets(had, sizeof(had), f))
+        had[0] = 0;
+    fclose(f);
+    had[strcspn(had, "\r\n")] = 0;
+    return had[0] && strcmp(had, kind) != 0;
+}
+
 /* ---- main ------------------------------------------------------------------------------------------------------------ */
 
 int main(int argc, char** argv)
@@ -1008,6 +1095,7 @@ int main(int argc, char** argv)
     Child carplay = {0, -1, 0, 0, 0}; /* CarPlay mode: nbt_carplay, one per iPhone session */
     int carplay_failures = 0;
     int kept = 0; /* nbt_decoder left running for the next service run */
+    Child sound = {0, -1, 0, 0, 0};   /* nbt_a2i_play (or nbt_aa_wms): media sound from audio.fifo, optional */
     (void)argv;
     int guard = -1, lock = -1, bus, device, type, attempts = 0, resets = 0;
     int recovered = 0; /* pid of a native_service whose stale lock we took over */
@@ -1079,6 +1167,51 @@ int main(int argc, char** argv)
     setenv("NBT_VID_INSETS", "0,180,0,0", 0);
     /* pad each H.264 access unit to 8 KB with a filler NAL so the decoder's byte buffers fill quickly (input lag) */
     setenv("NBT_AA_PAD", "8192", 0);
+    /* access unit delimiter behind every picture (input lag, see aa_video_capture.cpp); off with the file aud.off */
+    if (!access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/aud.off", F_OK))
+        setenv("NBT_AA_AUD", "0", 1);
+    /* SPS frame rate stays off (car 2026-11-12: ~10 s delay); sps.off kept for the binaries that had it on */
+    if (!access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/sps.off", F_OK))
+        setenv("NBT_AA_SPS_FPS", "0", 1);
+    /* Video frame rate limit (aa_session.cpp, paced video acks): the stock player shows about 25 pictures/s, the
+     * phone sends 30 while the map moves and the player fell behind until it was restarted (every ~65 s, car
+     * 2026-11-12). Default 20/s; the file video.fps holds another number (0 = no limit). */
+    {
+        char fps[16] = "20";
+        FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/video.fps", "r");
+        if (f) {
+            if (!fgets(fps, sizeof(fps), f))
+                strcpy(fps, "20");
+            fclose(f);
+            fps[strcspn(fps, "\r\n ")] = 0;
+        }
+        setenv("NBT_AA_VIDEO_FPS", fps, 1);
+    }
+    /* Flow control (2026-11-12): a picture is acked to the phone only after it went to the player (aa_video_capture.cpp,
+     * AASession::setVideoAckGate), and fifo_http waits 10 s for a player that does not read instead of 2 s. Off with
+     * the file video.gate.off. Optional test values: video.pad (bytes each picture is padded to, default 8192) and
+     * http.stall (milliseconds fifo_http waits). */
+    setenv("NBT_AA_VIDEO_GATE", access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/video.gate.off", F_OK) ? "1" : "0", 1);
+    {
+        static const char* const files[2][2] = {{"/var/opt/hmi/data/rw/NbtAndroidAutoRT/video.pad", "NBT_AA_PAD"},
+                                                {"/var/opt/hmi/data/rw/NbtAndroidAutoRT/http.stall", "NBT_HTTP_STALL_MS"}};
+        int i;
+        for (i = 0; i < 2; ++i) {
+            char value[16];
+            FILE* f = fopen(files[i][0], "r");
+            if (!f)
+                continue;
+            if (fgets(value, sizeof(value), f)) {
+                value[strcspn(value, "\r\n ")] = 0;
+                if (value[0] >= '0' && value[0] <= '9')
+                    setenv(files[i][1], value, 1);
+            }
+            fclose(f);
+        }
+    }
+    /* Media keys (skip from the steering wheel): declared to the phone unless the file mediakeys.off exists */
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mediakeys.off", F_OK))
+        setenv("NBT_SDR_MEDIA_KEYS", "1", 1);
     setenv("NBT_CAR_YEAR", "2014", 1);
     setenv("NBT_HU_MODEL", "HU_NBT", 1);
     set_audio_mode();
@@ -1277,6 +1410,41 @@ int main(int argc, char** argv)
         knob = spawn(args, 0, "knob.log");
         setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
     }
+    /* Optional media sound over USB (nbt_a2i_play present, 2026-11-11): the media audio sink (9) is offered to the phone,
+     * the session writes its 48 kHz PCM into audio.fifo and nbt_a2i_play plays it through the head unit's media input.
+     * Without the program the phone keeps playing over Bluetooth as before. */
+    if (!access("nbt_a2i_play", X_OK) && (!mkfifo("audio.fifo", 0600) || errno == EEXIST)) {
+        /* optional sound.args: "<endpoint> <channels>" instead of the program's default */
+        static char sargs[80];
+        char* sv[4];
+        char* args[] = {"./nbt_a2i_play", "audio.fifo", 0, 0, 0};
+        FILE* f = fopen("sound.args", "r");
+        if (f) {
+            if (fgets(sargs, sizeof(sargs), f)) {
+                size_t n = strlen(sargs);
+                while (n && (sargs[n - 1] == '\n' || sargs[n - 1] == '\r'))
+                    sargs[--n] = 0;
+                if (split(sargs, sv, 3) == 2) {
+                    args[2] = sv[0];
+                    args[3] = sv[1];
+                }
+            }
+            fclose(f);
+        }
+        setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
+        sound = spawn(args, 0, "sound.log");
+        setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
+        g_fifo_sound = sound.pid != 0;
+    }
+
+    /* Decoder mode right after boot (valinet's car, 2026-11-18, DECODER.md in his fork): a picture shown before iDrive is
+     * up (it logs "MARKER HMIReady" at ~26 s; safe from about 34-40 s) stalls for good, every upload then waits its
+     * full timeout. So the phone is not touched before 40 s of uptime and that marker; at 60 s it goes on anyway. */
+    while (dmode && !stopping && ms() < 60000 &&
+           (ms() < 40000 || system("sloginfo 2>/dev/null | grep -q 'MARKER HMIReady'") != 0)) {
+        report("waiting_for_hmi", session);
+        usleep(500000);
+    }
 
     /* decoder mode at boot (car 2026-11-18): with the phone already plugged in, nbt_decoder started ~19 s after boot
      * (our plugin starts the service as soon as iDrive loads it) showed its first pictures from 23 s on, and from
@@ -1338,11 +1506,28 @@ int main(int argc, char** argv)
         absent_since = 0;
         /* An iPhone (CarPlay mode): nbt_carplay does everything itself (USB configuration, pairing, iAP2, AirPlay)
          * and writes the picture into annexb.fifo for nbt_decoder, as nbt_android_auto does; it ends when the iPhone is
-         * unplugged or the session fails. Three short runs in a row: the iPhone is left alone until it is unplugged. */
+         * unplugged or the session fails. Three short runs in a row: the iPhone is left alone until it is unplugged.
+         * carplay.args: one line of extra arguments (e.g. --no-audio). */
         if (type == PHONE_CARPLAY) {
-            char* args[] = {"./nbt_carplay", 0};
+            static char cpargs[120];
+            /* 30 pictures/s asked of the iPhone (JayJay's car 2026-11-24: at its 60 the car's decoder fell behind) */
+            char* args[14] = {"./nbt_carplay", "--fps", "30", 0};
             char cpname[40];
             long long began;
+            FILE* f;
+            if (kind_blocked("carplay")) {
+                report("restart_required", session);
+                sleep(2);
+                continue;
+            }
+            f = fopen("carplay.args", "r");
+            if (f) {
+                if (fgets(cpargs, sizeof(cpargs), f)) {
+                    cpargs[strcspn(cpargs, "\r\n")] = 0;
+                    split(cpargs, args + 3, 11);
+                }
+                fclose(f);
+            }
             ++session;
             report("starting_decoder", session);
             if (!decoder_ready(&ndec, ndargv, session)) {
@@ -1352,6 +1537,11 @@ int main(int argc, char** argv)
             }
             snprintf(cpname, sizeof(cpname), "carplay-%u.log", session);
             unlink("/fs/ram3/nbt-aa-media");
+            /* nbt_carplay plays into audio.fifo too when JayJay's sound program runs (cp_audio.c) */
+            if (g_fifo_sound)
+                setenv("NBT_AA_AUDIO_FIFO", RUNTIME_DIR "/audio.fifo", 1);
+            else
+                unsetenv("NBT_AA_AUDIO_FIFO");
             setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
             carplay = spawn(args, 0, cpname);
             setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
@@ -1359,6 +1549,7 @@ int main(int argc, char** argv)
             began = ms();
             while (!stopping && alive(&carplay) && alive(&ndec)) {
                 usleep(200000);
+                kind_note("carplay");
                 keep_reported(session);
             }
             report("draining", session);
@@ -1438,6 +1629,11 @@ int main(int argc, char** argv)
         }
 
         /* step 3: the video chain for this session */
+        if (dmode && kind_blocked("android")) {
+            report("restart_required", session);
+            sleep(2);
+            continue;
+        }
         report("connecting", session);
         ++attempts;
         ++session;
@@ -1548,6 +1744,8 @@ int main(int argc, char** argv)
                     }
                     if (ended)
                         break;
+                    if (dmode)
+                        kind_note("android");
                     usleep(200000);
                     keep_reported(session);
                     /* "connected, but no picture": nbt_hwvideo gives up (exit 5) when VideoApp never acknowledged the
@@ -1597,6 +1795,14 @@ int main(int argc, char** argv)
                 snprintf(session_end, sizeof(session_end), "%s, picture restarts %u", detail, hwv_restarts);
                 plog_line("session end: %s", session_end, session);
                 plog_tail("/fs/ram3/nbt-aa-plugin.log", "HMI plugin log");
+                {
+                    char decname[64];
+                    if (dmode)
+                        snprintf(decname, sizeof(decname), "`ls -t nbt_decoder-*.log | sed 1q`");
+                    else
+                        snprintf(decname, sizeof(decname), "decoder-%u.%u.log", session, video_generation);
+                    history("end of", session, decname, (long)((ms() - began) / 1000));
+                }
                 /* a session that ran for a minute was a good one: its end is not a failed attempt (review 2026-11-09:
                  * the counter was only reset by unplugging, so the third normal session end of a drive showed
                  * "replug the phone") */
@@ -1664,8 +1870,10 @@ done:
     end(&frames);
     end(&knob);
     audio_route_cleanup_impl(1);
+    end(&sound);
     end(&lease);
     unlink("input.fifo");
+    unlink("audio.fifo");
     if (guard >= 0) {
         drain(guard);
         close(guard);

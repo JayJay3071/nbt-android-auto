@@ -63,6 +63,9 @@ if want nbt_decoder; then
     decoder/nbt_decoder.c $W/ffmpeg-lib/libavcodec.a $W/ffmpeg-lib/libavutil.a -lm $LIBS -o $OUT/nbt_decoder
 fi
 if want nbt_a2i_beep; then echo "== nbt_a2i_beep"; $CC -Wall audio/nbt_a2i_beep.c -lm $LIBS -o $OUT/nbt_a2i_beep; fi
+# JayJay3071's sound path (opt-in): media sound from audio.fifo. His iPod-over-Bluetooth programs need the QNX SDP
+# (resource manager headers): scripts/build-qnx.sh in the VM
+if want nbt_a2i_play; then echo "== nbt_a2i_play"; $CC -O2 -Wall -Wextra nbt_a2i_play.c $LIBS -o $OUT/nbt_a2i_play; fi
 cd $A/knob
 if want nbt_knob; then echo "== nbt_knob"; $CXX -Iref nbt_knob.cpp ref/dsi_client.cpp ref/most/client.cpp ref/car/ccs_input.cpp $LIBS -o $OUT/nbt_knob; fi
 if want nbt_hwvideo; then echo "== nbt_hwvideo"; $CXX -Iref nbt_hwvideo.cpp ref/dsi_client.cpp ref/most/client.cpp $LIBS -o $OUT/nbt_hwvideo; fi
