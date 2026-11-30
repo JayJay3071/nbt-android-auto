@@ -4,6 +4,14 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Installer: the Car Panel is optional.** A *Car Panel* checkbox (CLI: `--carpanel`), off by default. Without it the
+  Car Panel and `nbt_dtc` are not installed and ones installed earlier are removed; uninstall removes it too.
+  `make_payload.py` marks its files with `"component": "carpanel"`. Tested against a simulated head unit
+  (`scripts/test_installer_carpanel.py`). See [docs/CARPANEL.md](docs/CARPANEL.md).
+- **HUD distance fits the HUD** (2026.11.30-6/-7, car-tested in a drive): the unit field shows about 5 characters
+  ("4.6 mi" stayed empty, "593 yd" was split), so longer texts lose the space ("4.6mi"), then the decimals. The text
+  fields always follow from the picture handle (+8, +9, +12): during the wake route iDrive writes to other text fields
+  too (0E 0F 11), and taking those hid the distance again.
 - **HUD distance shown again** (2026.11.30-5): handle 11 takes the text but is not shown on the HUD. Live test on the
   car: the unit field (0x10) shows "77 yd", the distance field (0x0D) digits only. The whole "48 yd" now goes to 0x10
   and 0x0D is left empty.

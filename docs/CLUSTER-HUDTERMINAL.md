@@ -175,3 +175,54 @@ Lines drawn directly on a surface boundary are clipped. Color `0x0E` (gray) is i
   - `--demo` displays static test data.
   - `--frames` draws calibration frames in `0x21`, `0x23`, and `0x1D`.
   - `--bmp VARIANT INST STREET` tests `C04`/`C05` bitmap variants.
+
+## Windscreen HUD on a car with an M cluster (English, 2026-11-25 to 2026-11-30)
+
+The sections above are about the 6WB cluster, which draws guidance itself. A car with an **M cluster** shows no guidance
+in the cluster; what is drawn on `82/00` appears in the **windscreen HUD** instead. `nbt_cluster` uses it when the 6WB
+handles do not answer. Car-tested on one car (2014 F07); the HUD is the only output there.
+
+**Handles are per boot, not fixed.** The cluster hands them out when an iDrive route runs, so `0x17` and up (the 6WB
+set) fail with ErrorAck `07` there, and on a fresh boot *every* text handle answers ErrorAck `09`. Seen layouts: panel
+`01`, picture pair `04/05` or `06/07`, text fields `0C`..`12`, distance bar `13`. `nbt_cluster` takes the panel and
+picture from what iDrive draws, else from the saved `hud.layout`, else it probes: the first text field `t0` answers, then
+the picture is `t0-8`/`t0-7`, the unit field `t0+4`, the bar `t0+7`. The text fields are always derived from the
+picture (street `+8`, distance `+9`, unit `+12`): during the wake route iDrive also writes to other text fields
+(`0E 0F 11`), and taking those hid the distance (car 2026-11-30).
+
+**Drawing.** Like iDrive: draw into the hidden picture of the pair (`220` clear, `21B` colour, `219` line width, `21D`
+polygon), swap with `20E [front][back]`, **then send `205 [panel][01]`** after every swap. Without the `205` the arrow
+stays invisible (car 2026-11-30, even though the swap was acknowledged). Texts: `210`. Distance and unit go together
+into the unit field (third text field, e.g. `0x10` = "77 yd"); the second field (`0x0D`) shows digits only, and `0x11`
+takes text but is not shown after the `205` (live test, car 2026-11-30). The unit field fits about 5 characters: "4.6 mi"
+stayed empty and "593 yd" was split, so longer texts lose the space ("4.6mi"), then the decimals. The street name goes
+into the first field (about 24 characters in the HUD).
+
+**Waking the HUD without iDrive navigation.** The handles only exist after an iDrive route ran in that cluster power
+cycle. `nbt_cluster` starts and stops one on the navigation unit itself (`hudWake()`):
+
+| Step | Message (FBlock `52` instance `00` to the navigation unit, tx 0, var 2/0) |
+|---|---|
+| Find the unit | the sender of `fkt 243` (its position, about once a second); its device address differs per boot (`2029`, `202F`, `2030`, `2031` seen) |
+| Start | `fkt C82` StartGuidance, OpType 6, the payload iDrive sends (about 230 bytes: request id `81 42`, destination as address text and coordinates, the coordinates three times). Answer: OpType D, `81 42 00 NN` = guidance number |
+| Stop | `fkt 275 [81 42]`, then `fkt 263 [81 42 00 NN]`. The HUD handles stay after the stop |
+
+The start payload is **learned**: every route the driver starts in iDrive is seen on the bus and saved to
+`hud-wake.hex` in the package folder (it holds that route's destination, so it never leaves the car). Before it is
+sent, the destination (the coordinate pair that occurs most often, as big-endian int32 longitude and latitude in
+360/2^32 degrees, and the pairs near it) is moved to about 1 km north of the car, so the wake route is always short.
+The car's position is in `fkt 243` (first coordinate pair, at byte 2 on this car). If the unit refuses the moved route,
+the saved one is sent unchanged. `hud-wake-off` in the package folder turns it off, `hud-wake-fixed` keeps the saved
+destination. Without a learned route nothing is sent: the HUD then works once an iDrive route has run, as before.
+Car 2026-11-29/30, fresh boot: route accepted (saved one was 26 to 27 km away), layout found within 2 s, route stopped,
+arrow and texts shown.
+
+**CreateInstance (`fkt 200`) is not a way around it.** Its wire format (found in the navigation program, LZO-packed
+under `/fs/sda0/repository/istep/opt/nav/...`): `u16 newId, u8 kind, u8 subtype, 01 + ISO-8859-15 name + 00, u16
+parent`; kinds `08` frame, `04` picture, `01` text, `07` bar. A picture under the factory panel `01` is accepted and
+draws; a new frame (parent 0) is accepted but cannot be drawn on, and text fields and children of our own frame are
+refused (`20 02`). So the factory panel has to exist first, which is what the wake route is for.
+
+**Tracing.** `nbt_knob --trace --filter 52` with `NBT_TRACE_FULL=1` prints whole payloads; `nbt_knob --once --seconds N
+--send dst,fblock,inst,fkt,op,tx,var,val,tag,hex` sends messages under a second client name and prints the answers
+(handler experiments, no install needed).

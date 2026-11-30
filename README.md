@@ -26,6 +26,13 @@ No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
   steering-wheel voice button starts the Assistant; a short press stays with BMW voice control.
 - **Navigation:** a compatible 6WB cluster can show Google Maps guidance, including arrows, distance and street names.
   BMW navigation takes priority. Lane display has not yet been confirmed with a real phone.
+- **Windscreen HUD** (car with an M cluster, which shows no guidance itself): the turn arrow, distance and street
+  name of Android Auto's navigation appear in the HUD. After one route started in iDrive (it is learned), `nbt_cluster`
+  starts and stops a short route itself after every boot, so the HUD works without opening iDrive navigation.
+  Car-tested on one car (F07). Details: [docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md).
+- **Car Panel (optional):** a second entry **Multimedia → Car Panel** with the car's live data and a **fault code
+  reader** that needs no OBD or ENET adapter for the head unit and the engine computer. Off unless ticked in the
+  installer (`--carpanel`). What it can and cannot do: [docs/CARPANEL.md](docs/CARPANEL.md).
 - **Trip computer widget** (decoder mode): a small box over the picture with trip and car data.
 - **Volume indicator** (decoder mode): iDrive's own volume bar is hidden behind Android Auto, so a small bar with the
   car's volume shows at the top for 1.5 s after each change.
@@ -78,7 +85,8 @@ installer does not migrate old files.
    python3 installer/nbt_aa_installer.py --cli install
    ```
 4. Enter the NBT address and root password, then install. Restart iDrive, connect the phone over USB and select
-   **Multimedia → Android Auto**.
+   **Multimedia → Android Auto**. Tick **Car Panel** (CLI: `--carpanel`) to also install the Car Panel; without the
+   tick, a Car Panel installed earlier is removed.
 
 The installer verifies uploaded files, does not store the password and can remove its two installation folders.
 See the [installer guide](installer/README.md) for WSL, host-key checking, recovery and uninstall details.
