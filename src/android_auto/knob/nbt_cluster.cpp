@@ -1236,7 +1236,13 @@ int main(int argc, char** argv) {
             if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
             // HUD: number and unit together in the unit field (see useHud)
             std::string distField = dist, unitField = unit;
-            if (g_hud) { unitField = dist.empty() ? "" : dist + " " + unit; distField.clear(); }
+            if (g_hud) {
+                unitField = dist.empty() ? "" : dist + " " + unit;
+                // the HUD shows 5 characters at most ("77 yd" ok, "4.6 mi" stayed empty, "593 yd" split): squeeze
+                if (unitField.size() > 5) unitField = dist + unit;
+                if (unitField.size() > 5 && dist.find('.') != std::string::npos) unitField = dist.substr(0, dist.find('.')) + unit;
+                distField.clear();
+            }
             if (street != shownStreet) {
                 if (shownStreet != "\x01") printf("[cluster] street '%s', distance '%s'\n", street.c_str(), (g_hud ? unitField : distField).c_str());
                 text(kStreet, street); shownStreet = street;
