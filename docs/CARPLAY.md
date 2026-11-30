@@ -2,20 +2,75 @@
 
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
-Wired CarPlay on the original NBT, through its own USB port and its own Apple authentication chip: no adapter. Works
-in the developer's car since 2026-11-23 (BMW F30, iPhone 15 Pro Max, iOS 17.7.2): picture, sound, the iDrive
-controller, Siri, the car microphone, calls and the parking assistant. The program is `nbt_carplay` (`src/carplay/`,
-GPLv3); the picture is shown by `nbt_decoder` as for Android Auto ([DECODER.md](DECODER.md)).
+Wired CarPlay on the original NBT, through its own USB port and its own Apple authentication chip: no adapter. The
+program is `nbt_carplay` (`src/carplay/`, GPLv3) by Valentin Radu, from
+[valinet's fork](https://github.com/valinet/nbt-android-auto), where it works since 2026-11-23 (BMW F30, iPhone 15 Pro
+Max, iOS 17.7.2): picture, sound, the iDrive controller, Siri, the car microphone, calls and the parking assistant.
+The picture is shown by `nbt_decoder` as for Android Auto ([DECODER.md](DECODER.md)).
+
+## In this project
+
+Taken over on 2026-11-24 and tested in one car (BMW F07 2014, iPhone 17 Air, iOS 27.0.1; since 2026-11-27 also an iPhone 16 Pro Max): picture, controller, sound,
+titles and cover, Siri and calls with the car microphone, turn hints in the instrument cluster. Changes against the
+fork, all in `src/carplay/`:
+
+- **Network format (`cp_usb.c`):** iOS 27 sends its own block format ("ncmx") unless the 16-bit NCM format is set
+  first (SET_NTB_FORMAT, request 0x84 with value 0, as Linux `cdc_ncm` does).
+- **Sound (`cp_audio.c`):** the mixed 48 kHz stereo output (music, prompts, Siri, calls) is written into this
+  project's sound FIFO (`NBT_AA_AUDIO_FIFO`, set by `native_service`) and plays through the same Apple entry as
+  Android Auto's sound ("iPod over Bluetooth", `nbt_aa_wms`), not into the amplifier input directly.
+- **Titles and cover (`cp_iap2.c`):** the iAP2 NowPlaying updates go into `media.state`, the cover from the iAP2 file
+  transfer into `media.cover`, in the format `oneplus_native` writes for Android Auto. `nbt_aa_ipod` shows them in
+  iDrive and in the instrument cluster.
+- **Turn hints (`cp_iap2.c`):** the identification names a route guidance display (parameter 30), so the iPhone sends
+  route guidance and manoeuvre updates (0x5201 / 0x5202) while Apple Maps guides. They go into `nav.state` for
+  `nbt_cluster`. Only "start", left and right turns were seen on the car so far; the other manoeuvre types follow a
+  table that is not confirmed. Since 2026.11.26 roundabouts are drawn with their exit (from the exit angle, the other
+  exits as stubs) and the lanes of Apple Maps are shown.
+- **Picture rate:** `native_service` starts `nbt_carplay --fps 30`; at the iPhone's 60 the car's decoder fell behind.
+
+### Sound: pair the iPhone by Bluetooth, audio only
+
+The sound uses the head unit's Bluetooth audio entry, so the iPhone has to be connected by Bluetooth as well:
+
+1. Pair the iPhone with the car (Settings → Connections → Bluetooth → Add new device).
+2. Select the iPhone in that list, press OPTION → **Configure device**, and enable only **Audio**. Telephone 1 and
+   Telephone 2 stay off: calls and Siri then stay in CarPlay and use the car's microphone.
+3. On the iPhone, pick **CarPlay** as the audio output (AirPlay symbol in the player or in Control Centre).
+
+The first connection of an iPhone takes 2 to 3 minutes: leave it plugged in and unlocked, after a few minutes it asks
+whether to trust this device (confirm with the iPhone's code). Later connections take about 10 to 20 seconds.
+
+The music then shows under Multimedia with title, artist, album, cover and progress, and skip works from iDrive, the
+steering wheel and the radio panel keys. Since 2026.11.26 the order does not matter: the iPhone may already be
+connected by Bluetooth (it then plays its own music as usual), the CarPlay sound comes by itself when the cable is
+plugged in, and the Bluetooth sound comes back after unplugging.
+
+![Bluetooth functions of the iPhone: only Audio](images/carplay-bluetooth-audio-only.jpg)
+
+### Limits
+
+- An Android phone and an iPhone cannot be used in the same start of the head unit: the page shows "Restart the NBT
+  first" for the second one ([DECODER.md](DECODER.md)).
+- CPU load: not measured properly yet. The "98 %" named here before was one short sample taken during testing
+  (right after a restart of `nbt_carplay`, picture not shown) and does not hold; the fork's author measures about
+  38 % on his car. iDrive felt slower with CarPlay on the developer's car, and the sound path of this project (SBC
+  sound device plus the head unit's own player) costs more than the fork's direct path into the amplifier.
+- A caller is only heard while the Apple entry is the active sound source.
+
+The rest of this document is the fork's description; where it names the sound path (`input_stereo_1`), the list above
+applies here.
 
 ## Use
 
 With `nbt_carplay` installed (the installer ships it) and decoder mode on (the default), plugging in an iPhone starts
-CarPlay. The first time, the iPhone asks "Trust this computer?"; after that it connects by itself, also after a reboot
+CarPlay and **Multimedia → Android Auto / CarPlay** brings it to the front. The first time, the iPhone asks "Trust this computer?"; after that it connects by itself, also after a reboot
 of the car. Unplugging it ends the session; plugging it in again starts a new one.
 
 | File in `/var/opt/hmi/data/rw/NbtAndroidAutoRT` | Effect |
 |---|---|
 | `carplay.off` | Apple devices are left to the car's own iPod / USB audio support, as before |
+| `carplay.args` | One line of extra arguments for `nbt_carplay`, for example `--no-audio` or `--fps 60` |
 | `carplay/` | The pairing with the iPhone (`pair-*`) and the car's AirPlay identity and paired iPhones (`airplay-*`). Deleting it makes the iPhone ask "Trust" again |
 
 If `nbt_carplay` ends early three times in a row, the iPhone is left alone until it is unplugged. Log of each session:

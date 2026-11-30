@@ -76,6 +76,18 @@ T = {
     'carpanel_notexts': 'Note: this package has no fault code texts (dtc-texts.txt): codes are shown without text.',
     'no_paramiko': 'The Python package "paramiko" is missing: pip install paramiko',
     'error': 'Error',
+    'version_unknown': 'unknown (not in the system log)',
+    'clock_wrong': 'WARNING: the NBT clock says %s. Android Auto needs the right date: set it in iDrive first.',
+    'restart_not_installed': 'Restart NBT needs the package on the head unit (nbt_reset): install first.',
+    'restart_sending': 'Restart NBT: sending the diagnostic reset (nbt_reset) ...',
+    'restart_dropped': 'The connection dropped: the head unit is restarting.',
+    'restart_failed': 'nbt_reset failed: see the lines above.',
+    'done_restart': 'Restart sent. The head unit is back after about a minute.',
+    'restart': 'Restart NBT',
+    'confirm_restart': 'Really restart the head unit now?',
+    'sound_hint': 'Sound: Android Auto shows up under Multimedia as Apple device "Android Auto" (title, cover, skip). '
+                  'Plug the phone in by USB, then connect it by Bluetooth. If Bluetooth was connected before: switch '
+                  'Bluetooth on the phone off and on once.',
 }
 
 
@@ -297,6 +309,50 @@ def preflight(nbt, log, root):
         raise InstallError('The HMI data directory is read-only.')
 
 
+def versions(nbt, log, root=''):
+    """What the head unit is: software versions and its clock, logged and returned as text for the diagnostic zip.
+    Only reads. A clock at 1 January 2000 makes Android Auto's TLS fail (JayJay3071, 2026-11-28)."""
+    _, out, _ = nbt.run("echo \"@date `date`\"; echo \"@year `date +%%Y`\"; echo '--- sloginfo: Application Version'; "
+                        "sloginfo 2>/dev/null | grep 'Application Version' | sed 3q; "
+                        "echo '--- %s/opt/hmi/data/ro/version.txt'; cat '%s/opt/hmi/data/ro/version.txt' 2>&1; "
+                        "echo '--- ls %s/opt/hmi'; ls '%s/opt/hmi' 2>&1; echo '--- uname -a'; uname -a"
+                        % (root, root, root, root), check=False)
+    text = out.decode('utf-8', 'replace')
+    found = re.search(r'Application Version:\s*(\S+)', text)
+    hmi = re.search(r'version\.txt\n(.*?)\n--- ls', text, re.S)
+    hmi = ' '.join(hmi.group(1).split())[:160] if hmi else '?'
+    date = re.search(r'^@date (.*)$', text, re.M)
+    year = re.search(r'^@year (\d{4})', text, re.M)
+    lines = ['NBT version: ' + (found.group(1) if found else tr('version_unknown')),
+             'HMI version: ' + hmi,
+             'NBT clock:   ' + (date.group(1).strip() if date else '?')]
+    if year and int(year.group(1)) < 2020:
+        lines.append(tr('clock_wrong') % date.group(1).strip())
+    for line in lines:
+        log(line)
+    return '\n'.join(lines) + '\n\n' + text
+
+
+def restart(nbt, log, root=''):
+    """Restart of the head unit as the page's "Restart system" does it: nbt_reset from the package sends the diagnostic
+    reset to the head unit's own diagnostic port. Never /sbin/shutdown: that locks the boot until the battery is
+    disconnected."""
+    tool = RT_DIR + '/nbt_reset'
+    if root or nbt.run("test -x '%s'" % tool, check=False)[0] != 0:
+        raise InstallError(tr('restart_not_installed'))
+    log(tr('restart_sending'))
+    try:
+        code, out, err = nbt.run("cd '%s' && LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_reset 127.0.0.1" % RT_DIR,
+                                 timeout=30, check=False)
+    except (InstallError, paramiko.SSHException, EOFError, OSError):
+        log(tr('restart_dropped'))
+        return
+    log((out + err).decode('utf-8', 'replace').rstrip())
+    if code != 0:
+        raise InstallError(tr('restart_failed'))
+    log(tr('done_restart'))
+
+
 def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=False, carpanel=False):
     manifest = load_manifest()
     check_install_allowed(manifest, allow_qnx_hmi_stubs)
@@ -310,6 +366,7 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
         log('Build: %s, HMI link: %s (%s)' %
             (provenance['toolchain'], provenance['hmi_link'], provenance['build_id']))
     preflight(nbt, log, root)
+    versions(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
@@ -346,6 +403,10 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
+    if any(e['target'].endswith('/iap.sh') for e in files):
+        # JayJay's "iPod over Bluetooth": on with every install (off: touch iap.off on the NBT)
+        nbt.run("rm -f '%s/iap.off'" % (root + RT_DIR))
+        log(tr('sound_hint'))
     nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
@@ -370,6 +431,9 @@ def uninstall(nbt, log, root=''):
         nbt.run('slay -f -Q -s TERM native_service', check=False)
         nbt.run('slay -f -Q -s TERM nbt_cluster', check=False)     # hides its cluster graphics on exit
         time.sleep(3)
+        # iPod-over-Bluetooth helpers (iap.sh ends them itself when the service is gone; this is the safety net)
+        for name in ('nbt_aa_ipod', 'nbt_ipod_tap', 'nbt_a2i_play'):
+            nbt.run('slay -f -Q -s KILL %s' % name, check=False)
     for directory in (PLUGIN_DIR, CARPANEL_DIR, RT_DIR):
         nbt.run("rm -r '%s'" % (root + directory), check=False)
         still = nbt.run("test -e '%s'" % (root + directory), check=False)[0] == 0
@@ -386,9 +450,12 @@ def save_logs(nbt, log, target_zip, root=''):
         if code == 0:
             sources += [directory + '/' + name for name in out.decode('utf-8', 'replace').split()]
     sources += ['/fs/ram3/nbt-aa-plugin.log', '/fs/ram3/nbt-aa-boot.log', '/fs/ram3/nbt-aa-state', '/fs/ram3/nbt-cluster.log',
+                '/fs/ram3/nbt-aa-native/iap.log', '/fs/ram3/nbt-aa-native/btipod.log', '/fs/ram3/nbt-aa-native/sound.log',
+                root + RT_DIR + '/sessions.log', root + RT_DIR + '/sessions.log.1',
                 root + RT_DIR + '/VERSION', root + RT_DIR + '/vid.dpi']
     count = 0
     with zipfile.ZipFile(target_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('versions.txt', versions(nbt, log, root))
         for path in sources:
             code, data, _ = nbt.run("cat '%s'" % path, check=False)
             if code == 0:
@@ -400,7 +467,7 @@ def save_logs(nbt, log, target_zip, root=''):
     log('%d files saved: %s' % (count, target_zip))
 
 
-ACTIONS = {'install': install, 'uninstall': uninstall}
+ACTIONS = {'install': install, 'uninstall': uninstall, 'restart': restart}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -530,8 +597,12 @@ def run_gui(args):
         if target:
             start('logs', target)
 
+    def do_restart():
+        if messagebox.askyesno(APP_NAME, tr('confirm_restart')):
+            start('restart')
+
     for column, (key, command) in enumerate([('install', lambda: start('install')), ('uninstall', do_uninstall),
-                                             ('logs', do_logs)]):
+                                             ('logs', do_logs), ('restart', do_restart)]):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
@@ -554,7 +625,7 @@ def run_gui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')

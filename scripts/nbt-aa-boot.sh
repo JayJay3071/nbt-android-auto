@@ -27,6 +27,40 @@ done
 # io-nme's global options as they are at boot, saved by decode_runner on its first start (2026-11-12, see
 # nbt_decode_runner.cpp): a new boot takes a new copy
 rm -f $R/nme-options.saved $R/nme-options.saved.tmp
+# optional: Android Auto media sound over USB (without the program the phone plays over Bluetooth)
+# a leftover player would share the sound FIFO with the new one (and a running binary cannot be overwritten)
+slay -f -Q nbt_a2i_play 2>/dev/null
+# a controller observer that was started by hand (swapped while a session ran) is not a child of the old service
+slay -f -Q nbt_knob 2>/dev/null
+# Android Auto as "iPod over Bluetooth" (car 2026-11-24, see iap.sh): native_service gets our A2DP sound device
+# (nbt_aa_wms) as its media sound player under the name nbt_a2i_play; the old player is not used then.
+# Off: touch $P/iap.off (then the old player and the Bluetooth entry as before).
+IAP=''
+if test -x $P/nbt_aa_wms -a -x $P/nbt_ipod_tap -a -x $P/nbt_aa_ipod -a -f $P/iap.sh -a ! -e $P/iap.off; then IAP=1; fi
+for p in `pidin ar | grep -e 'nbt_ipod_tap --mount' -e 'nbt_aa_ipod --mount' -e 'nbt_aa_wms' | grep -v grep | sed 's/^ *//' | cut -d' ' -f1`; do
+  kill -9 $p 2>/dev/null
+done
+if test -n "$IAP"; then
+  cp $P/nbt_aa_wms $R/nbt_a2i_play && chmod 700 $R/nbt_a2i_play
+  echo 'ipod over bluetooth mode on'
+elif test -x $P/nbt_a2i_play; then cp $P/nbt_a2i_play $R/nbt_a2i_play && chmod 700 $R/nbt_a2i_play; fi
+if test -e $P/sound.args; then cp $P/sound.args $R/sound.args; fi
+# Sound on the Bluetooth audio source (car 2026-11-23): with sound.args "input_stereo_0 2" the Android Auto media
+# sound goes to the amplifier input the head unit routes for its Bluetooth / iPod sources, so it is heard on the
+# phone's Bluetooth audio entry in iDrive (phone connected by Bluetooth as usual) and not in the music collection.
+# sound.nostop: the player does not stop the stock music-collection player first (not needed on that input).
+# The iPod-in-the-snap-in trial (2026-11-14 .. 11-23, $P/ipod) is removed: its stand-in driver is no longer installed
+# and accessory_window keeps the stock iPod driver path blocked as before.
+rm -f $R/sound.nostop /fs/ram3/aatool/stub
+if test -e $P/sound.nostop; then touch $R/sound.nostop; fi
+if test -e $P/sound.args; then echo "sound on `sed 1q $P/sound.args`"; fi
+# Android Auto title / artist / length / cover in the phone's Bluetooth audio entry (2026-11-23, nbt_bt_inject in front
+# of the stock Bluetooth audio driver while the phone is connected by Bluetooth). Off: touch $P/btinject.off
+slay -f -Q nbt_bt_inject 2>/dev/null
+if test -z "$IAP" -a -x $P/nbt_bt_inject -a -f $P/bt-inject.sh -a ! -e $P/btinject.off; then
+  cp $P/nbt_bt_inject $R/nbt_bt_inject && chmod 700 $R/nbt_bt_inject
+  BTINJECT=1
+fi
 cp $P/cert.pem $P/key.pem $P/ca.pem $R/ && chmod 600 $R/*.pem
 cp /opt/mm/bin/NmeCmdLine /opt/mm/lib/cinemo/cinemo_classes.xml /opt/mm/lib/cinemo/cinemo_links.xml $R/
 chmod 700 $R/NmeCmdLine
@@ -70,9 +104,10 @@ if test -f $P/nbt_decoder -a ! -e $P/decoder.off; then
 fi
 # CarPlay mode (2026-11-23, docs/CARPLAY.md): with nbt_carplay installed, an iPhone gets CarPlay through the same
 # decoder and window (decoder mode only). touch $P/carplay.off = Apple devices left alone, as before.
-rm -f $R/nbt_carplay
+rm -f $R/nbt_carplay $R/carplay.args
 if test -f $P/nbt_carplay -a ! -e $P/carplay.off -a -e $R/decoder.mode; then
   cp $P/nbt_carplay $R/nbt_carplay && chmod 700 $R/nbt_carplay && echo "CarPlay: nbt_carplay"
+  test -f $P/carplay.args && cp $P/carplay.args $R/carplay.args
 fi
 DPI=140
 if test -f $P/vid.dpi; then DPI=`sed 1q $P/vid.dpi`; fi
@@ -97,6 +132,8 @@ echo "picture mode $MODE, dpi $DPI"
 cd $R
 NBT_VID_DPI=$DPI NBT_VID_INSETS=0,180,0,0 LD_LIBRARY_PATH=/opt/mm/lib:/opt/mm/lib/cinemo:/lib:/usr/lib ./native_service </dev/null >/dev/null 2>&1 &
 echo "native_service started pid=$!"
+if test -n "$BTINJECT"; then (sh $P/bt-inject.sh </dev/null >/dev/null 2>&1 &); echo 'bluetooth entry injection on'; fi
+if test -n "$IAP"; then (sh $P/iap.sh </dev/null >/dev/null 2>&1 &); echo 'ipod over bluetooth started'; fi
 
 # Android Auto turn-by-turn in the instrument cluster (arrow, distance, street, road shield, lanes; nbt_cluster draws only
 # while the phone guides and yields to the iDrive navigation). Disable: touch $P/cluster-off
@@ -170,15 +207,43 @@ touch /fs/ram3/nbt-aa-logwatch
     s=`cat /fs/ram3/nbt-aa-state 2>/dev/null | tr '\n' ' '`
     tick=$((tick+1))
     if test "$s" != "$last" -o $tick -ge 12; then
-      if test "$s" != "$last"; then echo "`date '+%Y-%m-%d %H:%M:%S'` $s" >> $L/states.txt; fi
+      if test "$s" != "$last"; then
+        echo "`date '+%Y-%m-%d %H:%M:%S'` $s" >> $L/states.txt
+        # the USB side of a session's start or end, to tell a bad cable from a reset device (JayJay3071, 2026-11-25)
+        { date +%T; sloginfo 2>/dev/null | grep -e EHCI -e OHCI -e CLASS_ -e 'Removal Callback' -e 'ipod audio' | tail -40; } >> $L/usb-events.txt
+        tail -400 $L/usb-events.txt > /fs/ram3/nbt-aa-cap.tmp && cp /fs/ram3/nbt-aa-cap.tmp $L/usb-events.txt; rm -f /fs/ram3/nbt-aa-cap.tmp
+      fi
       last="$s"
       tick=0
-      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log /fs/ram3/nbt-carpanel.log /fs/ram3/nbt-dtc.txt /fs/ram3/nbt-car-sensors.log $L/ 2>/dev/null
+      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log /fs/ram3/nbt-carpanel.log /fs/ram3/nbt-dtc.txt /fs/ram3/nbt-car-sensors.log $R/sound.log $L/ 2>/dev/null
       for k in capture decoder hwvideo nbt_decoder; do
         f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
         if test -n "$f"; then cp $f $L/$k-last.log; fi
       done
-      tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
+      # Every session log of this run without the per-packet lines, each in its own file and only when it has changed
+      # (2026-11-12: only the newest log was kept, so the short failed sessions after a long drive overwrote the drive).
+      for f in `ls $R/capture-*.log 2>/dev/null`; do
+        grep -v -e 'Frame RX' -e ' Data: ' -e 'Streaming Media' -e 'TLS record' -e 'audio media' $f | tail -5000 > /fs/ram3/nbt-aa-cap.tmp
+        b=${f##*/}
+        cmp -s /fs/ram3/nbt-aa-cap.tmp $L/$b || cp /fs/ram3/nbt-aa-cap.tmp $L/$b
+      done
+      rm -f /fs/ram3/nbt-aa-cap.tmp
+      # fifo_http: connections, stalls of the player, why the chain ended
+      cmp -s $R/http.log $L/http.log || cp $R/http.log $L/ 2>/dev/null
+      # fill level of the player's queue once a minute (delay and restarts show here first)
+      q=`sloginfo 2>/dev/null | grep 'NmeGraph video' | tail -1`
+      if test -n "$q"; then echo "`date +%T` $q" >> $L/nme-queue.txt; fi
+      tail -300 $R/knob.log > $L/knob-tail.log 2>/dev/null
+      # decoder picture path: what nbt_decoder logged last (statistics every 5 s) and what the service did with it
+      for f in `ls $R/carplay-*.log 2>/dev/null`; do tail -400 $f > $L/${f##*/}; done
+      if test -e $R/nbt_decoder.log; then
+        tail -200 $R/nbt_decoder.log > $L/nbt_decoder-tail.log
+        cp $R/decoder.notes $L/ 2>/dev/null
+      fi
+      # steering wheel keys seen by nbt_knob (to find the skip keys)
+      grep -e '^.Wheel' $R/knob.log 2>/dev/null | tail -200 > /fs/ram3/nbt-aa-cap.tmp
+      cmp -s /fs/ram3/nbt-aa-cap.tmp $L/wheel.txt || cp /fs/ram3/nbt-aa-cap.tmp $L/wheel.txt
+      rm -f /fs/ram3/nbt-aa-cap.tmp
       tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
       sloginfo 2>/dev/null | tail -400 > $L/slog-tail.txt
       { date; pidin -f anJ 2>/dev/null; } > $L/processes.txt

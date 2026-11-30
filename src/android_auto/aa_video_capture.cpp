@@ -383,9 +383,103 @@ void write_now_playing(const std::string* song, const std::string* artist, uint3
     rename(tmp.c_str(), path);
 }
 
+// ===== media playback status (channel 12) -> media.state / media.cover (2026-11-12) ====================================
+//
+// What the phone plays, for the head unit's own displays (instrument cluster, later the stock media source):
+//   0x8001 MediaPlaybackStatus   {1 state (1 stopped, 2 playing, 3 paused), 2 media source (app name),
+//                                 3 playback position in seconds}                              about once a second
+//   0x8003 MediaPlaybackMetadata {1 song, 2 artist, 3 album, 4 album art (image file bytes), 6 duration in seconds}
+// media.state is rewritten atomically whenever something changes; "track" counts the song changes, "cover" is the size
+// of media.cover (0 = none; the picture itself is written before the state file names it).
+const char* const kMediaState = "/fs/ram3/nbt-aa-native/media.state";
+const char* const kMediaCover = "/fs/ram3/nbt-aa-native/media.cover";
+
+struct MediaInfo {
+    int state;
+    long long position, duration;
+    std::string source, title, artist, album;
+    size_t cover;
+    unsigned seq, track;
+    MediaInfo() : state(0), position(-1), duration(-1), cover(0), seq(0), track(0) {}
+};
+MediaInfo g_media;
+
+void media_write()
+{
+    char buf[900];
+    ++g_media.seq;
+    const int n = snprintf(buf, sizeof(buf),
+                           "seq=%u\ntrack=%u\nstate=%d\nposition=%lld\nduration=%lld\nsource=%s\ntitle=%s\nartist=%s\n"
+                           "album=%s\ncover=%u\n",
+                           g_media.seq, g_media.track, g_media.state, g_media.position, g_media.duration,
+                           g_media.source.substr(0, 60).c_str(), g_media.title.substr(0, 200).c_str(),
+                           g_media.artist.substr(0, 200).c_str(), g_media.album.substr(0, 200).c_str(),
+                           (unsigned)g_media.cover);
+    if (n <= 0 || n >= (int)sizeof(buf))
+        return;
+    char tmp[80];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", kMediaState);
+    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return;
+    const ssize_t w = write(fd, buf, (size_t)n);
+    close(fd);
+    if (w == n)
+        rename(tmp, kMediaState);
+}
+
+// for JayJay's iPod over Bluetooth / Bluetooth entry programs (nbt_aa_ipod, nbt_ipod_tap, nbt_bt_inject)
+void media_state_files(uint16_t id, const uint8_t* b, size_t len)
+{
+    long long x;
+    if (!b)
+        return;
+    if (id == 0x8001) {
+        const int state = pb_int(b, len, 1, &x) ? (int)x : 0;
+        const long long position = pb_int(b, len, 3, &x) ? x : 0;
+        const std::string source = pb_str(b, len, 2);
+        if (state == g_media.state && position == g_media.position && source == g_media.source)
+            return;
+        if (state != g_media.state || source != g_media.source)
+            printf("[MEDIA] state %d source '%s'\n", state, source.c_str());
+        g_media.state = state;
+        g_media.position = position;
+        g_media.source = source;
+        media_write();
+    } else if (id == 0x8003) {
+        const std::string title = pb_str(b, len, 1), artist = pb_str(b, len, 2), album = pb_str(b, len, 3);
+        const uint8_t* art = 0;
+        size_t art_len = 0;
+        const bool has_art = pb_field(b, len, 4, 0, &art, &art_len) == 2 && art_len > 0 && art_len <= 2 * 1024 * 1024;
+        if (title != g_media.title || artist != g_media.artist || album != g_media.album)
+            ++g_media.track;
+        g_media.title = title;
+        g_media.artist = artist;
+        g_media.album = album;
+        g_media.duration = pb_int(b, len, 6, &x) ? x : -1;
+        g_media.cover = 0;
+        if (has_art) {
+            char tmp[80];
+            snprintf(tmp, sizeof(tmp), "%s.tmp", kMediaCover);
+            const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) {
+                const ssize_t w = write(fd, art, art_len);
+                close(fd);
+                if (w == (ssize_t)art_len && !rename(tmp, kMediaCover))
+                    g_media.cover = art_len;
+            }
+        } else
+            unlink(kMediaCover);
+        printf("[MEDIA] track %u: '%s' - '%s' ('%s', %lld s, cover %u bytes)\n", g_media.track, artist.c_str(),
+               title.c_str(), album.c_str(), g_media.duration, (unsigned)g_media.cover);
+        media_write();
+    }
+}
+
 void media_status(uint16_t id, const uint8_t* b, size_t len, void*)
 {
     static uint32_t last_state = 0xFFFFFFFFu;
+    media_state_files(id, b, len);
     if (id == 0x8001) { // MediaPlaybackStatus {state=1}
         long long x;
         if (pb_int(b, len, 1, &x)) {
@@ -683,6 +777,103 @@ void video(uint32_t, std::vector<uint8_t>& frame_data, size_t data_offset, size_
 {
     if (data_offset <= frame_data.size() && data_len <= frame_data.size() - data_offset)
         save((Capture*)v, data_len ? &frame_data[data_offset] : 0, data_len, pts, false);
+}
+
+// Media sound over USB (NBT_AA_AUDIO_FIFO set by native_service, 2026-11-11): the PCM of every started 48 kHz stereo
+// stream goes into the FIFO that nbt_a2i_play reads. Never blocks the session thread: what does not fit is dropped.
+uint32_t g_audio_rate[256], g_audio_channels[256];
+int g_audio_fd = -1;
+unsigned long long g_audio_bytes, g_audio_lost;
+pthread_mutex_t g_audio_m = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t g_audio_cv = PTHREAD_COND_INITIALIZER;
+std::deque<std::vector<uint8_t> > g_audio_q;
+volatile bool g_audio_stop = false;
+long long now_ms();
+
+void audio_state(uint8_t channel, bool started, uint32_t rate, uint32_t channels, void*)
+{
+    g_audio_rate[channel] = started ? rate : 0;
+    g_audio_channels[channel] = started ? channels : 0;
+    printf("AA_AUDIO channel %u %s rate=%u channels=%u (so far %llu bytes played, %llu dropped)\n", (unsigned)channel,
+           started ? "started" : "stopped", (unsigned)rate, (unsigned)channels, g_audio_bytes, g_audio_lost);
+}
+
+void audio_frame(uint8_t channel, const uint8_t* pcm, size_t n, uint64_t, void*)
+{
+    // channel 9 is the media sink; it also counts when no stream start was reported for it
+    const bool media = (g_audio_rate[channel] == 48000 && g_audio_channels[channel] == 2) ||
+                       (channel == 9 && !g_audio_rate[channel]);
+    if (!media || !n)
+        return;
+    // The session thread only queues the packet (car 2026-11-11: waiting for a full FIFO here held up the session, the
+    // phone throttled the video and the session ended right when the music started; a single non-blocking write lost
+    // most of every 8 KB packet, because the FIFO is smaller than that, and the sound was badly distorted).
+    pthread_mutex_lock(&g_audio_m);
+    if (g_audio_q.size() >= 48) { // about 2 s: the player is not taking the sound
+        g_audio_lost += g_audio_q.front().size();
+        g_audio_q.pop_front();
+    }
+    g_audio_q.push_back(std::vector<uint8_t>(pcm, pcm + (n & ~(size_t)3)));
+    pthread_cond_signal(&g_audio_cv);
+    pthread_mutex_unlock(&g_audio_m);
+}
+
+// own thread: sound queue -> FIFO of nbt_a2i_play, every packet completely
+void* audio_writer(void*)
+{
+    for (;;) {
+        pthread_mutex_lock(&g_audio_m);
+        while (g_audio_q.empty() && !g_audio_stop)
+            pthread_cond_wait(&g_audio_cv, &g_audio_m);
+        if (g_audio_stop) {
+            pthread_mutex_unlock(&g_audio_m);
+            return 0;
+        }
+        std::vector<uint8_t> item;
+        item.swap(g_audio_q.front());
+        g_audio_q.pop_front();
+        pthread_mutex_unlock(&g_audio_m);
+        if (g_audio_fd < 0) {
+            const char* path = getenv("NBT_AA_AUDIO_FIFO");
+            g_audio_fd = path ? open(path, O_WRONLY | O_NONBLOCK) : -1;
+            if (g_audio_fd < 0) {
+                g_audio_lost += item.size();
+                continue;
+            }
+        }
+        size_t off = 0;
+        const long long give_up = now_ms() + 1000;
+        while (off < item.size() && !g_audio_stop) {
+            ssize_t k = write(g_audio_fd, &item[off], item.size() - off);
+            if (k > 0) {
+                off += (size_t)k;
+                continue;
+            }
+            if (k < 0 && errno == EINTR)
+                continue;
+            if (k < 0 && errno == EAGAIN && now_ms() < give_up) {
+                fd_set set;
+                FD_ZERO(&set);
+                FD_SET(g_audio_fd, &set);
+                timeval t = {0, 20000};
+                select(g_audio_fd + 1, 0, &set, 0, &t);
+                continue;
+            }
+            // the player is gone or stuck: start again with the next packet (whole sample frames are kept by padding)
+            if (off & 3) {
+                static const uint8_t zero[4] = {0, 0, 0, 0};
+                ssize_t r = write(g_audio_fd, zero, 4 - (off & 3));
+                (void)r;
+            }
+            if (k < 0 && errno != EAGAIN) {
+                close(g_audio_fd);
+                g_audio_fd = -1;
+            }
+            break;
+        }
+        g_audio_bytes += off;
+        g_audio_lost += item.size() - off;
+    }
 }
 
 // Android Auto sound into the car (2026-11-18, aa_media_out.hpp): the service sets NBT_AA_MEDIA_OUT to the io-amp input
@@ -1398,6 +1589,16 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
                 FILE* f = fopen("/fs/ram3/nbt-aa-native/audio-output.failed", "w");
                 if (f) { fprintf(f, "A2I media output not loaded\n"); fclose(f); }
                 else perror("AA_MEDIA_OUT cannot record output failure");
+            }
+        }
+        // JayJay's sound path: the media PCM goes to nbt_a2i_play / nbt_aa_wms through a FIFO (native_service decides)
+        else if (getenv("NBT_AA_AUDIO_FIFO")) {
+            pthread_t audio_thread;
+            g_audio_stop = false;
+            if (!pthread_create(&audio_thread, 0, audio_writer, 0)) {
+                pthread_detach(audio_thread);
+                session.setAudioStateCallback(audio_state, 0);
+                session.setAudioFrameCallback(audio_frame, 0);
             }
         }
         // car microphone to the phone while it asks for it (Google Assistant, voice search), aa_mic.hpp
