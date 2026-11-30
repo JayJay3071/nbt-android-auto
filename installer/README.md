@@ -24,7 +24,8 @@ Das Freischalten verändert die Konfiguration des Geräts. Wie alles hier geschi
 2. Installer starten:
    - Windows: `NBT-AndroidAuto-Installer.exe`
    - macOS: `NBT-AndroidAuto-Installer.app`. Beim ersten Start mit Rechtsklick → Öffnen, weil die App nicht signiert ist.
-3. IP-Adresse und Passwort eingeben, dann **Installieren / Aktualisieren** klicken.
+3. IP-Adresse und Passwort eingeben, dann **Installieren / Aktualisieren** klicken. Optional vorher das Häkchen
+   **Car Panel** setzen (siehe unten).
 4. Das NBT neu starten: die Frage des Installers mit Ja beantworten oder im Installer **NBT neu starten** klicken
    (neu in 2026.11.28, noch nicht am Auto getestet). Ohne Neustart erscheint der Menüeintrag nicht.
 5. Telefon per USB anstecken und **Multimedia → Android Auto / CarPlay** wählen. Ein iPhone fragt beim ersten Mal
@@ -74,7 +75,13 @@ Das Freischalten verändert die Konfiguration des Geräts. Wie alles hier geschi
 Es empfiehlt sich, in iDrive den Split-Screen auszuschalten (OPTION → Split-Screen aus): Das Bild nutzt das ganze
 Display.
 
-**Deinstallieren** entfernt genau die beiden installierten Ordner. **Diagnose-Logs speichern** lädt die Protokolle als
+- **Car Panel (optional, Häkchen im Installer):** ein zweiter Eintrag **Multimedia → Car Panel** mit Fahrzeugdaten und
+  einem Fehlerspeicher-Leser. Das Lesen des Fehlerspeichers von Radio (NBT) und Motorsteuergerät (DME) geht ohne
+  Adapter im Auto, alle Steuergeräte nur über das Gateway. Ohne Häkchen wird das Car Panel nicht installiert, und ein
+  früher installiertes wird entfernt. Was es kann und was nicht: [docs/CARPANEL.md](../docs/CARPANEL.md) (englisch).
+  Ohne Fenster: `--cli install --carpanel`.
+
+**Deinstallieren** entfernt genau die installierten Ordner (mit dem Car Panel den dritten). **Diagnose-Logs speichern** lädt die Protokolle als
 ZIP herunter, z. B. für Fehlermeldungen. Seit 2026.11.28 stehen darin auch die Software-Version und die Uhr des NBT
 (`versions.txt`). **NBT neu starten** schickt nach einer Rückfrage denselben Neustart wie der Knopf auf der Seite; das
 Paket muss dafür installiert sein.
@@ -85,6 +92,7 @@ Paket muss dafür installiert sein.
 |---|---|
 | `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Dienst, Bild (`nbt_decoder`), CarPlay (`nbt_carplay`, Kopplung in `carplay/`), Neustart (`nbt_reset`, `gateway`), Tacho-Navigation, Ton (`nbt_aa_wms`, `nbt_ipod_tap`, `nbt_aa_ipod`, `iap.sh`), Tastenbelegung `mfl.map`, Zertifikate, `boot.sh`, `restart.sh`, `vid.dpi`, `decoder.hw`, `logs/`, `journal/`, `snapshots/` |
 | `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | iDrive-Plugin (Menüeintrag) |
+| `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` | nur mit Häkchen **Car Panel**: zweites iDrive-Plugin; dazu `nbt_dtc` (und `dtc-texts.txt`, falls im Paket) im ersten Ordner |
 
 Jede Datei wird erst als `.tmp` geschrieben, zurückgelesen und Byte für Byte verglichen und erst dann umbenannt. Weitere
 Systemdateien werden nicht verändert.
@@ -102,7 +110,8 @@ Der Ordner `payload/` muss neben dem Skript liegen.
 ## Für Entwickler
 
 - `python installer/make_payload.py [version]` sammelt die am Auto getesteten Build-Dateien in `installer/payload/`.
-  Die Datei `manifest.json` enthält SHA-256 je Datei. Der Ordner wird nicht eingecheckt.
+  Die Datei `manifest.json` enthält SHA-256 je Datei; Dateien des Car Panel tragen dort `"component": "carpanel"`, der
+  Installer schreibt sie nur auf Wunsch. Der Ordner wird nicht eingecheckt.
 - `installer/build_windows.ps1` baut die Windows-.exe. `installer/build_mac.sh` baut die App auf einem Mac.
 - Für Tests in einer QNX-VM gibt es versteckte Optionen: `--key <ssh-key>` und `--root <testverzeichnis>`. Damit wird
   unterhalb eines Testordners installiert statt im System.

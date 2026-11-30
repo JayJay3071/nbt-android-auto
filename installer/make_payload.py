@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / 'installer' / 'payload'
 RT = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
+CARPANEL = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
 ENTRY = REPO / 'build' / 'aa-entry-20261106'
 PROTO = REPO / 'build' / 'native-prototype-20261106' / 'package'
 # (local source, payload name, target path on the car, mode)
@@ -61,6 +62,21 @@ FILES = [
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto.manifest', 'plugin/NbtAndroidAuto.manifest',
      PLUGIN + '/NbtAndroidAuto.manifest', '644'),
 ]
+# Optional component "carpanel" (docs/CARPANEL.md): its own iDrive entry under Multimedia and the fault code reader.
+# The installer writes these files only when asked to (manifest.json marks them with "component"); left out here
+# when they were not built.
+DTC_TEXTS = REPO / '.local' / 'dtc-texts.txt'   # tools/build_dtc_texts.py: BMW's texts, so never in the repository
+CARPANEL_FILES = [
+    (ENTRY / 'NbtCarPanel' / 'libNbtCarPanel.so', 'carpanel/libNbtCarPanel.so', CARPANEL + '/libNbtCarPanel.so', '755'),
+    (ENTRY / 'NbtCarPanel' / 'NbtCarPanel.xml', 'carpanel/NbtCarPanel.xml', CARPANEL + '/NbtCarPanel.xml', '644'),
+    (ENTRY / 'NbtCarPanel' / 'NbtCarPanel_ALL_Texts.zip', 'carpanel/NbtCarPanel_ALL_Texts.zip',
+     CARPANEL + '/NbtCarPanel_ALL_Texts.zip', '644'),
+    (ENTRY / 'NbtCarPanel' / 'NbtCarPanel_ALL_Images.zip', 'carpanel/NbtCarPanel_ALL_Images.zip',
+     CARPANEL + '/NbtCarPanel_ALL_Images.zip', '644'),
+    (ENTRY / 'NbtCarPanel' / 'NbtCarPanel.manifest', 'carpanel/NbtCarPanel.manifest', CARPANEL + '/NbtCarPanel.manifest', '644'),
+    (ENTRY / 'nbt_dtc', 'rt/nbt_dtc', RT + '/nbt_dtc', '700'),
+    (DTC_TEXTS, 'rt/dtc-texts.txt', RT + '/dtc-texts.txt', '644'),
+]
 
 
 def built_files(built, pem_dir):
@@ -76,6 +92,20 @@ def built_files(built, pem_dir):
         elif leaf in ('boot.sh', 'restart.sh', 'iap.sh', 'mfl.map', 'PERMISSION-valinet-binary-releases.txt'):
             pass  # straight from scripts/ and config/
         else:
+            source = programs / leaf
+        result.append((source, name, target, mode))
+    return result
+
+
+def built_carpanel_files(built):
+    """CARPANEL_FILES with the sources from a scripts/build_all.py output folder."""
+    programs, resources = built / 'programs', built / 'plugin-resources'
+    result = []
+    for source, name, target, mode in CARPANEL_FILES:
+        leaf = Path(name).name
+        if name.startswith('carpanel/') and not leaf.endswith('.so'):
+            source = resources / leaf
+        elif leaf != 'dtc-texts.txt':
             source = programs / leaf
         result.append((source, name, target, mode))
     return result
@@ -103,16 +133,29 @@ def main():
     if OUT.exists():
         shutil.rmtree(OUT)
     entries = []
-    for source, name, target, mode in files:
+    # the optional Car Panel: only when its program and plugin were built; the BMW fault code texts only when the user
+    # made them (tools/build_dtc_texts.py)
+    carpanel = built_carpanel_files(args.built.resolve()) if args.built else CARPANEL_FILES
+    carpanel = [f for f in carpanel if f[0].is_file()]
+    if not any(f[1] == 'carpanel/libNbtCarPanel.so' for f in carpanel):
+        print('Car Panel not built: the payload has no optional component')
+        carpanel = []
+    elif not any(f[1] == 'rt/dtc-texts.txt' for f in carpanel):
+        print('no %s: the Car Panel reads fault codes without texts (tools/build_dtc_texts.py)' % DTC_TEXTS)
+    components = {f[1]: 'carpanel' for f in carpanel}
+    for source, name, target, mode in list(files) + carpanel:
         data = pems[name] if name in pems else source.read_bytes()
         if name.endswith(('.sh', '.map', '.txt')):
             data = data.replace(b'\r\n', b'\n')     # the car's shell does not accept CR
         destination = OUT / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
-        entries.append({'source': name, 'target': target, 'mode': mode, 'size': len(data),
-                        'sha256': hashlib.sha256(data).hexdigest()})
-        print('%-42s %8d' % (name, len(data)))
+        entry = {'source': name, 'target': target, 'mode': mode, 'size': len(data),
+                 'sha256': hashlib.sha256(data).hexdigest()}
+        if name in components:
+            entry['component'] = components[name]
+        entries.append(entry)
+        print('%-42s %8d%s' % (name, len(data), '  (optional: Car Panel)' if name in components else ''))
     (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'files': entries}, indent=2), encoding='utf-8')
     print('payload', version, '->', OUT)
 

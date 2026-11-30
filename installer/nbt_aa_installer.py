@@ -12,11 +12,15 @@ What it changes on the head unit (and nothing else):
                                                 address for "Restart NBT", if found), logs/, journal/, snapshots/
                                                 (written by the "restart" button), carplay/ (iPhone pairing)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
+Optional, only when asked for (checkbox "Car Panel" / --carpanel, docs/CARPANEL.md):
+  /var/opt/hmi/data/rw/Plugins/NbtCarPanel/     second HMI plugin ("Car Panel" entry under Multimedia)
+  .../NbtAndroidAutoRT/nbt_dtc, dtc-texts.txt   the fault code reader and its texts (the texts only if the package has them)
+Installing without the Car Panel removes an earlier one, so the car ends up with what was asked for.
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
-running HMI never sees a half-written file. Uninstall removes exactly these two directories.
+running HMI never sees a half-written file. Uninstall removes exactly these directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--gateway 169.254.x.x]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--gateway 169.254.x.x] [--carpanel]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
 """
 import argparse
@@ -46,6 +50,8 @@ APP_NAME = 'NBT Android Auto Installer'
 DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
+CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
+CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
 PAYLOAD_OVERRIDE = None     # development: --payload <dir>
 
 
@@ -117,6 +123,21 @@ T = {
     'done_uninstall': ('Entfernt. Nach dem naechsten iDrive-Neustart ist der Menuepunkt weg.',
                        'Removed. The menu entry is gone after the next iDrive restart.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
+    'carpanel': ('Car Panel mit installieren (optional: eigener Menuepunkt mit Fahrzeugdaten und Fehlerspeicher)',
+                 'Also install the Car Panel (optional: its own menu entry with car data and fault codes)'),
+    'carpanel_missing': ('Dieses Paket enthaelt kein Car Panel.', 'This package has no Car Panel.'),
+    'carpanel_removed': ('Car Panel nicht gewaehlt: ein frueher installiertes wurde entfernt.',
+                         'Car Panel not selected: one installed earlier was removed.'),
+    'carpanel_hint': ('Car Panel: Multimedia -> Car Panel (nach dem NBT-Neustart). Fehlerspeicher lesen geht ohne Kabel '
+                      'am Auto fuer das Radio (NBT) und das Motorsteuergeraet (DME); alle Steuergeraete nur ueber das '
+                      'Gateway.',
+                      'Car Panel: Multimedia -> Car Panel (after the NBT restart). Reading fault codes works without '
+                      'a cable in the car for the head unit (NBT) and the engine computer (DME); every control unit '
+                      'only through the gateway.'),
+    'carpanel_notexts': ('Hinweis: Dieses Paket hat keine Fehlertexte (dtc-texts.txt): Codes werden ohne Klartext '
+                         'angezeigt.',
+                         'Note: this package has no fault code texts (dtc-texts.txt): codes are shown without '
+                         'text.'),
     'sound_hint': ('Ton: Android Auto erscheint unter Multimedia als Apple-Geraet "Android Auto" (Titel, Cover, Skip). '
                    'Dafuer das Telefon per USB anstecken und danach per Bluetooth verbinden. War Bluetooth schon vorher '
                    'verbunden: Bluetooth am Telefon einmal aus- und wieder einschalten.',
@@ -388,12 +409,20 @@ def find_gateway(nbt_host, timeout=3.0):
     return None
 
 
-def install(nbt, log, root='', gateway=''):
+def install(nbt, log, root='', gateway='', carpanel=False):
     manifest = load_manifest()
-    log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
+    # entries of the optional Car Panel only when asked for; "component" is set by make_payload.py
+    has_carpanel = any(e.get('component') == 'carpanel' for e in manifest['files'])
+    if carpanel and not has_carpanel:
+        raise InstallError(tr('carpanel_missing'))
+    manifest['files'] = [e for e in manifest['files'] if e.get('component') != 'carpanel' or carpanel]
+    log('Package %s, %d files%s' % (manifest.get('version', '?'), len(manifest['files']),
+                                   ', with the Car Panel' if carpanel else ''))
     preflight(nbt, log, root)
     versions(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
+    if carpanel:
+        nbt.run("mkdir -p '%s'" % (root + CARPANEL_DIR))
     had_decoder = nbt.run("test -f '%s/nbt_decoder'" % (root + RT_DIR), check=False)[0] == 0
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
@@ -417,6 +446,17 @@ def install(nbt, log, root='', gateway=''):
         log(tr('decoder_hint'))
     if any(e['target'].endswith('/nbt_carplay') for e in files):
         log(tr('carplay_hint'))
+    if carpanel:
+        log(tr('carpanel_hint'))
+        if not any(e['target'].endswith('/dtc-texts.txt') for e in files):
+            log(tr('carpanel_notexts'))
+    elif not root:
+        # the car ends up with what was asked for: an earlier Car Panel goes (nothing else of it is used)
+        had = nbt.run("test -e '%s'" % CARPANEL_DIR, check=False)[0] == 0
+        nbt.run("rm -rf '%s'" % CARPANEL_DIR, check=False)
+        nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in CARPANEL_RT_FILES), check=False)
+        if had:
+            log(tr('carpanel_removed'))
     if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
         # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
         gateway_file = RT_DIR + '/gateway'
@@ -449,7 +489,7 @@ def uninstall(nbt, log, root=''):
         # iPod-over-Bluetooth helpers (iap.sh ends them itself when the service is gone; this is the safety net)
         for name in ('nbt_aa_ipod', 'nbt_ipod_tap', 'nbt_a2i_play'):
             nbt.run('slay -f -Q -s KILL %s' % name, check=False)
-    for directory in (PLUGIN_DIR, RT_DIR):
+    for directory in (PLUGIN_DIR, CARPANEL_DIR, RT_DIR):
         nbt.run("rm -r '%s'" % (root + directory), check=False)
         still = nbt.run("test -e '%s'" % (root + directory), check=False)[0] == 0
         log('  %s %s' % ('NOT removed' if still else 'removed', directory))
@@ -510,7 +550,7 @@ def run_cli(args):
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
         elif args.cli == 'install':
-            install(nbt, print, args.root, checked_gateway(args.gateway))
+            install(nbt, print, args.root, checked_gateway(args.gateway), args.carpanel)
         elif args.cli == 'restart':
             restart(nbt, print, args.root, checked_gateway(args.gateway))
         else:
@@ -540,11 +580,15 @@ def run_gui(args):
     ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
     fields['gateway'] = tk.StringVar(value=args.gateway)
     ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
+    # the optional Car Panel (docs/CARPANEL.md): off unless ticked; unticked removes one installed earlier
+    carpanel_var = tk.BooleanVar(value=args.carpanel)
+    carpanel_box = ttk.Checkbutton(frame, text=tr('carpanel'), variable=carpanel_var)
+    carpanel_box.grid(row=6, column=0, columnspan=4, sticky='w', pady=(6, 0))
     buttons = ttk.Frame(frame)
-    buttons.grid(row=6, column=0, columnspan=4, sticky='w', pady=10)
+    buttons.grid(row=7, column=0, columnspan=4, sticky='w', pady=10)
     output = scrolledtext.ScrolledText(frame, height=16, state='disabled', font=('Courier', 9))
-    output.grid(row=7, column=0, columnspan=4, sticky='nsew')
-    frame.rowconfigure(7, weight=1)
+    output.grid(row=8, column=0, columnspan=4, sticky='nsew')
+    frame.rowconfigure(8, weight=1)
     frame.columnconfigure(3, weight=1)
     messages = queue.Queue()
     widgets = []
@@ -582,6 +626,7 @@ def run_gui(args):
             messagebox.showerror(tr('error'), 'Port?')
             return
         host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
+        carpanel = bool(carpanel_var.get())
         try:
             gateway = checked_gateway(fields['gateway'].get())
         except InstallError as exc:
@@ -599,7 +644,7 @@ def run_gui(args):
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
                 elif action == 'install':
-                    install(nbt, log, args.root, gateway)
+                    install(nbt, log, args.root, gateway, carpanel)
                     installed = not args.root
                 elif action == 'restart':
                     restart(nbt, log, args.root, gateway)
@@ -638,6 +683,7 @@ def run_gui(args):
     search = ttk.Button(frame, text=tr('gateway_search'), command=do_search)
     search.grid(row=5, column=2, sticky='w', padx=(8, 0), pady=2)
     widgets.append(search)
+    widgets.append(carpanel_box)
 
     def do_uninstall():
         if messagebox.askyesno(APP_NAME, tr('confirm_uninstall')):
@@ -661,6 +707,11 @@ def run_gui(args):
     try:
         manifest = json.loads((payload_dir() / 'manifest.json').read_text(encoding='utf-8'))
         log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
+        if not any(e.get('component') == 'carpanel' for e in manifest['files']):
+            carpanel_var.set(False)
+            carpanel_box.configure(state='disabled')     # not built into this package
+            widgets.remove(carpanel_box)
+            log(tr('carpanel_missing'))
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
     log(CREDITS)
@@ -679,6 +730,9 @@ def main():
     parser.add_argument('--output', help='logs: target zip file')
     parser.add_argument('--gateway', default='', help='install, restart: IP address of the car\'s gateway for "Restart NBT" '
                                                       '(default: searched)')
+    parser.add_argument('--carpanel', action='store_true',
+                        help='install: also install the optional Car Panel (menu entry with car data and fault codes); '
+                             'without it an earlier Car Panel is removed')
     parser.add_argument('--payload', help=argparse.SUPPRESS)
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
