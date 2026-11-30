@@ -231,16 +231,19 @@ handles do not answer. Car-tested on one car (2014 F07); the HUD is the only out
 
 **Handles are per boot, not fixed.** The cluster hands them out when an iDrive route runs, so `0x17` and up (the 6WB
 set) fail with ErrorAck `07` there, and on a fresh boot *every* text handle answers ErrorAck `09`. Seen layouts: panel
-`01`, picture pair `04/05` or `06/07`, text fields `0C`..`12`, distance bar `13`. `nbt_cluster` takes the handles from
-what iDrive draws, else from the saved `hud.layout`, else it probes: the first text field `t0` answers, then the
-picture is `t0-8`/`t0-7`, the unit field `t0+4`, the bar `t0+7`.
+`01`, picture pair `04/05` or `06/07`, text fields `0C`..`12`, distance bar `13`. `nbt_cluster` takes the panel and
+picture from what iDrive draws, else from the saved `hud.layout`, else it probes: the first text field `t0` answers, then
+the picture is `t0-8`/`t0-7`, the unit field `t0+4`, the bar `t0+7`. The text fields are always derived from the
+picture (street `+8`, distance `+9`, unit `+12`): during the wake route iDrive also writes to other text fields
+(`0E 0F 11`), and taking those hid the distance (car 2026-11-30).
 
 **Drawing.** Like iDrive: draw into the hidden picture of the pair (`220` clear, `21B` colour, `219` line width, `21D`
 polygon), swap with `20E [front][back]`, **then send `205 [panel][01]`** after every swap. Without the `205` the arrow
 stays invisible (car 2026-11-30, even though the swap was acknowledged). Texts: `210`. Distance and unit go together
 into the unit field (third text field, e.g. `0x10` = "77 yd"); the second field (`0x0D`) shows digits only, and `0x11`
-takes text but is not shown after the `205` (live test, car 2026-11-30). The street name goes into the first field
-(about 24 characters in the HUD).
+takes text but is not shown after the `205` (live test, car 2026-11-30). The unit field fits about 5 characters: "4.6 mi"
+stayed empty and "593 yd" was split, so longer texts lose the space ("4.6mi"), then the decimals. The street name goes
+into the first field (about 24 characters in the HUD).
 
 **Waking the HUD without iDrive navigation.** The handles only exist after an iDrive route ran in that cluster power
 cycle. `nbt_cluster` starts and stops one on the navigation unit itself (`hudWake()`):

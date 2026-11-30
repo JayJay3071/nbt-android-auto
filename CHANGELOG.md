@@ -23,9 +23,10 @@ installer's new checkbox in the window (its logic is tested against a simulated 
 - **Windscreen HUD drawing.** The handles are taken from what iDrive draws or probed (they differ per boot), the arrow
   is drawn into the hidden picture and swapped in like iDrive does, followed by `205 [panel][01]`: without that the arrow
   never showed. The arrow is drawn smaller than in the 6WB cluster (it did not always fit in the HUD), the distance and
-  unit go together into the unit field ("77 yd", tested live on the car; the field that looked like it adds the unit
-  itself takes the text but is not shown), and street names get 24 characters instead of 15 (they were cut at a
-  `/`).
+  unit go together into the unit field ("77 yd", "4.6mi": the field fits about 5 characters, so longer texts lose the
+  space; the field that looked like it adds the unit itself takes the text but is not shown), the text fields always
+  follow from the picture handle (iDrive's wake route writes to other fields too, taking those hid the distance), and
+  street names get 24 characters instead of 15 (they were cut at a `/`).
 - **Fix: distance number missing.** Newer Android Auto sends the distance text as `"0"` in message 0x8007; the number
   is now built from the meters and the phone's unit (km and miles with one decimal, yards, feet, metres).
 - **Fix: Android Auto stalled about a minute after a boot with the phone plugged in.** The first session now waits for
