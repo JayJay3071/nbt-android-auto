@@ -2,6 +2,49 @@
 
 Versions are named after the build date of the installer payload.
 
+## Unreleased
+
+From the developer of a second car (2014 F07, original NBT, **M cluster**, UK units). Car-tested there: the HUD, the
+distance number, the boot wait and the fault code reading (see each entry). **Not car-tested:** the installer's new
+checkbox in the window (its logic is tested against a simulated head unit, `scripts/test_installer_carpanel.py`) and
+installing the Car Panel through it. Builds: `nbt_native_service`, `nbt_knob`, `nbt_cluster`, `nbt_dtc` and both
+plugins compile with an open QNX 6.5 cross toolchain; the QNX SDP VM build (`scripts/build_all.py`) was not run.
+
+- **Windscreen HUD without opening iDrive navigation.** On an M cluster nothing is drawn in the cluster, and what goes to
+  the HUDTerminal appears in the windscreen HUD, but its drawing areas exist only after an iDrive route ran. After a
+  boot `nbt_cluster` now starts a short route on the navigation unit itself (the start message iDrive sends, learned
+  from the first route the driver starts in iDrive and saved in `hud-wake.hex`, with the destination moved to about
+  1 km from the car), waits for the areas and stops the route again. Car 2026-11-29/30, fresh boots: accepted every
+  time, HUD ready 2 s later. Off: `hud-wake-off` in the package folder. Without a learned route nothing changes.
+  Details and the messages: [docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md).
+- **Windscreen HUD drawing.** The handles are taken from what iDrive draws or probed (they differ per boot), the arrow
+  is drawn into the hidden picture and swapped in like iDrive does, followed by `205 [panel][01]`: without that the arrow
+  never showed. The arrow is 40 % smaller than the cluster's (it did not always fit), the distance number goes into the
+  field that adds the unit itself, and street names get 24 characters instead of 15 (they were cut at a `/`).
+- **Fix: distance number missing.** Newer Android Auto sends the distance text as `"0"` in message 0x8007; the number
+  is now built from the meters and the phone's unit (km and miles with one decimal, yards, feet, metres).
+- **Fix: Android Auto stalled about a minute after a boot with the phone plugged in.** The first session now waits for
+  `STRT_MP: OPERATING STATE REACHED::Normal` in the system log (40 to 58 s, at most 90 s) plus 2 s, instead of
+  `MARKER HMIReady` at 26 s. Car 2026-11-26, boots 20 to 24 (before this fix): sessions started at 38 s stalled for good at about 53 s and
+  the phone dropped off USB at 58 s; sessions started after that line ran fine.
+- **Car Panel (optional) with a fault code reader.** A second entry *Multimedia → Car Panel*: the car's live data on
+  one page and *Read / Clear fault codes*. Reading the head unit and the engine computer works **without any adapter**
+  (confirmed on the car 2026-11-30); every control unit through the gateway. What it can and cannot do:
+  [docs/CARPANEL.md](docs/CARPANEL.md). Files: `src/idrive/car_panel_plugin.cpp`, `src/idrive/dtc/nbt_dtc.c`,
+  `tools/build_dtc_texts.py` (BMW's code texts are made from your own data and never shipped).
+- **Installer: the Car Panel is optional.** A *Car Panel* checkbox (CLI: `--carpanel`), off by default. Without it the
+  Car Panel is not installed and one installed earlier is removed; Uninstall removes it too. `manifest.json` marks its
+  files with `"component": "carpanel"`; `make_payload.py` leaves the component out when it was not built.
+- **`nbt_knob`: more tools.** `--diag <ecu>,<uds>` (UDS through the MOST diagnostic tunnel), `--once` (send messages
+  under a second client name and print the answers, no install needed), `NBT_TRACE_FULL=1` (whole payloads in
+  `--trace`), `--send` takes up to 1200 payload bytes. It also reads the cluster's trip values for the Car Panel
+  (`NBT_TRIP=0` off) and records what the NBT sends for speed, gear, handbrake and GPS in `logs/nbt-car-sensors.log`
+  (what the car sends, and what is missing, after 2 minutes). The pinned NBT-AAD core cannot pass these on to Android
+  Auto yet.
+- **Build:** `scripts/build_all.py` and `build-qnx.sh` also build `nbt_dtc` and `libNbtCarPanel.so`;
+  `make_aa_entry_resources.py` makes the Car Panel's resources.
+
+
 ## 2026.11.28 (pre-release)
 
 Only the installer changed; the programs for the head unit are the ones of 2026.11.26, unchanged. The two additions

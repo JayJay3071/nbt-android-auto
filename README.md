@@ -38,6 +38,14 @@ decoding, CarPlay and the head unit reset are his work, see [Credits](#credits).
   real phone); with CarPlay roundabouts with their exit and the lanes of Apple Maps. BMW navigation takes priority when it guides itself.
 - **Restart buttons** on the page: **Restart Android Auto** restarts only the service and saves a diagnostic snapshot
   first; **Restart NBT** restarts the whole head unit after a confirmation.
+- **Windscreen HUD** (car with an M cluster, which shows no guidance itself): the turn arrow, distance and street
+  name of Android Auto's navigation appear in the HUD. The HUD only exists after a route has run in iDrive; once one
+  iDrive route was started (it is learned), `nbt_cluster` starts and stops a short one itself after every boot, so
+  the HUD works without opening iDrive navigation. Car-tested on one car (F07). Details:
+  [docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md#windscreen-hud-on-a-car-with-an-m-cluster-english-2026-11-25-to-2026-11-30).
+- **Car Panel (optional):** a second entry **Multimedia → Car Panel** with the car's live data and a **fault code
+  reader** that needs no OBD or ENET adapter for the head unit and the engine computer. Off unless ticked in the
+  installer. What it can and cannot do: [docs/CARPANEL.md](docs/CARPANEL.md).
 
 ## Sound
 
@@ -92,6 +100,11 @@ Navigation prompts of Android Auto still come from the phone over its normal Blu
   restart the head unit. Please report it.
 - **Restart NBT** needs the address of the car's gateway. The installer has a Gateway field with a Search button and looks it up itself if the field is empty; without an address the page says
   "Gateway not reachable" ([src/idrive/reboot/README.md](src/idrive/reboot/README.md)).
+- **Windscreen HUD:** needs one route started in iDrive once to learn the wake route (until then the HUD works only
+  while iDrive navigation guides); the wake route is a ~1 km route next to the car that runs for a few seconds after
+  each boot and is stopped again. `hud-wake-off` in the package folder switches it off. Tested on one car only.
+- **Car data for the phone:** `nbt_knob` records what the NBT sends for speed, gear, handbrake and GPS in
+  `logs/nbt-car-sensors.log`, but the pinned NBT-AAD core has no way to pass it on to Android Auto yet.
 - No map picture in the instrument cluster: the 6WB cluster shows pictures only in its top line (turn arrow, shields).
 - Switch iDrive split screen off (OPTION → split screen off): the picture uses the whole display.
 - **Wired only.** Wireless Android Auto is not built in. One user reports that an aftermarket wireless Android Auto
@@ -139,9 +152,12 @@ command.
 4. Plug in the phone and choose **Multimedia → Android Auto / CarPlay**. An iPhone asks "Trust this computer?" the
    first time.
 
+Optional: tick **Car Panel** in the installer before step 2 to also install the Car Panel entry
+([docs/CARPANEL.md](docs/CARPANEL.md)); without the tick, a Car Panel installed earlier is removed.
+
 The installer writes only two folders (`/var/opt/hmi/data/rw/NbtAndroidAutoRT/` and
-`/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`), verifies every file byte by byte and can uninstall them again. It
-never stores your password. Details: [installer/README.md](installer/README.md).
+`/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`; a third, `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/`, only with the
+Car Panel), verifies every file byte by byte and can uninstall them again. It never stores your password. Details: [installer/README.md](installer/README.md).
 
 **Unsigned binaries:** the Windows .exe is not code-signed yet, so Windows 11 *Smart App Control* may block it. Use the
 Python version in that case; please do not switch off Smart App Control for this. The macOS app is not notarized: open
@@ -168,7 +184,7 @@ NbtAndroidAuto (HMI plugin) ── menu entry, status page, buttons, autostart v
 
 More: [docs/DECODER.md](docs/DECODER.md), [docs/CARPLAY.md](docs/CARPLAY.md),
 [docs/HW-VIDEO-PATH.md](docs/HW-VIDEO-PATH.md) (the stock player path of earlier versions),
-[docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md), [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md). Older experiments (PNG pipeline, WAL sprites, first hello-world plugin)
+[docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md), [docs/CARPANEL.md](docs/CARPANEL.md), [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md). Older experiments (PNG pipeline, WAL sprites, first hello-world plugin)
 are kept in [docs/history/](docs/history/) for reference.
 
 ## Repository layout
@@ -179,10 +195,10 @@ are kept in [docs/history/](docs/history/) for reference.
 | `src/android_auto/knob/` | iDrive controller (`nbt_knob`), hardware video switch (`nbt_hwvideo`), cluster guidance (`nbt_cluster`) |
 | `src/android_auto/decoder/` | `nbt_decoder`: the 1280-wide picture (GPLv3, from valinet's fork) |
 | `src/carplay/` | `nbt_carplay`: wired CarPlay (GPLv3, from valinet's fork) |
-| `src/idrive/` | HMI plugin (menu entry and page) and its resources; `reboot/` = `nbt_reset` (GPLv3, from valinet's fork) |
+| `src/idrive/` | HMI plugin (menu entry and page) and its resources; `reboot/` = `nbt_reset` (GPLv3, from valinet's fork); `car_panel_plugin.cpp`, `dtc/` = the optional Car Panel and `nbt_dtc` |
 | `installer/` | Installer app (Python/Tk, Windows/macOS/Linux) and payload builder |
 | `scripts/` | Build, test and diagnostic scripts (VM and car) |
-| `tools/` | SSH session helper for development on the car |
+| `tools/` | SSH session helper for development on the car; `build_dtc_texts.py` makes the Car Panel's fault code texts from your own BMW data |
 | `patches/` | Small patches to the upstream NBT-AAD core |
 | `docs/` | Technical documentation; `docs/history/` = development log |
 | `experiments/` | Past experiments, not part of the product (some crashed the head unit), kept for reference |
@@ -296,6 +312,9 @@ So sieht es im Auto aus: [Video auf Instagram](https://www.instagram.com/reel/Df
   Android-Telefon und zwei iPhones.
 - **CPU-Last:** noch nicht sauber gemessen. Die frühere Angabe „etwa 98 % bei CarPlay“ war eine einzelne
   Kurzmessung in einem Sondermoment und gilt nicht. Der Ton mit Titel und Cover kostet zusätzliche Rechenzeit.
+- **Neu (noch nicht veröffentlicht):** Abbiegehinweise im Head-up-Display (Auto mit M-Tacho) und das optionale
+  **Car Panel** mit Fahrzeugdaten und Fehlerspeicher-Leser ([docs/CARPANEL.md](docs/CARPANEL.md), englisch); der
+  Installer hat dafür ein Häkchen.
 - **Nutzung auf eigene Gefahr**, keine Gewähr.
 - **Lizenz:** Der eigene Code des Projekts steht unter GPLv3, ebenso die Programme von Valentin Radu. Die Teile aus
   NBT-AAD und die fertigen Releases stehen unter PolyForm Noncommercial 1.0.0, also keine kommerzielle Nutzung.
