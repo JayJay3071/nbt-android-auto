@@ -172,7 +172,8 @@ class SessionPackageTests(unittest.TestCase):
                     installer.install(nbt, lambda _: None, root="/test", allow_qnx_hmi_stubs=True)
                 self.assertTrue(nbt.put.called)
                 args = SimpleNamespace(cli="install", allow_qnx_hmi_stubs=True, key="key", host="unused", port=22,
-                                       user="test", known_hosts=None, root="/test", force=False, restart=False)
+                                       user="test", known_hosts=None, root="/test", force=False, restart=False,
+                                       carpanel=False)
                 with mock.patch.object(installer, "paramiko", object()), mock.patch.object(installer, "install") as install:
                     installer.run_cli(args)
                     self.assertTrue(install.call_args.kwargs["allow_qnx_hmi_stubs"])

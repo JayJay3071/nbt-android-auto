@@ -142,9 +142,13 @@ def main():
         destination = OUT / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
-        entries.append({'source': name, 'target': target, 'mode': mode, 'size': len(data),
-                        'sha256': hashlib.sha256(data).hexdigest()})
-        print('%-42s %8d' % (name, len(data)))
+        entry = {'source': name, 'target': target, 'mode': mode, 'size': len(data),
+                 'sha256': hashlib.sha256(data).hexdigest()}
+        optional = name.startswith('carpanel/') or name in ('rt/nbt_dtc', 'rt/dtc-texts.txt')
+        if optional:
+            entry['component'] = 'carpanel'     # written only with --carpanel / the installer's checkbox
+        entries.append(entry)
+        print('%-42s %8d%s' % (name, len(data), '  (optional: Car Panel)' if optional else ''))
     (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'files': entries,
                                                   'build_provenance': provenance}, indent=2), encoding='utf-8')
     print('payload', version, '->', OUT)

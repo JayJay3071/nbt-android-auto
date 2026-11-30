@@ -56,7 +56,10 @@ The installer does not migrate old files automatically.
 In **Widescreen** mode, switch off the iDrive split screen (OPTION → split screen off). Otherwise, tilting right twice
 quickly opens the side panel.
 
-**Uninstall** removes exactly the two installed folders. **Save diagnostic logs** downloads the logs as a ZIP, for
+**Car Panel (optional):** tick **Car Panel** (CLI: `--carpanel`) to also install the Car Panel entry
+([docs/CARPANEL.md](../docs/CARPANEL.md)); without the tick, a Car Panel installed earlier is removed.
+
+**Uninstall** removes exactly the installed folders. **Save diagnostic logs** downloads the logs as a ZIP, for
 example to attach to a bug report.
 
 ## Files written to the NBT
@@ -65,6 +68,7 @@ example to attach to a bug report.
 |---|---|
 | `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Service, cluster navigation, certificates, `boot.sh`, `restart.sh`, `vid.dpi`, `logs/`, `snapshots/` |
 | `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | iDrive plugin (menu entry) |
+| `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` | Only with the Car Panel: its iDrive plugin (plus `nbt_dtc` and `dtc-texts.txt` in `NbtAndroidAutoRT/`) |
 
 Each file is first written as `.tmp`, read back and compared byte for byte, and only then renamed. No other system
 files are changed.

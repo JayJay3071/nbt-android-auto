@@ -8,7 +8,7 @@
  * port 127.0.0.1, which reaches only the units on MOST (car 2026-11-25: 37
  * amplifier, 60 cluster, 63 head unit; everything else answers "unknown target"); then a probe report goes to
  * logs/dtc-probe.txt. Through the gateway (car 2026-11-25,
- * laptop on the ENET port: 10.42.0.189) all 36 units answer.
+ * laptop on the ENET port) all 36 units answer.
  * Output: plain lines for iDrive's Car Panel (logs into /fs/ram3/nbt-dtc.txt via the plugin): one line per code,
  * "<addr> <unit>: <code> <text>", then a tab and the details (status, module) for the code's page.
  * Texts: dtc-texts.txt in the package (tools/build_dtc_texts.py, BMW's texts, so not in the repository): the units of

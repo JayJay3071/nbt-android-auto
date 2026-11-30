@@ -8,11 +8,15 @@ What it changes on the head unit (and nothing else):
   /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, logs/,
                                                 snapshots/ (written by the "restart" button)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
+Optional, only when asked for (checkbox "Car Panel" / --carpanel, docs/CARPANEL.md):
+  /var/opt/hmi/data/rw/Plugins/NbtCarPanel/     second HMI plugin ("Car Panel" entry under Multimedia)
+  .../NbtAndroidAutoRT/nbt_dtc, dtc-texts.txt   the fault code reader and its texts (the texts only if the package has them)
+Installing without the Car Panel removes an earlier one, so the car ends up with what was asked for.
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
-running HMI never sees a half-written file. Uninstall removes exactly these two directories.
+running HMI never sees a half-written file. Uninstall removes exactly these directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs [--host 169.254.199.99]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs [--host 169.254.199.99] [--carpanel]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install "paramiko>=3.4,<4").
 """
 import argparse
@@ -40,6 +44,7 @@ DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
+CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
 
 
 def payload_dir():
@@ -62,6 +67,13 @@ T = {
     'done_install': 'Done. Now restart iDrive (hold the power button for about 30 s). Then: Multimedia -> Android Auto.',
     'done_uninstall': 'Removed. The menu entry is gone after the next iDrive restart.',
     'busy': 'Please wait ...',
+    'carpanel': 'Also install the Car Panel (optional: its own menu entry with car data and fault codes)',
+    'carpanel_missing': 'This package has no Car Panel.',
+    'carpanel_removed': 'Car Panel not selected: one installed earlier was removed.',
+    'carpanel_hint': 'Car Panel: Multimedia -> Car Panel (after the NBT restart). Reading fault codes works without a '
+                     'cable in the car for the head unit (NBT) and the engine computer (DME); every control unit only '
+                     'through the gateway.',
+    'carpanel_notexts': 'Note: this package has no fault code texts (dtc-texts.txt): codes are shown without text.',
     'no_paramiko': 'The Python package "paramiko" is missing: pip install paramiko',
     'error': 'Error',
 }
@@ -285,10 +297,14 @@ def preflight(nbt, log, root):
         raise InstallError('The HMI data directory is read-only.')
 
 
-def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=False):
+def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=False, carpanel=False):
     manifest = load_manifest()
     check_install_allowed(manifest, allow_qnx_hmi_stubs)
-    log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
+    if carpanel and not any(e.get('component') == 'carpanel' for e in manifest['files']):
+        raise InstallError(tr('carpanel_missing'))
+    manifest['files'] = [e for e in manifest['files'] if e.get('component') != 'carpanel' or carpanel]
+    log('Package %s, %d files%s' % (manifest.get('version', '?'), len(manifest['files']),
+                                   ', with the Car Panel' if carpanel else ''))
     if 'build_provenance' in manifest:
         provenance = manifest['build_provenance']
         log('Build: %s, HMI link: %s (%s)' %
@@ -317,6 +333,16 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
         if name == 'libNbtAndroidAuto.so':
             plugin_updated = True
     log('  %d of %d files unchanged, not written again' % (skipped, len(files)))
+    if carpanel:
+        log(tr('carpanel_hint'))
+        if not any(e['target'].endswith('/dtc-texts.txt') for e in files):
+            log(tr('carpanel_notexts'))
+    elif not root:
+        had = nbt.run("test -e '%s'" % CARPANEL_DIR, check=False)[0] == 0
+        nbt.run("rm -rf '%s'" % CARPANEL_DIR, check=False)
+        nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in CARPANEL_RT_FILES), check=False)
+        if had:
+            log(tr('carpanel_removed'))
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
@@ -393,7 +419,7 @@ def run_cli(args):
         else:
             if args.cli == 'install':
                 install(nbt, print, args.root, force=args.force, restart=args.restart,
-                        allow_qnx_hmi_stubs=args.allow_qnx_hmi_stubs)
+                        allow_qnx_hmi_stubs=args.allow_qnx_hmi_stubs, carpanel=args.carpanel)
             else:
                 ACTIONS[args.cli](nbt, print, args.root)
     finally:
@@ -417,11 +443,14 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
+    carpanel_var = tk.BooleanVar(value=args.carpanel)
+    carpanel_box = ttk.Checkbutton(frame, text=tr('carpanel'), variable=carpanel_var)
+    carpanel_box.grid(row=5, column=0, columnspan=4, sticky='w', pady=(6, 0))
     buttons = ttk.Frame(frame)
-    buttons.grid(row=5, column=0, columnspan=4, sticky='w', pady=10)
+    buttons.grid(row=6, column=0, columnspan=4, sticky='w', pady=10)
     output = scrolledtext.ScrolledText(frame, height=16, state='disabled', font=('Courier', 9))
-    output.grid(row=6, column=0, columnspan=4, sticky='nsew')
-    frame.rowconfigure(6, weight=1)
+    output.grid(row=7, column=0, columnspan=4, sticky='nsew')
+    frame.rowconfigure(7, weight=1)
     frame.columnconfigure(3, weight=1)
     messages = queue.Queue()
     widgets = []
@@ -463,6 +492,7 @@ def run_gui(args):
             messagebox.showerror(tr('error'), 'Port?')
             return
         host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
+        carpanel = bool(carpanel_var.get())
         for widget in widgets:
             widget.configure(state='disabled')
         log('--- ' + time.strftime('%H:%M:%S') + ' ' + tr('busy'))
@@ -476,7 +506,7 @@ def run_gui(args):
                     save_logs(nbt, log, extra, args.root)
                 else:
                     if action == 'install':
-                        install(nbt, log, args.root, allow_qnx_hmi_stubs=allow_stubs)
+                        install(nbt, log, args.root, allow_qnx_hmi_stubs=allow_stubs, carpanel=carpanel)
                     else:
                         ACTIONS[action](nbt, log, args.root)
             except InstallError as exc:
@@ -505,9 +535,15 @@ def run_gui(args):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
+    widgets.append(carpanel_box)
     try:
         manifest = json.loads((payload_dir() / 'manifest.json').read_text(encoding='utf-8'))
         log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
+        if not any(e.get('component') == 'carpanel' for e in manifest['files']):
+            carpanel_var.set(False)
+            carpanel_box.configure(state='disabled')     # not built into this package
+            widgets.remove(carpanel_box)
+            log(tr('carpanel_missing'))
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
     if paramiko is None:
@@ -529,6 +565,9 @@ def main():
     parser.add_argument('--allow-qnx-hmi-stubs', action='store_true',
                         help='install: explicitly allow a QNX SDP HMI stub-linked payload')
     parser.add_argument('--known-hosts', help='verify the SSH host key against this known_hosts file')
+    parser.add_argument('--carpanel', action='store_true',
+                        help='install: also install the optional Car Panel (menu entry with car data and fault codes); '
+                             'without it an earlier Car Panel is removed')
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
     parser.add_argument('--root', default='', help=argparse.SUPPRESS)
