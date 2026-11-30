@@ -9,9 +9,11 @@ e.g. unpacked from a release ZIP).
 """
 import argparse
 import hashlib
+import io
 import json
 import shutil
 import time
+import zipfile
 from pathlib import Path
 
 from nbt_aa_installer import InstallError, validate_provenance
@@ -20,6 +22,7 @@ REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / 'installer' / 'payload'
 RT = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
+CARPANEL = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
 # (payload name, target path on the car, mode)
 FILES = [
     ('rt/native_service', RT + '/native_service', '700'),
@@ -37,11 +40,17 @@ FILES = [
     ('rt/boot.sh', RT + '/boot.sh', '700'),
     ('rt/restart.sh', RT + '/restart.sh', '700'),
     ('rt/incident.sh', RT + '/incident.sh', '700'),
+    ('rt/logs.sh', RT + '/logs.sh', '700'),
     ('plugin/libNbtAndroidAuto.so', PLUGIN + '/libNbtAndroidAuto.so', '755'),
     ('plugin/NbtAndroidAuto.xml', PLUGIN + '/NbtAndroidAuto.xml', '644'),
     ('plugin/NbtAndroidAuto_ALL_Texts.zip', PLUGIN + '/NbtAndroidAuto_ALL_Texts.zip', '644'),
     ('plugin/NbtAndroidAuto_ALL_Images.zip', PLUGIN + '/NbtAndroidAuto_ALL_Images.zip', '644'),
     ('plugin/NbtAndroidAuto.manifest', PLUGIN + '/NbtAndroidAuto.manifest', '644'),
+    ('carpanel/libNbtCarPanel.so', CARPANEL + '/libNbtCarPanel.so', '755'),
+    ('carpanel/NbtCarPanel.xml', CARPANEL + '/NbtCarPanel.xml', '644'),
+    ('carpanel/NbtCarPanel_ALL_Texts.zip', CARPANEL + '/NbtCarPanel_ALL_Texts.zip', '644'),
+    ('carpanel/NbtCarPanel_ALL_Images.zip', CARPANEL + '/NbtCarPanel_ALL_Images.zip', '644'),
+    ('carpanel/NbtCarPanel.manifest', CARPANEL + '/NbtCarPanel.manifest', '644'),
 ]
 
 
@@ -53,9 +62,9 @@ def built_files(built, pem_dir):
         leaf = Path(name).name
         if leaf.endswith('.pem'):
             source = pem_dir / leaf
-        elif name.startswith('plugin/') and leaf != 'libNbtAndroidAuto.so':
+        elif name.startswith(('plugin/', 'carpanel/')) and not leaf.endswith('.so'):
             source = resources / leaf
-        elif leaf in ('boot.sh', 'restart.sh', 'incident.sh'):
+        elif leaf in ('boot.sh', 'restart.sh', 'incident.sh', 'logs.sh'):
             source = REPO / 'scripts' / ('nbt-aa-' + leaf)
         else:
             source = programs / leaf
@@ -63,7 +72,22 @@ def built_files(built, pem_dir):
     # "Restart system" on the Android Auto page (src/idrive/reboot); the car-specific "gateway" file next to it is left as
     # it is on the car
     result.append((programs / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'))
+    result.append((programs / 'nbt_dtc', 'rt/nbt_dtc', RT + '/nbt_dtc', '700'))   # Car Panel: fault codes
     return result
+
+
+def with_version_text(data, version):
+    """The texts zip with text 47 (the version line on iDrive's Android Auto page) set to this package's version."""
+    out = io.BytesIO()
+    try:
+        src = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return data   # test fixtures carry placeholder bytes
+    with src, zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as dst:
+        for info in src.infolist():
+            lines = [l for l in src.read(info).decode('utf-8').splitlines() if not l.startswith('47=')]
+            dst.writestr(info.filename, '\n'.join(lines + ['47=Version ' + version]) + '\n')
+    return out.getvalue()
 
 
 def latest_build(build_root=None):
@@ -96,12 +120,18 @@ def main():
     if carplay.is_file():
         files.append((carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700'))
         print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
+    dtc_texts = REPO / '.local' / 'dtc-texts.txt'   # tools/build_dtc_texts.py: BMW's texts, local and car only
+    if dtc_texts.is_file():
+        files.append((dtc_texts, 'rt/dtc-texts.txt', RT + '/dtc-texts.txt', '644'))
+        print('including', dtc_texts, '(fault code texts for the Car Panel)')
     try:
         provenance = json.loads((built / 'build-provenance.json').read_text(encoding='utf-8'))
         data_by_name = {name: source.read_bytes() for source, name, _, _ in files}
         validate_provenance(provenance, data_by_name['plugin/libNbtAndroidAuto.so'])
     except (OSError, ValueError, InstallError) as exc:
         raise SystemExit('Cannot package build: %s' % exc) from exc
+    texts = 'plugin/NbtAndroidAuto_ALL_Texts.zip'
+    data_by_name[texts] = with_version_text(data_by_name[texts], version)
     if OUT.exists():
         shutil.rmtree(OUT)
     entries = []

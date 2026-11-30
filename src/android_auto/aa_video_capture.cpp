@@ -64,10 +64,11 @@ struct NavInfo {
     int type2;          // maneuver type of the step after (-1 = none)
     long long dist_m;   // distance to the next maneuver in metres (-1 = unknown)
     long long exit_angle;
+    int exit_number;    // roundabout exit number (0 = none/unknown)
     bool has_angle;
     std::string road, dist_text, road2, lanes; // lanes: "4h,1o,1o" (see nav_status)
     unsigned seq;       // incremented on every write
-    NavInfo() : status(0), type(0), unit(0), type2(-1), dist_m(-1), exit_angle(0), has_angle(false), seq(0) {}
+    NavInfo() : status(0), type(0), unit(0), type2(-1), dist_m(-1), exit_angle(0), exit_number(0), has_angle(false), seq(0) {}
 };
 NavInfo g_nav;
 
@@ -205,10 +206,10 @@ void nav_write()
     ++g_nav.seq;
     int n = snprintf(buf, sizeof(buf),
                      "seq=%u\nstatus=%d\ntype=%d\nangle=%lld\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%d\nroad=%s\n"
-                     "type2=%d\nroad2=%s\nlanes=%s\n",
+                     "type2=%d\nroad2=%s\nlanes=%s\nexit=%d\n",
                      g_nav.seq, g_nav.status, g_nav.type, g_nav.exit_angle, g_nav.has_angle ? 1 : 0, g_nav.dist_m,
                      g_nav.dist_text.c_str(), g_nav.unit, g_nav.road.substr(0, 120).c_str(), g_nav.type2,
-                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str());
+                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str(), g_nav.exit_number);
     if (n <= 0)
         return;
     int fd = open("/fs/ram3/nbt-aa-native/nav.state.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -238,8 +239,11 @@ void nav_status(uint16_t id, const uint8_t* b, size_t len, void*)
         if (pb_sub(st, sn, 1, &d, &n)) { // maneuver
             g_nav.type = 0;
             g_nav.has_angle = false;
+            g_nav.exit_number = 0;
             if (pb_int(d, n, 1, &x))
                 g_nav.type = (int)x;
+            if (pb_int(d, n, 2, &x))
+                g_nav.exit_number = (int)x;
             if (pb_int(d, n, 3, &x)) {
                 g_nav.exit_angle = x;
                 g_nav.has_angle = true;
@@ -299,6 +303,21 @@ void nav_status(uint16_t id, const uint8_t* b, size_t len, void*)
             g_nav.dist_text = pb_str(d, n, 2);
             if (pb_int(d, n, 3, &x))
                 g_nav.unit = (int)x;
+            // car 2026-11-30: the phone's text here is "0" at any distance: build it from the meters and the unit
+            if (g_nav.dist_m > 0) {
+                const double m = (double)g_nav.dist_m;
+                char t[32];
+                switch (g_nav.unit) {
+                case 2: snprintf(t, sizeof(t), "%.0f", m / 1000.0); break;
+                case 3: snprintf(t, sizeof(t), "%.1f", m / 1000.0); break;
+                case 4: snprintf(t, sizeof(t), "%.0f", m / 1609.344); break;
+                case 5: snprintf(t, sizeof(t), "%.1f", m / 1609.344); break;
+                case 6: snprintf(t, sizeof(t), "%.0f", m * 3.28084); break;
+                case 7: snprintf(t, sizeof(t), "%.0f", m * 1.09361); break;
+                default: snprintf(t, sizeof(t), "%.0f", m); break;
+                }
+                g_nav.dist_text = t;
+            }
         }
     } else if (id == kNextTurnEvent) {
         // old event numbers -> maneuver type for a left / right turn: {event, type if left, type if right}
@@ -1141,6 +1160,72 @@ int car_night()
     return atoi(p) != 0 ? 1 : 0;
 }
 
+// Car sensors decoded by nbt_knob (MOST speed, gear, hand brake, GPS, satellites, heading), one "name values" line each.
+// Each value carries the CLOCK_MONOTONIC ms it was received, so a change of that stamp means a new reading.
+struct CarSensors {
+    uint32_t speed_ms, fix_ms, sats_ms, compass_ms;
+    int gear, brake;
+    bool logged_first;
+    CarSensors() : speed_ms(0), fix_ms(0), sats_ms(0), compass_ms(0), gear(-1), brake(-1), logged_first(false) {}
+};
+
+void post_car_sensors(nbt::AASession& session, CarSensors& last)
+{
+    char b[512];
+    const int fd = open("/fs/ram3/nbt-aa-car", O_RDONLY);
+    if (fd < 0)
+        return;
+    const ssize_t n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0)
+        return;
+    b[n] = 0;
+    if (!last.logged_first) {
+        last.logged_first = true;
+        printf("AA_CAR_SENSORS from nbt_knob:%s%s%s%s%s%s\n", strstr(b, "speed ") ? " speed" : "",
+               strstr(b, "gear ") ? " gear" : "", strstr(b, "brake ") ? " brake" : "", strstr(b, "fix ") ? " gps" : "",
+               strstr(b, "sats ") ? " satellites" : "", strstr(b, "compass ") ? " compass" : "");
+    }
+    for (char* line = strtok(b, "\n"); line; line = strtok(0, "\n")) {
+        int a = 0, c = 0, d = 0, e = 0;
+        unsigned acc = 0, ms = 0;
+        if (sscanf(line, "speed %d %u", &a, &ms) == 2 && ms != last.speed_ms) {
+            last.speed_ms = ms;
+            nbt::CarSpeedSample s;
+            s.speed_e3 = a;
+            s.rx_ms = ms;
+            session.postCarSpeed(s);
+        } else if (sscanf(line, "gear %d", &a) == 1 && a != last.gear) {
+            last.gear = a;
+            session.postCarGear(a);
+            printf("AA_CAR_SENSORS gear %d\n", a);
+        } else if (sscanf(line, "brake %d", &a) == 1 && a != last.brake) {
+            last.brake = a;
+            session.postCarParkingBrake(a != 0);
+            printf("AA_CAR_SENSORS hand brake %s\n", a ? "on" : "off");
+        } else if (sscanf(line, "fix %d %d %u %u %d %d", &a, &c, &acc, &ms, &d, &e) == 6 && ms != last.fix_ms) {
+            last.fix_ms = ms;
+            nbt::LocationFix f;
+            f.lat_e7 = a;
+            f.lon_e7 = c;
+            f.accuracy_e3 = acc;
+            f.rx_ms = ms;
+            if (d >= 0) { f.has_speed = true; f.speed_e3 = d; }
+            if (e >= 0) { f.has_bearing = true; f.bearing_e6 = e; }
+            session.postCarLocation(f);
+        } else if (sscanf(line, "sats %d %u", &a, &ms) == 2 && ms != last.sats_ms) {
+            last.sats_ms = ms;
+            nbt::SatelliteStatus st;
+            st.used = (uint32_t)a;
+            st.rx_ms = ms;
+            session.postCarSatellites(st);
+        } else if (sscanf(line, "compass %d %u", &a, &ms) == 2 && ms != last.compass_ms) {
+            last.compass_ms = ms;
+            session.postCarCompass(a);
+        }
+    }
+}
+
 bool allowed_key(unsigned k)
 {
     return k == 3 || k == 4 || k == 5 || k == 6 || (k >= 19 && k <= 23) || k == 84 || k == 85 || k == 87 || k == 88 ||
@@ -1330,6 +1415,15 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
         printf("AA_NIGHT car is in %s mode at session start\n", night_posted ? "night" : "day");
     }
     long long next_night_check = 0;
+    long long keyframe_projected_at = 0;
+    // A drop run (queue over budget) waits for the next IDR, which the phone may not send for a long time: ask for one
+    // with the same focus off/on, at most every 10 s (from NBT-AAD's KeyframeAsk). NBT_DROP_IDR=0 turns it off.
+    const char* drop_idr_env = getenv("NBT_DROP_IDR");
+    const bool drop_idr = !(drop_idr_env && !strcmp(drop_idr_env, "0"));
+    long long drop_idr_last = 0;
+    unsigned drop_idr_runs = 0;
+    CarSensors car_sensors;
+    long long next_car_check = 0;
     printf("AA_VIDEO_CAPTURE_BEGIN max_seconds=%u max_bytes=8388608 max_frames=%u no_display=1 no_audio_playback=%d\n",
            seconds, c.frame_limit, audio ? 0 : 1);
     if (!session.start(pair[0])) {
@@ -1480,8 +1574,40 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, nbt_capture_
             rate_dropped = dropped;
             rate_since = tm;
         }
+        if (c.live && keyframe_projected_at && now_ms() >= keyframe_projected_at) {
+            keyframe_projected_at = 0;
+            session.postVideoFocus(true);
+            printf("AA_KEYFRAME projected focus again uptime_ms=%lld\n", now_ms());
+        }
+        if (c.live && !bye_until && now_ms() >= next_car_check) {
+            next_car_check = now_ms() + 250;
+            post_car_sensors(session, car_sensors);
+        }
         if (c.live && !bye_until && now_ms() >= next_night_check) {
             next_night_check = now_ms() + 1000;
+            // nbt_decoder (hardware decoding) waits for a key frame. Car 2026-11-24: projected focus alone is ignored by
+            // the phone, so native focus first and projected 500 ms later, after which it starts with a key frame.
+            if (!keyframe_projected_at && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0 &&
+                unlink("/fs/ram3/nbt-aa-native/keyframe.request") == 0) {
+                session.postVideoFocus(false);
+                keyframe_projected_at = now_ms() + 500;
+                printf("AA_KEYFRAME requested for the decoder uptime_ms=%lld\n", now_ms());
+            }
+            if (drop_idr && !keyframe_projected_at && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {
+                pthread_mutex_lock(&c.queue.m);
+                const unsigned runs = c.queue.drops;
+                const bool waiting = c.queue.need_idr || c.queue.dropping;
+                const unsigned dropped = c.queue.dropped;
+                pthread_mutex_unlock(&c.queue.m);
+                if (runs != drop_idr_runs && waiting && now_ms() - drop_idr_last >= 10000) {
+                    drop_idr_runs = runs;
+                    drop_idr_last = now_ms();
+                    session.postVideoFocus(false);
+                    keyframe_projected_at = now_ms() + 500;
+                    printf("AA_KEYFRAME dropped-frame ask (drop run %u, %u frames dropped) uptime_ms=%lld\n", runs, dropped,
+                           now_ms());
+                }
+            }
             const int n = car_night();
             if (n >= 0 && n != night_posted) {
                 night_posted = n;

@@ -65,7 +65,7 @@ if test -f $P/nbt_decoder -a ! -e $P/decoder.off; then
   test -f $P/decoder.stale && cp $P/decoder.stale $R/decoder.stale
   test -e $P/decoder.800 || touch $R/decoder.720       # full screen 1280x720, top 480 rows 1:1 (default; touch $P/decoder.800 = 800x480 stretched)
   test -e $P/decoder.hw && touch $R/decoder.hw         # the car's hardware H.264 decoder (test)
-  test -f $P/decoder.delay && cp $P/decoder.delay $R/decoder.delay   # seconds after "MARKER HMIReady" at boot (default 2)
+  test -f $P/decoder.delay && cp $P/decoder.delay $R/decoder.delay   # seconds after the end of iDrive's start-up at boot (default 2)
   echo "video: nbt_decoder (`test -e $R/decoder.60fps && echo 60 || echo 30` fps)"
 fi
 # CarPlay mode (2026-11-23, docs/CARPLAY.md): with nbt_carplay installed, an iPhone gets CarPlay through the same
@@ -118,6 +118,9 @@ fi
 # scripts/nbt_pull_logs.py on the Mac fetches all of it.
 L=$P/logs
 H=$P/history
+# on by default since 2026-11-25 (user: head-unit freezes outside Android Auto, logs gone after the restart);
+# touch $P/no-log-history to switch both off
+if test ! -e $P/no-log-history; then touch $P/extended-log-history $P/incident-logging; fi
 if test -e "$P/extended-log-history" && test ! -e /fs/ram3/nbt-aa-booted; then
   N=`cat $P/boot-count 2>/dev/null`
   case "$N" in ''|*[!0-9]*) N=0 ;; esac
@@ -144,32 +147,41 @@ elif test ! -e "$P/extended-log-history"; then
   if test -d $L; then mv $L $L.prev; fi
 fi
 mkdir -p $L
-# optional passive MOST trace of the cluster graphics terminal (FBlock 0x82) right after the start, when the NBT creates
-# its drawing instances (touch $P/trace-most; writes $L/most-boot-82.txt, 4 minutes, observe only)
-if test -e $P/trace-most -a -x $R/nbt_knob; then
-  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_knob --trace --filter 82 --seconds 240 --fifo /fs/ram3/nbt-trace-dummy.fifo > $L/most-boot-82.txt 2>&1 &)
-  echo 'most boot trace started'
+# MOST trace of the cluster graphics terminal (FBlock 0x82), ON by default so every drive leaves a capture; the 82 filter
+# keeps it small (~300 lines/min). Opt out with $P/no-trace-most. One per head-unit boot (boot.sh reruns on restarts).
+if test ! -e $P/no-trace-most -a -x $R/nbt_knob -a ! -e /fs/ram3/nbt-aa-most-trace; then
+  touch /fs/ram3/nbt-aa-most-trace
+  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_knob --trace --filter 82 --seconds 3600 --fifo /fs/ram3/nbt-trace-dummy.fifo > $L/most-82.txt 2>&1 &)
+  echo 'most trace started (82, auto)'
 fi
 # optional read-only observer for the cluster investigation (touch $P/trace-cluster; writes $L/cluster-trace.txt)
 if test -e $P/trace-cluster -a -f $P/cluster-trace.sh; then
   sh $P/cluster-trace.sh 3600 </dev/null >/dev/null 2>&1 &
   echo "cluster trace started pid=$!"
 fi
+# One watcher per head-unit boot (boot.sh runs again on every service restart), for the whole boot: also after Android
+# Auto stops, so a freeze outside it still leaves logs. On a state change and once a minute it copies the RAM logs.
+if test ! -e /fs/ram3/nbt-aa-logwatch; then
+touch /fs/ram3/nbt-aa-logwatch
 (
   last=''
-  while test -e $R/service.lock -o -z "$last"; do
+  tick=0
+  while true; do
     s=`cat /fs/ram3/nbt-aa-state 2>/dev/null | tr '\n' ' '`
-    if test "$s" != "$last"; then
+    tick=$((tick+1))
+    if test "$s" != "$last" -o $tick -ge 12; then
+      if test "$s" != "$last"; then echo "`date '+%Y-%m-%d %H:%M:%S'` $s" >> $L/states.txt; fi
       last="$s"
-      echo "`date '+%Y-%m-%d %H:%M:%S'` $s" >> $L/states.txt
-      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log $L/ 2>/dev/null
-      for k in capture decoder hwvideo; do
+      tick=0
+      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log /fs/ram3/nbt-carpanel.log /fs/ram3/nbt-dtc.txt /fs/ram3/nbt-car-sensors.log $L/ 2>/dev/null
+      for k in capture decoder hwvideo nbt_decoder; do
         f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
         if test -n "$f"; then cp $f $L/$k-last.log; fi
       done
       tail -200 $R/knob.log > $L/knob-tail.log 2>/dev/null
       tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
-      sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio | tail -60 > $L/slog-tail.txt
+      sloginfo 2>/dev/null | tail -400 > $L/slog-tail.txt
+      { date; pidin -f anJ 2>/dev/null; } > $L/processes.txt
     fi
     # iDrive (HmiMain3D) restarted without a head-unit boot: the HMI plugin leaves this flag (aa_entry_plugin.cpp)
     if test -e "$P/incident-logging" && test -e /fs/ram3/nbt-aa-hmi-restart; then
@@ -178,5 +190,5 @@ fi
     fi
     sleep 5
   done
-  echo "`date '+%Y-%m-%d %H:%M:%S'` service ended" >> $L/states.txt
 ) </dev/null >/dev/null 2>&1 &
+fi

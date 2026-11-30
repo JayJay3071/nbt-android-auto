@@ -6,6 +6,26 @@ Historical session executable names in this document have been normalized to the
 - The 6WB instrument cluster is **not an NBT display output**. `/etc/system/config/nvkddisplay.conf` only knows the 1280x480 LVDS panel (CID), and the Intel side only exposes `DisplayManager:0`.
 - Navigation graphics in the cluster are rendered by the **instrument cluster itself**. The NBT drives it remotely over a graphics terminal on the MOST bus:
   device **0x0101**, FBlock **0x82**, instance **0x00** (there is also `82/02`, presumably the HUD).
+- HUD probe (car 2026-11-25, no route since boot, `nbt_cluster --terminal N --sizes`): only terminal `82/00` answers
+  `ImageGetSize`; `82/01` and `82/02` give no answer at all. On `82/00` only surfaces `0x15`/`0x16` exist then (286 x 150);
+  `0x17` and up answer ErrorAck `07` (they appear only after an iDrive route). Where the HUD's guidance comes from is
+  still open: next step is a capture with an iDrive route running and the HUD on, and `--frame 15 286 150` to see where
+  `0x15` shows up.
+- Same boot, iDrive route started (parked): the iDrive navigation draws into handles **0x06/0x07** (double-buffered:
+  `220` clear, `219`/`21B` style, `21D` polygons, `20E [old][new]` swap every ~20 s) and asks `205 [0x01]` (answer
+  `00 01 00`). Handles `0x01`–`0x16` exist, `0x17`+ do not. So the handles are **not fixed**: they depend on the
+  creation order in that cluster boot (earlier boots: `0x17` root, `0x1F`/`0x20` picture, ...). `nbt_cluster`'s fixed
+  handles failed the whole boot (ErrorAck `07` on every command). This boot's layout matches the 6WA mapping of the
+  Supra project (1 panel, 2–4 texts, 5/6 or 6/7 picture). Which of it the windscreen HUD shows is not checked yet.
+- Car 2026-11-25 (M cluster, which shows no guidance at all): what we draw on `82/00` shows in the **windscreen HUD**.
+  With every handle 01–16 visible, a square in **0x06** showed as a narrow vertical line on the HUD's right side;
+  handle 02 off showed orange bars on the right; handle 13 off made the line shorter. Areas 05, 07–0A, 15, 16 showed
+  nothing.
+- Car 2026-11-25, iDrive route capture (`logs/nav-capture.txt`): panel **01** (205), picture **04/05** (21D, swap
+  20E), overlay 08/09 (lines), 0A/0B cleared, texts **0C** street, **0D** distance, **10** unit (210), bar **13** (227).
+  Text fields answer on 0C–12, bars on 13/14. Our up/turn arrow in 04/05 and "TEST" / "123" / "m" in 0C/0D/10 with
+  panel 01 on **showed in the HUD**. The cluster's answers to our requests come late and bunched (seconds), so a
+  probe sends everything first and then collects. Right after boot the handles do not exist yet (ErrorAck 07).
 - Sender: `NavNBTHighController` (`CGuidanceViewerIcHud` / `CIcHudComm`, logical device `CHUDTerminalLogDev`). Local client `0x2033` receives acknowledgements.
 - The 6WB junction view (FPK, "TopFrame 11-13") consists of polygons, lines, circles, and bitmaps (`NBT_RLE32` Bosch / `NBT_RLE16` Conti), plus the moving position arrow ("Carsor"). Rendering is double-buffered: draw into the hidden instance while the other is visible, then swap visibility.
 

@@ -28,7 +28,7 @@ Used whenever `nbt_decoder` is installed, at 60 fps; no file is needed. Optional
 | `decoder.panelflip` | The box's texture: 1 rows reversed (default; the WalServer reads sprites bottom-up), 2 columns reversed, 3 both |
 | `decoder.panelsize` | The box's size, set by "Widget size" in iDrive's Android Auto page: `full` = full width (384 px); none (the default) or `small` = 256 px (same right edge, x 1003) with two pages, long NAV cycles page 1, page 2, off; `trip` / `car` = 256 px with only that page, long NAV on / off. Read when the session starts |
 | `decoder.args` | One line of extra arguments for `nbt_decoder` |
-| `decoder.delay` | Seconds after iDrive's `MARKER HMIReady` before the first session at boot (default 2) |
+| `decoder.delay` | Seconds after the end of iDrive's start-up (`OPERATING STATE REACHED::Normal`) before the first session at boot (default 2) |
 | `decoder.showdelay` | Seconds of uptime before Android Auto is brought to the front (start at boot, NAV, AUX; default 40) |
 | `decoder.timeout` | `NV_NMSDK_TASK_TIMEOUT_MS` for the video calls (default 3000) |
 | `decoder.repeat` | Milliseconds without a new picture before the last one is handed to the car again (default 50, `0` = never) |
@@ -157,7 +157,10 @@ Which decoder a session used: `video: stream` says `decoded by the car` (hardwar
 Shown at boot before about 34-40 s, the picture stalls for good: every `VideoFrame` waits the full timeout
 (`0x800f0053`), because the window is not composited yet and no surface comes back. Hence:
 
-- with the phone plugged in at boot, the session waits for iDrive's `MARKER HMIReady` in the system log (+`decoder.delay`);
+- with the phone plugged in at boot, the session waits for the end of iDrive's start-up in the system log
+  (`STRT_MP: OPERATING STATE REACHED::Normal`, 40-58 s, at most until 90 s of uptime; +`decoder.delay`). Car
+  2026-11-26: sessions started at ~38 s (after `MARKER HMIReady`) stalled for good at ~53 s and the phone dropped off
+  USB at ~58 s, as the last start-up steps ran (APP_IPCE, SYS_SPEEDSTEP); sessions started after that ran fine;
 - "start at boot" brings Android Auto to the front only from 40 s of uptime (`decoder.showdelay`); the session itself
   starts as early as before. Since 2026-11-20 every show request (NAV, AUX, after parking) waits for that too; the HMI
   plugin keeps the request and takes it at 40 s.

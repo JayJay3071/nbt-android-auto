@@ -27,9 +27,11 @@ No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
 - **Navigation:** a compatible 6WB cluster can show Google Maps guidance, including arrows, distance and street names.
   BMW navigation takes priority. Lane display has not yet been confirmed with a real phone.
 - **Trip computer widget** (decoder mode): a small box over the picture with trip and car data.
-- **CarPlay (experimental):** an iPhone plugged in uses `nbt_carplay` with the car's own Apple authentication chip.
-  See [docs/CARPLAY.md](docs/CARPLAY.md).
-- **iDrive menu:** **Multimedia → CarPlay / Android Auto** shows status, opens the session, picture, decoder and widget
+- **Volume indicator** (decoder mode): iDrive's own volume bar is hidden behind Android Auto, so a small bar with the
+  car's volume shows at the top for 1.5 s after each change.
+- **CarPlay (experimental, not built by default):** the `nbt_carplay` code is in the repository but not part of the
+  installed package. See [docs/CARPLAY.md](docs/CARPLAY.md).
+- **iDrive menu:** **Multimedia → Android Auto** shows status, opens the session, picture, decoder and widget
   settings, and offers service and system restart. An optional setting brings Android Auto forward at boot.
 - **Recovers by itself:** unplug and replug, ignition off and on, service restarts.
 
@@ -121,6 +123,7 @@ changing them, unless noted otherwise.
 | `decoder.30fps` | Ask the phone for 30 fps in decoder mode (default 60). |
 | `decoder.800` | Decoder mode: 800×480 stretched instead of the sharp 1280×480 picture. |
 | `carplay.off` | Leave iPhones alone. |
+| `volume-osd.off` | No volume indicator over the picture. Read when iDrive starts. |
 | `prompts-off` | Disable prompts over other car audio sources. |
 | `tls-allow-date-errors` | Allow expired or not-yet-valid phone certificates; other certificate checks remain enforced. |
 | `incident-logging` | Enable bounded persistent incident snapshots and event logs. |

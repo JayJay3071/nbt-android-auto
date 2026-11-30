@@ -18,7 +18,10 @@ static int sample(int percent) {
 
 int main() {
     unsetenv("NBT_AA_VOLUME");
+    unsetenv("NBT_AA_VOLUME_MAIN");
     for (int i = 0; i < S_N; ++i) g_s[i].init("test", 48000, 2, 1, 100, 10);
+    check(sample(30) == 10000, "by default the amplifier's volume alone applies (no software gain)");
+    setenv("NBT_AA_VOLUME_MAIN", "1", 1);
     check(sample(100) == 10000, "100% must not amplify");
     const int half = sample(50);
     check(half > 900 && half < 1100, "50% must use the shared dB curve");

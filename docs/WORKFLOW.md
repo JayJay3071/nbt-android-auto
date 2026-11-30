@@ -71,7 +71,7 @@ a failed installation may be partial.
 ```sh
 python3 scripts/nbt_reset.py
 
-5. Reboot the head unit: Multimedia → CarPlay / Android Auto → **Restart system**, or from the laptop:
+5. Reboot the head unit: Multimedia → Android Auto → **Restart system**, or from the laptop:
 ```
 python scripts\nbt_reset.py
 ```

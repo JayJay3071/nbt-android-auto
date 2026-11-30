@@ -112,17 +112,18 @@ class IncidentTests(unittest.TestCase):
             pkg.mkdir()
             ram.mkdir()
             source = (ROOT / "scripts/nbt-aa-boot.sh").read_text()
-            section = source[source.index("L=$P/logs\n"):source.index("# optional passive MOST trace")]
+            section = source[source.index("L=$P/logs\n"):source.index("# MOST trace of the cluster graphics terminal")]
             section = section.replace("/fs/ram3/", str(ram) + "/")
             script = root / "rotation.sh"
             script.write_text("P=" + shlex.quote(str(pkg)) + "\n" + section)
             logs = pkg / "logs"
             logs.mkdir()
             (logs / "states.txt").write_text("baseline")
+            (pkg / "no-log-history").touch()   # opted out: the old single logs.prev
             subprocess.run(["sh", str(script)], check=True)
             self.assertFalse((pkg / "history").exists())
             self.assertTrue((pkg / "logs.prev/states.txt").exists())
-            (pkg / "extended-log-history").touch()
+            (pkg / "no-log-history").unlink()   # the default: history and incidents on
             (pkg / "logs/boot-number").write_text("../../unsafe\n")
             history = pkg / "history"
             history.mkdir()
@@ -133,6 +134,7 @@ class IncidentTests(unittest.TestCase):
             subprocess.run(["sh", str(script)], check=True)
             self.assertLessEqual(len(list(history.glob("boot-*"))), 15)
             self.assertTrue((ram / "nbt-aa-booted").exists())
+            self.assertTrue((pkg / "incident-logging").exists())
             self.assertFalse((root / "unsafe").exists())
 
 

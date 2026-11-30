@@ -454,7 +454,15 @@ static char g_last_state[32];
 
 static void report(const char* state, unsigned session)
 {
-    FILE* f = fopen("status.tmp", "w");
+    FILE* f;
+    if (!g_reboot && access("decoder.stuck", F_OK) == 0) {   /* nbt_decoder: picture gone until a reboot */
+        int fd = open("reboot.required", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0)
+            close(fd);
+        g_reboot = 1;
+        printf("[native] decoder.stuck: the picture needs a reboot\n");
+    }
+    f = fopen("status.tmp", "w");
     if (f) {
         fprintf(f, "pid=%d\nstate=%s\nsession=%u\nphone=%d\nreboot=%d\n", (int)getpid(), state, session,
                 g_phone_present, g_reboot);
@@ -1081,6 +1089,10 @@ int main(int argc, char** argv)
     unlink("nowplaying");
     /* the car's master volume steers the Android Auto gain (nbt_knob -> "V" lines); aa-volume-off keeps 0 dB */
     setenv("NBT_AA_VOLUME", access(PKG_DIR "aa-volume-off", F_OK) ? "1" : "0", 1);
+    /* the f6 main source is attenuated by the amplifier already: no software gain there unless aa-volume-main */
+    setenv("NBT_AA_VOLUME_MAIN", access(PKG_DIR "aa-volume-main", F_OK) ? "0" : "1", 1);
+    /* the phone is asked not to draw clock, signal and battery in its rail (iDrive shows its own); rail-show keeps them */
+    setenv("NBT_RAIL_HIDE", access(PKG_DIR "rail-show", F_OK) ? "all" : "none", 0);
 
     /* ---- mode switches (files in the runtime directory) ---- */
     /* Old experimental mode: if shadow.path names a file under /fs/usb0/, nbt_live_file shadows that file with the live
@@ -1269,11 +1281,14 @@ int main(int argc, char** argv)
     /* decoder mode at boot (car 2026-11-18): with the phone already plugged in, nbt_decoder started ~19 s after boot
      * (our plugin starts the service as soon as iDrive loads it) showed its first pictures from 23 s on, and from
      * ~26 s every upload waited 3 s (VideoFrame 0x800f0053) for good. At 26 s iDrive logs "MARKER HMIReady" and its
-     * navigation guidance viewer attaches its views; started after that (phone plugged in later) it works. So right
-     * after boot the phone is not touched until "MARKER HMIReady" is in the system log, plus decoder.delay seconds
-     * (default 2). Later starts (mode change, service restart) do not wait: after 90 s of uptime the check is
-     * skipped, and the wait ends at 60 s of uptime at the latest. */
-    if (dmode && ms() < 90000) {
+     * navigation guidance viewer attaches its views; started after that (phone plugged in later) it works.
+     * Car 2026-11-26 (boots 20-24): sessions started at ~38 s, after HMIReady, stalled for good at ~53 s and the phone
+     * dropped off USB at ~58 s, at the end of iDrive's start-up (APP_IPCE, SYS_SPEEDSTEP loaded, "STRT_MP: OPERATING
+     * STATE REACHED::Normal"; 40 s in a quicker boot); sessions started after that ran fine. So right after boot the
+     * phone is not touched until that line is in the system log, plus decoder.delay seconds (default 2). Later starts
+     * (mode change, service restart) do not wait: after 120 s of uptime the check is skipped, and the wait ends at 90 s
+     * at the latest. */
+    if (dmode && ms() < 120000) {
         long grace = 2;
         FILE* f = fopen("decoder.delay", "r");
         if (f) {
@@ -1282,7 +1297,8 @@ int main(int argc, char** argv)
                 grace = v;
             fclose(f);
         }
-        while (!stopping && ms() < 60000 && system("sloginfo 2>/dev/null | grep -q 'MARKER HMIReady'") != 0) {
+        while (!stopping && ms() < 90000 &&
+               system("sloginfo 2>/dev/null | grep -q 'OPERATING STATE REACHED::Normal'") != 0) {
             report("waiting_for_hmi", session);
             usleep(500000);
         }
