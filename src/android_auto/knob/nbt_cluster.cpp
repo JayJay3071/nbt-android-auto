@@ -817,10 +817,9 @@ void textProbe(const unsigned* hs, unsigned n) {
 bool textOk(unsigned h) { if (!h || h >= 64) return false; textProbe(&h, 1); return g_ans[kAnsText][h] == 0xD; }
 void useHud(unsigned panel, unsigned pic, unsigned street, unsigned dist, unsigned unit, unsigned barH, const char* how) {
     g_hud = true;
-    kArea = panel; kDraw = pic; kOther = pic + 1; kStreet = street; kDist = dist; kUnit = unit; kBar = barH;
-    // car 2026-11-28 (field-map test): the simple HUD's distance number field is handle 11 and the cluster appends the
-    // unit ("10" -> "10 mi") itself, so put the number there and send no separate unit field.
-    kDist = 0x11; kUnit = 0;
+    kArea = panel; kDist = dist; kDraw = pic; kOther = pic + 1; kStreet = street; kUnit = unit; kBar = barH;
+    // car 2026-11-30: handle 11 accepts text but is not shown once 205 presents the panel; the unit field (0x10) shows
+    // "77 yd", the distance field (0x0D) digits only: the whole "48 yd" goes to the unit field, the distance field stays empty
     kIconA = kIconB = kLanes = kLanesAlt = 0;
     g_inst = kDraw;
     printf("[cluster] HUD layout (%s): panel %02X picture %02X/%02X texts %02X %02X %02X bar %02X\n", how, kArea, kDraw,
@@ -1204,7 +1203,7 @@ int main(int argc, char** argv) {
                     // iDrive follows every swap with 205 [panel][01]; without it the HUD shows no arrow (car 2026-11-30)
                     { std::vector<uint8_t> b; put16(b, kArea); b.push_back(1); send(0x205, b); }
                     // car 2026-11-30: from the build with 205 on, the distance number was gone: show the texts again after it
-                    visible(kStreet, true); visible(kDist, true);
+                    visible(kStreet, true); visible(kUnit, true);
                     shownStreet = shownDist = shownUnit = "\x01";
                     g_hudBack = g_hudFront; g_hudFront = buf;
                     clearInst(g_hudBack);
@@ -1235,11 +1234,11 @@ int main(int argc, char** argv) {
                 shownShield = key;
             }
             if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-            // HUD: the number goes in handle 11 (kDist) and the cluster adds the unit; no separate unit field
+            // HUD: number and unit together in the unit field (see useHud)
             std::string distField = dist, unitField = unit;
-            if (g_hud) { distField = dist; unitField.clear(); }
+            if (g_hud) { unitField = dist.empty() ? "" : dist + " " + unit; distField.clear(); }
             if (street != shownStreet) {
-                if (shownStreet != "\x01") printf("[cluster] street '%s', distance '%s'\n", street.c_str(), distField.c_str());
+                if (shownStreet != "\x01") printf("[cluster] street '%s', distance '%s'\n", street.c_str(), (g_hud ? unitField : distField).c_str());
                 text(kStreet, street); shownStreet = street;
             }
             if (distField != shownDist) { text(kDist, distField); shownDist = distField; }

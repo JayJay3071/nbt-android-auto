@@ -4,6 +4,9 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **HUD distance shown again** (2026.11.30-5): handle 11 takes the text but is not shown on the HUD. Live test on the
+  car: the unit field (0x10) shows "77 yd", the distance field (0x0D) digits only. The whole "48 yd" now goes to 0x10
+  and 0x0D is left empty.
 - **HUD distance number and street names** (2026.11.30-4, not car-tested yet): the distance number vanished with the
   `205` after each swap (2026.11.30-2), so the texts are made visible and sent again after it, and built from the meters
   when the phone's text is "0". Names like "A / B" show only "A" (the HUD drops the end of a long name, they ended in
