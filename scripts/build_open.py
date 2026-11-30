@@ -29,7 +29,7 @@ from build_all import (MBEDTLS_SHA256, NBT_AAD_REVISION, PROGRAMS, ROOT, Archive
                        write_provenance)  # noqa: E402
 
 OPEN_PROGRAMS = ("nbt_android_auto", "native_service", "decode_runner", "fifo_http", "accessory_window", "nbt_knob",
-                 "nbt_hwvideo", "nbt_cluster", "audioconn", "nbt_key", "nbt_a2i_beep", "nbt_reset",
+                 "nbt_hwvideo", "nbt_cluster", "audioconn", "nbt_key", "nbt_a2i_beep", "nbt_reset", "nbt_dtc",
                  "libNbtAndroidAuto.so")
 # opt-in only (--programs): nbt_decoder needs FFmpeg prepared with yasm 1.3.0 on the host (scripts/ffmpeg_qnx.py)
 OPTIONAL_PROGRAMS = ("nbt_decoder",)
@@ -54,6 +54,8 @@ def copy_built_programs(source, destination, selected):
         if not path.is_file() or path.stat().st_size == 0:
             raise SystemExit("Open build did not produce a nonempty " + name)
         shutil.copy(path, destination / name)
+    if "libNbtAndroidAuto.so" in selected:   # built with it: the Car Panel app
+        shutil.copy(source / "libNbtCarPanel.so", destination / "libNbtCarPanel.so")
 
 
 def hmi_link_mode(programs, selected, requested):

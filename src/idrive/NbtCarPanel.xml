@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- "Car Panel" under Multimedia, after Android Auto (user 2026-11-24). Page 10: 17 lines of car data, dynamic text models
+     100..116 (raDataModel in labels, as the stock SecurityMenu version label); libNbtCarPanel.so fills them once a
+     second while the page has the focus (see car_panel_plugin.cpp). -->
+<pluginApps>
+  <pluginApp applicationType="Multimedia" applicationWeight="201" text="Car Panel">
+    <entryButton id="1" action="2" model="3"/>
+    <actions>
+      <hmiAction id="2" target="10"/>
+      <!-- fault codes (user 2026-11-25): 11 menu, 12 read (focus runs nbt_dtc read), 13 asks, 14 clear (focus runs
+           nbt_dtc clear); 12 and 14 show the result in models 200..215 -->
+      <hmiAction id="40" target="11"/>
+      <hmiAction id="41" target="12"/>
+      <hmiAction id="42" target="13"/>
+      <hmiAction id="43" target="14"/>
+      <!-- a fault code line's button -> its details (600 + line; models 240..255) -->
+      <hmiAction id="220" target="600"/>
+      <hmiAction id="221" target="601"/>
+      <hmiAction id="222" target="602"/>
+      <hmiAction id="223" target="603"/>
+      <hmiAction id="224" target="604"/>
+      <hmiAction id="225" target="605"/>
+      <hmiAction id="226" target="606"/>
+      <hmiAction id="227" target="607"/>
+      <hmiAction id="228" target="608"/>
+      <hmiAction id="229" target="609"/>
+      <hmiAction id="230" target="610"/>
+      <hmiAction id="231" target="611"/>
+      <hmiAction id="232" target="612"/>
+      <hmiAction id="233" target="613"/>
+      <hmiAction id="234" target="614"/>
+      <hmiAction id="235" target="615"/>
+    </actions>
+    <models>
+      <textIdModel id="3" textId="1" preinst="false"/>
+      <textIdModel id="44" textId="2" preinst="false"/>
+      <textIdModel id="45" textId="3" preinst="false"/>
+      <textIdModel id="46" textId="4" preinst="false"/>
+      <textIdModel id="47" textId="5" preinst="false"/>
+      <textIdModel id="48" textId="6" preinst="false"/>
+      <textIdModel id="49" textId="7" preinst="false"/>
+      <raDataModel id="200"/>
+      <raDataModel id="201"/>
+      <raDataModel id="202"/>
+      <raDataModel id="203"/>
+      <raDataModel id="204"/>
+      <raDataModel id="205"/>
+      <raDataModel id="206"/>
+      <raDataModel id="207"/>
+      <raDataModel id="208"/>
+      <raDataModel id="209"/>
+      <raDataModel id="210"/>
+      <raDataModel id="211"/>
+      <raDataModel id="212"/>
+      <raDataModel id="213"/>
+      <raDataModel id="214"/>
+      <raDataModel id="215"/>
+      <raDataModel id="240"/>
+      <raDataModel id="241"/>
+      <raDataModel id="242"/>
+      <raDataModel id="243"/>
+      <raDataModel id="244"/>
+      <raDataModel id="245"/>
+      <raDataModel id="246"/>
+      <raDataModel id="247"/>
+      <raDataModel id="248"/>
+      <raDataModel id="249"/>
+      <raDataModel id="250"/>
+      <raDataModel id="251"/>
+      <raDataModel id="252"/>
+      <raDataModel id="253"/>
+      <raDataModel id="254"/>
+      <raDataModel id="255"/>
+      <raDataModel id="100"/>
+      <raDataModel id="101"/>
+      <raDataModel id="102"/>
+      <raDataModel id="103"/>
+      <raDataModel id="104"/>
+      <raDataModel id="105"/>
+      <raDataModel id="106"/>
+      <raDataModel id="107"/>
+      <raDataModel id="108"/>
+      <raDataModel id="109"/>
+      <raDataModel id="110"/>
+      <raDataModel id="111"/>
+      <raDataModel id="112"/>
+      <raDataModel id="113"/>
+      <raDataModel id="114"/>
+      <raDataModel id="115"/>
+      <raDataModel id="116"/>
+    </models>
+    <hmiStates>
+      <hmiState id="10" textModel="3" text="Car Panel">
+        <components>
+          <button id="50" action="40" model="44" text="Fault codes ..."/>
+          <label id="20" model="100" text=""/>
+          <label id="21" model="101" text=""/>
+          <label id="22" model="102" text=""/>
+          <label id="23" model="103" text=""/>
+          <label id="24" model="104" text=""/>
+          <label id="25" model="105" text=""/>
+          <label id="26" model="106" text=""/>
+          <label id="27" model="107" text=""/>
+          <label id="28" model="108" text=""/>
+          <label id="29" model="109" text=""/>
+          <label id="30" model="110" text=""/>
+          <label id="31" model="111" text=""/>
+          <label id="32" model="112" text=""/>
+          <label id="33" model="113" text=""/>
+          <label id="34" model="114" text=""/>
+          <label id="35" model="115" text=""/>
+          <label id="36" model="116" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="11" parentId="10" textModel="49" text="Fault codes">
+        <components>
+          <button id="51" action="41" model="45" text="Read fault codes"/>
+          <button id="52" action="42" model="46" text="Clear all fault codes ..."/>
+        </components>
+      </hmiState>
+      <hmiState id="12" parentId="11" textModel="49" text="Fault codes">
+        <components>
+          <button id="60" action="220" model="200" text=""/>
+          <button id="61" action="221" model="201" text=""/>
+          <button id="62" action="222" model="202" text=""/>
+          <button id="63" action="223" model="203" text=""/>
+          <button id="64" action="224" model="204" text=""/>
+          <button id="65" action="225" model="205" text=""/>
+          <button id="66" action="226" model="206" text=""/>
+          <button id="67" action="227" model="207" text=""/>
+          <button id="68" action="228" model="208" text=""/>
+          <button id="69" action="229" model="209" text=""/>
+          <button id="70" action="230" model="210" text=""/>
+          <button id="71" action="231" model="211" text=""/>
+          <button id="72" action="232" model="212" text=""/>
+          <button id="73" action="233" model="213" text=""/>
+          <button id="74" action="234" model="214" text=""/>
+          <button id="75" action="235" model="215" text=""/>
+        </components>
+      </hmiState>
+      <hmiState id="13" parentId="11" textModel="49" text="Fault codes">
+        <components>
+          <label id="53" model="47" text="Clear the fault memory of all control units?"><properties><property id="2" value="false"/></properties></label>
+          <button id="54" action="43" model="48" text="Clear now"/>
+        </components>
+      </hmiState>
+      <hmiState id="14" parentId="13" textModel="49" text="Fault codes">
+        <components>
+          <button id="80" action="220" model="200" text=""/>
+          <button id="81" action="221" model="201" text=""/>
+          <button id="82" action="222" model="202" text=""/>
+          <button id="83" action="223" model="203" text=""/>
+          <button id="84" action="224" model="204" text=""/>
+          <button id="85" action="225" model="205" text=""/>
+          <button id="86" action="226" model="206" text=""/>
+          <button id="87" action="227" model="207" text=""/>
+          <button id="88" action="228" model="208" text=""/>
+          <button id="89" action="229" model="209" text=""/>
+          <button id="90" action="230" model="210" text=""/>
+          <button id="91" action="231" model="211" text=""/>
+          <button id="92" action="232" model="212" text=""/>
+          <button id="93" action="233" model="213" text=""/>
+          <button id="94" action="234" model="214" text=""/>
+          <button id="95" action="235" model="215" text=""/>
+        </components>
+      </hmiState>
+      <!-- 600..615: a fault code's details, added by make_aa_entry_resources.py -->
+    </hmiStates>
+  </pluginApp>
+</pluginApps>

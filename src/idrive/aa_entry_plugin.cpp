@@ -17,7 +17,7 @@
 //   - BACK (or a tilt iDrive treats as back) pops iDrive from 13 to the entry page 10: while Android Auto runs the press
 //     belonged to the phone, so iDrive is put straight back on 13 (the presenter waits 300 ms before hiding: no blink).
 //   - MENU / MEDIA / NAV / COM / MAP / OPTION leave the page the iDrive way: the overlay hides, the session keeps running
-//     in the background. Multimedia -> CarPlay / Android Auto then brings the running session to the front at once.
+//     in the background. Multimedia -> Android Auto then brings the running session to the front at once.
 //   - "Start at boot: on/off" (inert page 35): switches the flag file start-at-boot.off in the package; nbt_knob reads it
 //     when the first session of a boot runs and then brings the picture to the front (show request) - or not.
 //   - "Restart system" (page 33 asks, its button leads to the inert page 34): reboots the head unit with nbt_reset
@@ -26,7 +26,7 @@
 // ABI as in experiments/png-pipeline/dynamic_image_plugin.cpp (vehicle-tested PluginApp ctor, addHandler(state,1,...) focus events, post()).
 // Checked in this car's libraries: PluginApp::triggerEvent(unsigned), updateModel(unsigned, TextID const&),
 // TextID(unsigned) = ID(id, 0x28) (libCoreFramework.A.so); focusEvent/parentId are known to this HmiMain3D.
-#include "nbt_image_abi.hpp"
+#include "bmw_plugin_app.hpp"
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -44,43 +44,6 @@
 #include <pthread.h>
 #include <new>
 extern char** environ;
-namespace bmw {
-class IDispatcher; class Bundle; class IPluginApp;
-// Parcel (libCoreFramework): 0x14 bytes {data, size, capacity, allocator, position} (Parcel() @0xbd46). Parcel(bool)
-// is only used for setProperty below; those parcels are created once and kept (no exported destructor).
-class Parcel { public: Parcel(bool); bool readBool(bool&) const; private: uint32_t storage_[5]; };
-template<class R,class A1,class A2,class A3,class A4> struct Delegate {
-    void* object;
-    R (*stub)(void*,A1);
-};
-typedef Delegate<bool,const Parcel&,void,void,void> ActionDelegate;
-typedef Delegate<bool,const BasicString<unsigned short>&,void,void,void> CdsDelegate;
-class TextID {
-public:
-    explicit TextID(unsigned id);   // _ZN3bmw6TextIDC1Ej -> ID(id, 0x28): {u32 id, u32 type}, trivially destructible
-private:
-    uint32_t storage_[4];           // 8 bytes used, extra room is harmless
-};
-class PluginApp {
-public:
-    PluginApp(IDispatcher&,BasicString<char>,const Bundle&,const Bundle&);
-    ~PluginApp();
-    void post(Runnable*,unsigned);
-    void triggerEvent(unsigned);
-    void updateModel(unsigned,const TextID&);
-    void updateModel(unsigned,int);   // _ZN3bmw9PluginApp11updateModelEji (in this car's libAppFramework.A.so)
-    void addHandler(unsigned,unsigned,const ActionDelegate&);
-    // this car's libAppFramework.A.so (2026-11-17): start() = state 0/4 -> 1 + PluginAppHandler::start() (the queue of
-    // post()ed runnables is served from then on); the HMI calls it only when the page is first opened.
-    bool start();
-    void cdsAddPropertyChangedEventHandler(BasicString<char>&,unsigned,const CdsDelegate&);
-    // _ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE: component, RHMI property id (1 enabled, 2 selectable, 3 visible,
-    // as in BimmerGestalt's RHMIProperty), value
-    void setProperty(unsigned,unsigned,const Parcel&);
-private:
-    uint32_t opaque_[1024];
-};
-}
 namespace {
 const char* const kRequest="/fs/ram3/nbt-aa-request";
 const char* const kHidden="/fs/ram3/nbt-aa-hidden";
@@ -111,6 +74,14 @@ bool panelOn() { return access(kPanelAtStart,F_OK)==0; }
 // whole service lifetime, so the switch restarts the Android Auto service (as the picture mode does): boot.sh copies
 // the flag and native_service starts nbt_decoder with or without --hw; the phone reconnects to the new decoder.
 const unsigned kDecoderState=37, kDecoderModel=103;
+// "Stop Android Auto" (user 2026-11-24) -> inert page 39: the service stops and stays stopped (no automatic start) until
+// "Open Android Auto", "Restart service" or the next boot
+const unsigned kStopState=39;
+const char* const kStopped="/fs/ram3/nbt-aa-stopped";
+// "Show logs ..." (user 2026-11-24) -> page 40: logs.sh writes a short summary, its lines go into models 131..146
+const unsigned kLogsState=40, kLogsFirstModel=131, kLogsLines=16;
+const char* const kLogsScript="/var/opt/hmi/data/rw/NbtAndroidAutoRT/logs.sh";
+const char* const kLogsFile="/fs/ram3/nbt-aa-logview.txt";
 const char* const kDecoderHw="/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.hw";
 bool decoderHw() { return access(kDecoderHw,F_OK)==0; }
 // "Widget size: Full width / Small / Trip only / Car only" (user 2026-11-23): full width only, like "Show widget at
@@ -181,10 +152,11 @@ long g_lastMode=0;
 // it, while a mode page the HMI restores at boot does not (replaces the former "nothing in the first 60 s" guard)
 bool g_entrySeen=false;
 void plog(const char* what,int a);
+bool sysRunReset();
 // restart of the Android Auto service (not the head unit): stop native_service, wait for its lock to go, run boot.sh.
 // flag = new picture mode flag file, or 0 to keep the mode (restart button, user request 2026-11-08: recovery when
 // Android Auto shows "connected" but the picture does not come)
-void restartService(const char* flag) {
+void restartService(const char* flag,bool start=true) {
     long t=mono_s();
     if(!g_entrySeen){plog("restart ignored: page 10 not opened in this boot (restored state)",0);return;}
     if(g_lastMode&&t-g_lastMode<10){plog("restart ignored: less than 10 s after the last one",0);return;}
@@ -204,13 +176,13 @@ void restartService(const char* flag) {
     snprintf(cmd,sizeof(cmd),"cd %s || exit 1; %s"
              "slay -f -Q -s TERM native_service; i=0; while test -e /fs/ram3/nbt-aa-native/service.lock -a $i -lt 20; "
              "do sleep 1; i=$((i+1)); done; slay -f -Q -s KILL native_service; rm -f /fs/ram3/nbt-aa-native/service.lock; "
-             "sh %s",kPkg,modeCmd,kBoot);
+             "%s%s",kPkg,modeCmd,start?"sh ":"",start?kBoot:"");
     char* argv[]={(char*)"/bin/sh",(char*)"-c",cmd,0};
     // restart.sh of the package (2026-11-09) does the same after a diagnostic snapshot; the inline command is the fallback
     const char* const script="/var/opt/hmi/data/rw/NbtAndroidAutoRT/restart.sh";
     char* argvScript[]={(char*)"/bin/sh",(char*)script,(char*)(flag?flag:""),0};
     char* envp[]={(char*)"PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/sys/bin",0};
-    spawn("/bin/sh",3,fdmap,&inh,access(script,R_OK)==0?argvScript:argv,envp);
+    spawn("/bin/sh",3,fdmap,&inh,start&&access(script,R_OK)==0?argvScript:argv,envp);
     close(nul);
 }
 void setMode(bool split) { restartService(split?"split800":"anamorph"); }
@@ -537,22 +509,6 @@ public:
         if(boot!=shownBoot){bmw::TextID tb(boot==1?kTxtBootOn:kTxtBootOff);app->updateModel(kBootModel,tb);shownBoot=boot;}
         int dec=decoderHw()?1:2;
         if(dec!=shownDecoder){bmw::TextID td(dec==1?kTxtDecoderHw:kTxtDecoderSw);app->updateModel(kDecoderModel,td);shownDecoder=dec;}
-        int panel=panelOn()?1:2;
-        if(panel!=shownPanel){bmw::TextID tp(panel==1?kTxtPanelOn:kTxtPanelOff);app->updateModel(kPanelModel,tp);shownPanel=panel;}
-        int size=panelSize()+1;
-        if(size!=shownSize){bmw::TextID tz(kTxtSizeFull+size-1);app->updateModel(kSizeModel,tz);shownSize=size;}
-        const int vis=mode==2?1:0;   // only in full width
-        if(vis!=shownPanelVis){
-            // plain statics, no thread-safe local-static guard (the plugin runs on the HMI thread only)
-            static bmw::Parcel* yes; if(!yes)yes=new bmw::Parcel(true);
-            static bmw::Parcel* no; if(!no)no=new bmw::Parcel(false);
-            app->setProperty(kPanelButton,kPropVisible,vis?*yes:*no);
-            app->setProperty(kSizeButton,kPropVisible,vis?*yes:*no);
-            shownPanelVis=vis;
-            plog("widget buttons visible",vis);
-        }
-        long t=now_s();
-        if(running&&entryFocused&&!holdFocused()&&t-lastAutoHold>=10){lastAutoHold=t;hold("hold (entry page, retry)");}
         app->post(this,500);
     }
     void startPolling(unsigned delay) { if(!polling&&!stopping){polling=true;app->post(this,delay);} }
@@ -563,8 +519,12 @@ public:
         e->target.start();
         plog("entry focus",focused);
         if(focused)g_entrySeen=true;
+        // car 2026-11-24: PDCStatus can stay 1 after a reboot with nothing on screen; the driver's choice wins (as Supra)
+        if(focused&&g_pdcActive){plog("parking assistant reported on, the driver opened Android Auto: shown anyway",0);
+            g_pdcActive=false;g_pdcFromAa=false;}
         if(focused&&!e->stopping){
             if(!e->exitPending)unlink(kLeave);  // the driver came back on purpose
+            touch(kHidden);                     // user 2026-11-24: page 10 is a menu, "Open Android Auto" shows the picture
             touch(kRequest);
             // User report 2026-11-19: "shows connected but does not open when clicking Android Auto". After popups /
             // side panels the 10-per-minute loop guard was used up and refused every hold, also the one the driver asked
@@ -573,9 +533,20 @@ public:
             // at most once a minute, so a slow automatic loop (entry page every few seconds) is still stopped
             if(now_ms()-e->lastHoldMs>3000&&e->holds&&now_s()-e->lastGuardReset>=60){
                 plog("entry by the driver: loop guard reset",(int)e->holds);e->holds=0;e->window=now_s();e->lastGuardReset=now_s();}
-            if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
-            e->startPolling(50);if(e->running)e->check(30);
+            if(access(kStopped,F_OK)!=0&&readStatus(&e->running)==kTxtServiceDown)launchService();   // not stopped by the driver
+            e->startPolling(50);
         }
+        return true;
+    }
+    // page 39: stop the Android Auto service and keep it stopped, back to page 10
+    static bool stopFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool focused=false;p.readBool(focused);
+        plog("stop page focus",focused);
+        if(!focused||e->stopping)return true;
+        if(!g_entrySeen)plog("stop ignored: page 10 not opened in this boot (restored state)",0);
+        else{touch(kStopped);touch(kHidden);restartService(0,false);plog("Android Auto stopped by the driver",0);}
+        e->app->post(&e->back,400);
         return true;
     }
     // mode pages 30 / 31: store the mode, restart the service, back to page 10
@@ -587,7 +558,8 @@ public:
         if(focused&&!e->stopping){setMode(split);e->shownMode=0;e->app->post(&e->back,400);}
         return true;
     }
-    // page 37: switch the decoder (Software / Hardware), restart the service, back to page 10 (guards as restartService)
+    // page 37: switch the decoder (Software / Hardware) and restart the head unit: a second nbt_decoder in one boot gets
+    // no picture (car 2026-11-24: switching with a service restart was followed by a head-unit crash)
     static bool decoderFocus(void* self,const bmw::Parcel& p) {
         Entry* e=static_cast<Entry*>(self);
         bool focused=false;p.readBool(focused);
@@ -597,9 +569,9 @@ public:
         else if(g_lastMode&&now_s()-g_lastMode<10)plog("decoder ignored: less than 10 s after the last restart",0);
         else{
             if(decoderHw())unlink(kDecoderHw); else touch(kDecoderHw);
-            plog("decoder hardware now",decoderHw()?1:0);
-            restartService(0);
-            e->holds=0;e->window=now_s();e->lastSideHoldMs=-100000;
+            g_lastMode=now_s();
+            plog("decoder hardware now, restarting the head unit",decoderHw()?1:0);
+            if(!sysRunReset())plog("decoder: could not start nbt_reset",0);
         }
         e->shownDecoder=0;e->app->post(&e->back,400);
         return true;
@@ -660,6 +632,7 @@ public:
         bool focused=false;p.readBool(focused);
         plog("restart page focus",focused);
         if(focused&&!e->stopping){
+            unlink(kStopped);
             restartService(0);
             e->holds=0;e->window=now_s();e->lastSideHoldMs=-100000;   // fresh loop guard for the new session
             e->app->post(&e->back,400);
@@ -694,7 +667,10 @@ public:
         e->lastFocusMs=now_ms();
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
-        if(focused&&!e->exitPending){unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);}
+        if(focused&&!e->exitPending){
+            unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
+            if(unlink(kStopped)==0){plog("Open Android Auto: starting the stopped service",0);launchService();}
+        }
         else {
             if(access(kHidden,F_OK)!=0)g_aaLeftMs=now_ms();   // lost the focus with the picture on screen
             e->check(150);             // decide after the HMI has finished its transition (see Checker)
@@ -732,7 +708,7 @@ void TargetPoll::run() {
     if(!app||!e||e->stopping){active=false;return;}
     bool running=false;
     readStatus(&running);
-    const int want=running?(int)(kHoldState+kHoldCount-1):(int)kEntryState;
+    const int want=(int)kEntryState;   // user 2026-11-24: the menu entry always opens the menu page
     if(want!=target){app->updateModel(kTargetModel,want);target=want;plog("entry target ->",want);}
     long long exitDeadline=0;
     if(takeExitRequest(&exitDeadline)){
@@ -851,7 +827,7 @@ void Checker::run() {
         else plog("check: side panel/popup, waiting");
         return;
     }
-    if(e->running&&e->entryFocused){e->hold("check: entry page reached -> hold");return;}
+    if(e->running&&e->entryFocused){plog("check: menu page reached");touch(kHidden);return;}
     plog("check: page left");
     touch(kHidden);                                        // the page was left: hide the picture
 }
@@ -872,8 +848,8 @@ void Verifier::run() {
 //   - at most one start per 30 s (lifted again when the attempt failed)
 // Page 34 says why nothing happens: a guard's reason, or nbt_reset's result. nbt_reset runs through /bin/sh, which
 // writes its exit code to /fs/ram3/nbt-reboot.rc; a Runnable on the HMI thread polls that file every 500 ms for 20 s.
-// The gateway address comes from the file "gateway" in the package (one line, e.g. 169.254.102.32); without it
-// nbt_reset tries the HSFZ broadcast. nbt_reset's output: /fs/ram3/nbt-reboot.log.
+// The address comes from the file "gateway" in the package (one line); without it nbt_reset uses the head unit's own
+// diagnostic server (127.0.0.1:6801, car 2026-11-24). nbt_reset's output: /fs/ram3/nbt-reboot.log.
 const unsigned kSysAskState=33, kSysGoState=34, kSysModel=85;
 enum { kTxtSysRestarting=24, kTxtSysTooEarly=25, kTxtSysRunning=26, kTxtSysOpenAgain=27, kTxtSysNoGateway=28,
        kTxtSysRefused=29, kTxtSysNoAnswer=30 };
@@ -948,6 +924,61 @@ public:
 };
 SysPoll g_sysPoll;
 
+// --- "Show logs ..." (page 40) ------------------------------------------------------------------------------------------
+// HMI thread: waits up to 5 s for logs.sh's output and shows its first kLogsLines lines
+class LogsView : public bmw::Runnable {
+public:
+    bmw::PluginApp* app; long started; bool active;
+    LogsView():app(0),started(0),active(false) {}
+    void show(const char* const* lines,unsigned n) {
+        for(unsigned i=0;i<kLogsLines;++i)app->updateModel(kLogsFirstModel+i,i<n?lines[i]:"");
+    }
+    void run() {
+        active=false;
+        if(!app)return;
+        int fd=open(kLogsFile,O_RDONLY);
+        if(fd<0){
+            if(mono_s()-started<5){active=true;app->post(this,300);return;}
+            const char* none[]={"No logs: logs.sh did not answer"};show(none,1);return;
+        }
+        static char buf[2048];
+        ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd);
+        buf[n>0?n:0]=0;
+        const char* lines[kLogsLines]; unsigned count=0;
+        for(char* p=buf;*p&&count<kLogsLines;){
+            lines[count++]=p;
+            char* nl=strchr(p,'\n');
+            if(!nl)break;
+            *nl=0;p=nl+1;
+        }
+        show(lines,count);
+        plog("logs shown, lines",(int)count);
+    }
+};
+LogsView g_logs;
+bool logsFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    if(!focused||!g_logs.app)return true;
+    const char* wait[]={"Collecting logs ..."};g_logs.show(wait,1);
+    unlink(kLogsFile);
+    int nul=open("/dev/null",O_RDWR);
+    if(nul<0)return true;
+    int fdmap[3]={nul,nul,nul};
+    struct inheritance inh;
+    memset(&inh,0,sizeof(inh));
+    inh.flags=SPAWN_SETGROUP|SPAWN_SETSIGDEF|SPAWN_SETSIGMASK|SPAWN_NOZOMBIE;
+    inh.pgroup=SPAWN_NEWPGROUP;
+    sigfillset(&inh.sigdefault);
+    sigemptyset(&inh.sigmask);
+    char* argv[]={(char*)"/bin/sh",(char*)kLogsScript,0};
+    char* envp[]={(char*)"PATH=/bin:/usr/bin:/sbin:/usr/sbin:/opt/sys/bin",0};
+    spawn("/bin/sh",3,fdmap,&inh,argv,envp);
+    close(nul);
+    g_logs.started=mono_s();
+    if(!g_logs.active){g_logs.active=true;g_logs.app->post(&g_logs,500);}
+    return true;
+}
+
 int g_sysHandlerObject=0;   // a null delegate object makes the HMI skip the handler (car 2026-11-12)
 bool sysAskFocus(void*,const bmw::Parcel& p) {
     bool focused=false;p.readBool(focused);
@@ -996,6 +1027,8 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kModeWideState,kFocus,onWide);
     bmw::ActionDelegate onRestart={&entry,&Entry::restartFocus};
     app->addHandler(kRestartState,kFocus,onRestart);
+    bmw::ActionDelegate onStop={&entry,&Entry::stopFocus};
+    app->addHandler(kStopState,kFocus,onStop);
     bmw::ActionDelegate onBoot={&entry,&Entry::bootFocus};
     app->addHandler(kBootState,kFocus,onBoot);
     entry.shownBoot=0;
@@ -1010,6 +1043,9 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     bmw::ActionDelegate onSysGo={&g_sysHandlerObject,&sysGoFocus};
     app->addHandler(kSysAskState,kFocus,onSysAsk);
     app->addHandler(kSysGoState,kFocus,onSysGo);
+    g_logs.app=app;
+    bmw::ActionDelegate onLogs={&g_sysHandlerObject,&logsFocus};
+    app->addHandler(kLogsState,kFocus,onLogs);
     created=true;
     // iDrive restarted without a head-unit boot (user report: "one time the entire iDrive rebooted"): /fs/ram3 survives
     // an HMI restart, so a marker from an earlier load means HmiMain3D started again. boot.sh's watcher then saves an
@@ -1034,17 +1070,12 @@ void destroy(bmw::IPluginApp* p) {
     if(!created)return;
     entry.stopping=true;
     touch(kHidden);
-    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;
+    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;g_logs.app=0;
     delete reinterpret_cast<bmw::PluginApp*>(p);   // native handler drops the queued runnable (entry is static)
     entry.app=0;
     created=false;
 }
 }
-struct PluginAppInfo {
-    uint16_t major,minor;const char* name;const char* vendor;
-    bmw::IPluginApp*(*create)(bmw::IDispatcher&,const char*,const bmw::Bundle&,const bmw::Bundle&);
-    void(*destroy)(bmw::IPluginApp*);
-};
 #ifndef NBT_HOST_TEST
 typedef char InfoSize[(sizeof(PluginAppInfo)==20)?1:-1];
 #endif

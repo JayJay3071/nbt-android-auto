@@ -415,8 +415,11 @@ void* promptWriter(void*) {
 } // namespace
 
 void setVolume(int percent) {
+    // the f6 main source goes through the amplifier's own volume: a second, software attenuation made Android Auto
+    // need ~65 % where iDrive sources need much less (user 2026-11-25). Only with aa-volume-main in the package.
     const char* off = getenv("NBT_AA_VOLUME");
-    if (off && off[0] == '0') return;
+    const char* main = getenv("NBT_AA_VOLUME_MAIN");
+    if ((off && off[0] == '0') || !main || main[0] != '1') return;
     percent = volumeClampPct(percent);
     const float gain = percent ? volumePctToGain(percent) : 0.0f;
     pthread_mutex_lock(&g_mx);

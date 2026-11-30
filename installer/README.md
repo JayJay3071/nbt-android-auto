@@ -1,4 +1,4 @@
-# NBT CarPlay / Android Auto installer
+# NBT Android Auto installer
 
 Installs Android Auto on an original BMW NBT (QNX), adding an **Android Auto** entry under **Multimedia**. The installer
 needs SSH access to the NBT: its IP address and root password. The password is not stored.
@@ -111,7 +111,7 @@ the head unit is no longer available. Logs may contain vehicle and phone details
   directory instead of the system paths.
 
 Installs CarPlay and Android Auto on an original BMW NBT (QNX). Afterwards **Multimedia** has the entry
-**CarPlay / Android Auto**. The installer only needs SSH access to the NBT: IP address and root password. The password
+**Android Auto**. The installer only needs SSH access to the NBT: IP address and root password. The password
 is not stored anywhere. Its window is in German or English, following the computer's language.
 
 ## First: SSH access
@@ -135,7 +135,7 @@ Unlocking SSH changes the head unit's configuration. Like everything here, you d
    - macOS: `NBT-AndroidAuto-Installer.app`; the first time open it with right-click → Open (the app is not signed).
 3. Enter the IP address and the password, click **Install / Update**.
 4. Restart iDrive.
-5. Plug in the phone and open **Multimedia → CarPlay / Android Auto**.
+5. Plug in the phone and open **Multimedia → Android Auto**.
 
 **Update:** run the installer of the new release the same way; settings are kept. **Uninstall** removes exactly the
 two installed folders. **Save diagnostic logs** downloads the logs as a zip, e.g. for a bug report.

@@ -10,7 +10,7 @@ T=i486-pc-nto-qnx6.5.0
 W=`pwd`
 OUT=$W/out
 A=$W/src/android_auto
-PROGRAMS=${PROGRAMS:-"nbt_android_auto native_service decode_runner fifo_http accessory_window nbt_knob nbt_hwvideo nbt_cluster audioconn nbt_key nbt_a2i_beep nbt_reset libNbtAndroidAuto.so"}
+PROGRAMS=${PROGRAMS:-"nbt_android_auto native_service decode_runner fifo_http accessory_window nbt_knob nbt_hwvideo nbt_cluster audioconn nbt_key nbt_a2i_beep nbt_reset nbt_dtc libNbtAndroidAuto.so"}
 HMI_MODE=${HMI_MODE:-stubs}
 CC="$T-gcc"
 CXX="$T-g++ -O1 -Wall -D_QNX_SOURCE -std=gnu++0x"
@@ -71,6 +71,7 @@ if want audioconn; then echo "== audioconn"; $CXX -Iref nbt_audioconn.cpp ref/ds
 if want nbt_key; then echo "== nbt_key"; $CXX -Iref nbt_key.cpp ref/dsi_client.cpp ref/most/client.cpp $LIBS -o $OUT/nbt_key; fi
 cd $W
 if want nbt_reset; then echo "== nbt_reset"; $CC -O2 -Wall -Wextra src/idrive/reboot/nbt_reset.c -lsocket $LIBS -o $OUT/nbt_reset; fi
+if want nbt_dtc; then echo "== nbt_dtc"; $CC -O2 -Wall -Wextra src/idrive/dtc/nbt_dtc.c -lsocket $LIBS -o $OUT/nbt_dtc; fi
 # The open C++ runtime link always uses a link-only libcpp-ne stub, even with real BMW frameworks.
 if want libNbtAndroidAuto.so; then
   echo "== HMI plugin libNbtAndroidAuto.so ($HMI_MODE)"
@@ -94,6 +95,9 @@ if want libNbtAndroidAuto.so; then
   cd $W/src/idrive
   $T-g++ -O2 -Wall -Wextra -D_QNX_SOURCE -DNBT_OPEN_TOOLCHAIN -shared -fPIC -fno-exceptions -fno-rtti -nodefaultlibs -Wl,-z,defs \
     aa_entry_plugin.cpp -o $OUT/libNbtAndroidAuto.so -L"$HMI_FRAMEWORK_LIBS" -lAppFramework.A -lCoreFramework.A "$S/libcpp-ne.so.4" -lc -lgcc
+  echo "== HMI plugin libNbtCarPanel.so ($HMI_MODE)"
+  $T-g++ -O2 -Wall -Wextra -D_QNX_SOURCE -DNBT_OPEN_TOOLCHAIN -shared -fPIC -fno-exceptions -fno-rtti -nodefaultlibs -Wl,-z,defs \
+    car_panel_plugin.cpp -o $OUT/libNbtCarPanel.so -L"$HMI_FRAMEWORK_LIBS" -lAppFramework.A -lCoreFramework.A "$S/libcpp-ne.so.4" -lc -lgcc
   cd $W
 fi
 echo "== built"

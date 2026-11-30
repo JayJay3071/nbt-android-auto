@@ -39,6 +39,7 @@ APP_NAME = 'NBT Android Auto Installer'
 DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
+CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
 
 
 def payload_dir():
@@ -343,7 +344,7 @@ def uninstall(nbt, log, root=''):
         nbt.run('slay -f -Q -s TERM native_service', check=False)
         nbt.run('slay -f -Q -s TERM nbt_cluster', check=False)     # hides its cluster graphics on exit
         time.sleep(3)
-    for directory in (PLUGIN_DIR, RT_DIR):
+    for directory in (PLUGIN_DIR, CARPANEL_DIR, RT_DIR):
         nbt.run("rm -r '%s'" % (root + directory), check=False)
         still = nbt.run("test -e '%s'" % (root + directory), check=False)[0] == 0
         log('  %s %s' % ('NOT removed' if still else 'removed', directory))

@@ -431,9 +431,12 @@ static void car_present_surface(const struct picture* p)
 }
 
 /* upload and present one picture; the buffer turns over with every picture the car took */
+static void car_stuck(const char* why);
+
 static void car_present(const struct picture* p)
 {
     static unsigned long presented;
+    static int timeouts;
     if (p->surface) {
         car_present_surface(p);
         return;
@@ -447,8 +450,11 @@ static void car_present(const struct picture* p)
     const long long dt = now_us() - t0;
     if (r < 0) {
         say("video: VideoFrame failed 0x%08x after %lld ms (picture %lu)", r, dt / 1000, p->number);
+        if (dt >= 2000000 && ++timeouts >= 3)
+            car_stuck("3 uploads in a row timed out");
         return;
     }
+    timeouts = 0;
     uint8_t params[64];
     memset(params, 0, sizeof(params));
     params[0] = PICTURE_FRAME;
@@ -549,8 +555,8 @@ static int panel_width(const char* t)
     return w;
 }
 
-/* align: 0 left at x, 1 centred on x, 2 right at x */
-static void panel_text_at(const char* t, int x, int top, int align)
+/* align: 0 left at x, 1 centred on x, 2 right at x; into any coverage buffer of bw x bh over background level bg */
+static void text_into(uint8_t* buf, int bw, int bh, int bg, const char* t, int x, int top, int align)
 {
     x -= align == 1 ? panel_width(t) / 2 : align == 2 ? panel_width(t) : 0;
     for (; *t; ++t) {
@@ -559,21 +565,26 @@ static void panel_text_at(const char* t, int x, int top, int align)
         const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
         for (int row = 0; row < PANEL_FONT_HEIGHT; ++row) {
             const int y = top + row;
-            if (y < 0 || y >= g_panel.h)
+            if (y < 0 || y >= bh)
                 continue;
             for (int col = 0; col < gw; ++col) {
                 const int px = gx + col;
                 const unsigned a = bits[row * gw + col];
-                if (px < 0 || px >= g_panel.w || !a)
+                if (px < 0 || px >= bw || !a)
                     continue;
-                uint8_t* d = &g_panel.draw[y * g_panel.w + px];
-                const unsigned v = PANEL_BG + (PANEL_FG - PANEL_BG) * a / 255;
+                uint8_t* d = &buf[y * bw + px];
+                const unsigned v = bg + (PANEL_FG - bg) * a / 255;
                 if (v > *d)
                     *d = (uint8_t)v;
             }
         }
         x += panel_glyphs[g].advance;
     }
+}
+
+static void panel_text_at(const char* t, int x, int top, int align)
+{
+    text_into(g_panel.draw, g_panel.w, g_panel.h, PANEL_BG, t, x, top, align);
 }
 
 static int panel_read(const char* path, char* buf, size_t size)
@@ -1104,6 +1115,96 @@ static struct {
     long long sent_at;
 } g_panelc = {-1, -1, 0, 0};
 
+/* Volume pill (user 2026-11-24, as NBT-AAD's volume_osd): iDrive's own volume bar is under Android Auto's window, so
+ * the box's process shows the car's volume (nbt_knob writes it to VOLUME_FILE on every step) in a second sprite for
+ * VOL_SHOW_MS after each change, while Android Auto's window is shown. Off with volume-osd.off in the package. */
+#define VOLUME_FILE "/fs/ram3/nbt-aa-native/volume"
+enum { VOL_ID = 0x7a41, VOL_W = 400, VOL_H = 56, VOL_X = (1280 - VOL_W) / 2, VOL_Y = 24, VOL_RADIUS = 28,
+       VOL_SHOW_MS = 1500, VOL_BAR_X0 = 112, VOL_BAR_X1 = VOL_W - 84, VOL_BAR_H = 8 };
+static struct {
+    int off, created, shown, pct, dirty;
+    long long until, upload_at;
+    uint8_t draw[VOL_W * VOL_H];
+} g_vol = {0, 0, 0, -1, 0, 0, 0, {0}};
+
+static int vol_inside(double x, double y)
+{
+    const double r = VOL_RADIUS;
+    const double cx = x < r ? r : x > VOL_W - r ? VOL_W - r : x, cy = y < r ? r : y > VOL_H - r ? VOL_H - r : y;
+    return x >= 0 && y >= 0 && x <= VOL_W && y <= VOL_H && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+
+static void vol_upload(int pct)
+{
+    static uint8_t rgba[VOL_W * VOL_H * 4];
+    char t[8];
+    memset(g_vol.draw, PANEL_BG, sizeof(g_vol.draw));
+    text_into(g_vol.draw, VOL_W, VOL_H, PANEL_BG, "Volume", 24, (VOL_H - PANEL_FONT_HEIGHT) / 2, 0);
+    snprintf(t, sizeof(t), "%d%%", pct);
+    text_into(g_vol.draw, VOL_W, VOL_H, PANEL_BG, t, VOL_W - 24, (VOL_H - PANEL_FONT_HEIGHT) / 2, 2);
+    const int fill = VOL_BAR_X0 + (VOL_BAR_X1 - VOL_BAR_X0) * pct / 100, y0 = (VOL_H - VOL_BAR_H) / 2;
+    for (int y = y0; y < y0 + VOL_BAR_H; ++y)
+        for (int x = VOL_BAR_X0; x < VOL_BAR_X1; ++x)
+            g_vol.draw[y * VOL_W + x] = (uint8_t)(x < fill ? PANEL_FG : PANEL_BG + (PANEL_FG - PANEL_BG) * 3 / 10);
+    for (int i = 0; i < VOL_W * VOL_H; ++i) {
+        const int row = i / VOL_W, col = i % VOL_W;
+        const int src = ((g_spr_flip & 1) ? VOL_H - 1 - row : row) * VOL_W + ((g_spr_flip & 2) ? VOL_W - 1 - col : col);
+        const int sx = src % VOL_W, sy = src / VOL_W;
+        int in = 0;
+        for (int s = 0; s < 16; ++s)
+            in += vol_inside(sx + (s % 4 + 0.5) / 4, sy + (s / 4 + 0.5) / 4);
+        const double t2 = (double)(g_vol.draw[src] - PANEL_BG) / (PANEL_FG - PANEL_BG), bga = g_bg_a / 255.0;
+        const double a = t2 + bga * (1 - t2);
+        const double bg[3] = {g_bg_r, g_bg_g, g_bg_b};
+        for (int k = 0; k < 3; ++k)
+            rgba[4 * i + k] = (uint8_t)(a > 0 ? (255 * t2 + bg[k] * bga * (1 - t2)) / a + 0.5 : 0);
+        rgba[4 * i + 3] = (uint8_t)(a * in / 16 * 255 + 0.5);
+    }
+    g_spr.busy_since = now_ms();
+    g_spr.create(g_spr.app, VOL_ID, rgba, VOL_W, VOL_H);
+    if (!g_vol.created) {
+        g_spr.assign(g_spr.app, VOL_ID, g_spr.window);
+        g_spr.pos(g_spr.app, VOL_ID, VOL_X, VOL_Y);
+        g_spr.size(g_spr.app, VOL_ID, VOL_W, VOL_H);
+        g_vol.created = 1;
+    }
+    g_spr.busy_since = 0;
+}
+
+static void vol_show(int show)
+{
+    if (!g_vol.created || show == g_vol.shown)
+        return;
+    g_spr.busy_since = now_ms();
+    g_spr.visible(g_spr.app, VOL_ID, show);
+    g_spr.busy_since = 0;
+    g_vol.shown = show;
+}
+
+/* --panel, every loop pass (100 ms): a new volume shows the pill, VOL_SHOW_MS later it hides; uploads at most 5/s */
+static void vol_policy(void)
+{
+    if (g_vol.off)
+        return;
+    const long long now = now_ms();
+    char buf[16];
+    const int pct = panel_read(VOLUME_FILE, buf, sizeof(buf)) ? atoi(buf) : -1;
+    if (pct >= 0 && pct <= 100 && pct != g_vol.pct) {
+        if (g_vol.pct >= 0 && g_win.shown == 1) {   /* the level at start is no change */
+            g_vol.until = now + VOL_SHOW_MS;
+            g_vol.dirty = 1;
+        }
+        g_vol.pct = pct;
+    }
+    const int want = g_win.shown == 1 && now < g_vol.until;
+    if (want && g_vol.dirty && now >= g_vol.upload_at) {
+        vol_upload(g_vol.pct);
+        g_vol.dirty = 0;
+        g_vol.upload_at = now + 200;
+    }
+    vol_show(want);
+}
+
 static void panel_open(void)
 {
     if (g_opt.panel || g_panelc.tried)   /* no master switch any more (user 2026-11-23): iDrive's page decides */
@@ -1196,7 +1297,11 @@ static void panel_policy(int force)
     const long long now = now_ms();
     /* drawn every second (the short-term average speed integrates there), uploaded to the window server only while
      * the box is to be shown: a hidden box causes no WAL traffic */
-    const int want = g_win.shown == 1 && access(PANEL_OFF_FILE, F_OK) != 0;
+    /* user 2026-11-24: the car data moved to the Car Panel app; the box over Android Auto only with panel.on */
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = access(RT_DIR "/panel.on", F_OK) == 0;
+    const int want = enabled && g_win.shown == 1 && access(PANEL_OFF_FILE, F_OK) != 0;
     if (g_panel.pages == 2) {   /* another page (long NAV): drawn and uploaded at once */
         const int page = access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
         if (page != g_panel.page) {
@@ -1230,6 +1335,20 @@ static void panel_policy(int force)
 }
 
 /* ---- display thread ---- */
+
+/* car 2026-11-24: after the reverse camera every upload (CPU) or VideoDecode (--hw) waits its full timeout for good; a
+ * new stream in the same process got no window either. decoder.stuck makes native_service ask for a reboot. */
+static void car_stuck(const char* why)
+{
+    static int said;
+    if (said)
+        return;
+    said = 1;
+    say("video: %s, the picture needs a reboot (decoder.stuck)", why);
+    const int fd = open("decoder.stuck", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0)
+        close(fd);
+}
 
 /* the newest picture; with nothing new for repeat_ms while the window is shown, the last one again: the car fades the
  * window out when no picture comes for a short while (car 2026-11-19: YouTube Music, ~6 pictures/s, the picture and
@@ -1596,12 +1715,62 @@ static void to_nv12(const AVFrame* f, struct picture* p)
 
 static void picture_out(const AVFrame* f);
 
+/* --hw (car 2026-11-24): the car decodes only while our window is composited. With the parking camera (or another
+ * screen) in front, VideoDecode waited 3 s per picture, the stream backed up and the phone dropped off USB. So while
+ * hidden, or after a stalled picture, nothing goes to the car until the next IDR; keyframe.request asks the session
+ * (nbt_android_auto) for one once Android Auto is on screen again. */
+#define KEYFRAME_REQUEST "keyframe.request"
+static int g_hw_wait_idr;
+static int g_hw_slow;
+static long long g_hw_asked_at;
+
+static int unit_has_idr(const uint8_t* p, size_t n)
+{
+    for (size_t i = 0; i + 3 < n; ++i)
+        if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1 && (p[i + 3] & 0x1f) == 5)
+            return 1;
+    return 0;
+}
+
+static void hw_ask_keyframe(void)
+{
+    const int fd = open(KEYFRAME_REQUEST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0)
+        close(fd);
+    g_hw_asked_at = now_ms();
+}
+
+static void hw_wait_idr(const char* why)
+{
+    if (g_hw_wait_idr)
+        return;
+    g_hw_wait_idr = 1;
+    avcodec_flush_buffers(g_dec);
+    hw_ask_keyframe();
+    say("hw: %s, nothing to the car until the next key frame", why);
+}
+
 static void decode(uint8_t* data, size_t size)
 {
     if (!g_dec && decoder_open() < 0) {
         say("decoder: FFmpeg H.264 not available");
         g_quit = 1;
         return;
+    }
+    if (g_hw.active) {
+        if (access(HIDDEN_FILE, F_OK) == 0) {
+            hw_wait_idr("Android Auto hidden");
+            return;
+        }
+        if (g_hw_wait_idr) {
+            if (!unit_has_idr(data, size)) {
+                if (now_ms() - g_hw_asked_at >= 3000 && access(KEYFRAME_REQUEST, F_OK) != 0)
+                    hw_ask_keyframe();   /* the session took the request but no key frame came */
+                return;
+            }
+            g_hw_wait_idr = 0;
+            say("hw: key frame, decoding again");
+        }
     }
     memset(data + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
     AVPacket pkt;
@@ -1615,6 +1784,12 @@ static void decode(uint8_t* data, size_t size)
     g_stat.decode_us += dt;
     if (dt > g_stat.decode_max)
         g_stat.decode_max = dt;
+    if (g_hw.active && dt >= 1000000) {
+        hw_wait_idr("a picture took over 1 s");
+        if (++g_hw_slow >= 3)
+            car_stuck("VideoDecode timed out 3 times in a row");
+    } else if (got)
+        g_hw_slow = 0;
     if (r < 0) {
         ++g_stat.errors;
         return;
@@ -1800,6 +1975,7 @@ static int run_panel(void)
 {
     if (spr_open() != 0)
         return 2;
+    g_vol.off = access(RT_DIR "/volume-osd.off", F_OK) == 0;
     for (;;) {
         fd_set in;
         FD_ZERO(&in);
@@ -1815,9 +1991,16 @@ static int run_panel(void)
         if (g_quit)
             break;
         panel_policy(0);
+        vol_policy();
     }
     say("panel: main process gone, box removed");
     panel_hide();
+    vol_show(0);
+    if (g_vol.created) {
+        g_spr.busy_since = now_ms();
+        g_spr.destroy(g_spr.app, VOL_ID);
+        g_spr.busy_since = 0;
+    }
     if (g_spr.created) {
         g_spr.busy_since = now_ms();
         g_spr.destroy(g_spr.app, SPRITE_ID);

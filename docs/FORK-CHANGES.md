@@ -145,7 +145,24 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
   and set for the car's stream; `decoder.30fps` = 30. Car: ~7 ms decode, ~13 ms upload per picture. Details, settings, the car's video interface and the FFmpeg build:
   [DECODER.md](DECODER.md).
 
-## Build, tools
+### Ported from NBT-AAD (Supra) after the pin (2026-11-29, not car-tested yet)
+
+- **Car sensors to the phone:** the session always told the phone the car has GPS, speed, gear and hand brake, but
+  sent none. `nbt_knob` now reads them off MOST (05/00 fkt 621 speed, 626 direction, 228 gear, CB5 hand brake;
+  52/00 fkt 440 GPS fix; CD/01 C00 satellites / 3D fix, 203 heading; layouts from NBT-AAD `car/vehicle.hpp` and
+  `car/gps.hpp`) and writes them to `/fs/ram3/nbt-aa-car`; the session posts them (`AA_CAR_SENSORS` in the capture
+  log). Those layouts are from an NBT EVO, so `logs/nbt-car-sensors.log` lists every function seen on those FBlocks
+  with its first payload, bad lengths, GPS fix / gating changes and, after 2 min and every 15 min, what is MISSING. No
+  position is logged. Off: `car-sensors-off` in the package or `NBT_CAR_SENSORS=0`.
+- **Keyframe after dropped frames:** when the video queue drops frames it waits for the next IDR; the session now asks
+  for one at once (focus off, on 500 ms later, at most every 10 s, `AA_KEYFRAME dropped-frame ask`). `NBT_DROP_IDR=0`
+  turns it off.
+- **Log privacy** (`patches/nbt-aad-log-privacy.patch`, upstream #324): no GPS position, full phone Bluetooth address,
+  raw DSI bytes or per-frame lines in the session log unless `NBT_VERBOSE=1`.
+- **Phone status rail:** the phone is asked not to draw its clock, signal and battery (`NBT_RAIL_HIDE=all`);
+  `rail-show` in the package keeps them.
+- **Media backlog trim** (`patches/nbt-aad-media-backlog-trim.patch`, browser audio route only): a media queue more
+  than 200 ms over the drift loop's target is cut back once (at most every 15 s). `NBT_BROWSER_BACKLOG_TRIM=0` keeps it.
 
 - `build_all.py` also builds `nbt_reset` and the test tool `nbt_key`, applies the new core patch, and deletes the VM
   build folder after fetching. The payload ships `nbt_reset`; the installer creates every target folder first.
