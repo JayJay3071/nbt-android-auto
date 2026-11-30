@@ -2,7 +2,8 @@
 """NBT Android Auto installer.
 
 Writes the Android Auto package (service + iDrive "Android Auto" entry under Multimedia) to a BMW NBT head unit over
-SSH. The user only enters the head unit's IP address and the root password; nothing is stored on the computer.
+SSH. The user only enters the head unit's IP address and the root password (and, if the search does not find it, the
+address of the car's gateway); nothing is stored on the computer.
 
 What it changes on the head unit (and nothing else):
   /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, logs/,
@@ -12,18 +13,20 @@ Every file is written as <name>.tmp, read back and compared byte by byte, and on
 running HMI never sees a half-written file. Uninstall removes exactly these two directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|reboot [--host 169.254.199.99]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|reboot [--host 169.254.199.99] [--gateway 169.254.x.x]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
 """
 import argparse
 import getpass
 import hashlib
 import io
+import ipaddress
 import json
 import locale
 import os
 import queue
 import socket
+import struct
 import sys
 import threading
 import time
@@ -83,10 +86,27 @@ T = {
     'done_uninstall': ('Entfernt. Nach dem naechsten iDrive-Neustart ist der Menuepunkt weg.',
                        'Removed. The menu entry is gone after the next iDrive restart.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
-    'rebooting': ('Starte die Head Unit neu (shutdown -S reboot) ...', 'Rebooting the head unit (shutdown -S reboot) ...'),
+    'rebooting': ('Starte die Head Unit neu (nbt_reset ueber das Gateway) ...',
+                  'Rebooting the head unit (nbt_reset through the gateway) ...'),
     'rebooted': ('Die Head Unit startet neu.', 'The head unit is rebooting.'),
-    'reboot': ('Head Unit neu starten', 'Reboot head unit'),
-    'confirm_reboot': ('Die Head Unit jetzt neu starten?', 'Reboot the head unit now?'),
+    'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "System neu starten"): %s',
+                      'Found and stored the gateway of the car (for "Restart system"): %s'),
+    'gateway_missing': ('Gateway des Autos nicht gefunden: "System neu starten" auf der Seite geht erst, wenn seine '
+                        'IP-Adresse eingetragen ist. Dazu die Adresse oben ins Feld "Gateway" schreiben (zeigen z. B. '
+                        'ISTA oder E-Sys an) und noch einmal installieren.',
+                        'The gateway of the car was not found: "Restart system" on the page only works once its IP '
+                        'address is set. Enter it in the "Gateway" field above (shown e.g. by ISTA or E-Sys) and '
+                        'install again.'),
+    'gateway': ('Gateway (fuer "System neu starten")', 'Gateway (for "Restart system")'),
+    'gateway_search': ('Suchen', 'Search'),
+    'gateway_searching': ('Suche das Gateway des Autos ...', 'Searching for the gateway of the car ...'),
+    'gateway_search_found': ('Gateway gefunden: %s', 'Gateway found: %s'),
+    'gateway_search_none': ('Kein Gateway gefunden. Ist das Kabel am Auto und die Zuendung an? Die Adresse kann auch '
+                            'von Hand eingetragen werden.',
+                            'No gateway found. Is the cable in the car and the ignition on? The address can also be '
+                            'entered by hand.'),
+    'gateway_bad': ('Die Gateway-Adresse ist keine IPv4-Adresse: %s', 'The gateway address is not an IPv4 address: %s'),
+    'gateway_stored': ('Gateway gespeichert (fuer "System neu starten"): %s', 'Stored the gateway (for "Restart system"): %s'),
     'no_paramiko': ('Das Python-Paket "paramiko" fehlt: pip install paramiko',
                     'The Python package "paramiko" is missing: pip install paramiko'),
     'error': ('Fehler', 'Error'),
@@ -253,7 +273,38 @@ def preflight(nbt, log, root):
         raise InstallError('The HMI data directory is read-only.')
 
 
-def install(nbt, log, root='', force=False):
+def find_gateway(nbt_host, timeout=3.0):
+    """IP address of the car's gateway (ZGW), or None: HSFZ vehicle identification, a UDP broadcast to port 6811 on
+    the ENET link. The page's "Restart system" sends its reset through the gateway, and the head unit cannot find it
+    itself (it has no route to the broadcast address), so the installer asks from the laptop."""
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect((nbt_host, 9))            # no packet is sent: only picks the interface towards the car
+        local = probe.getsockname()[0]
+        probe.close()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return None
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind((local, 0))
+        sock.sendto(struct.pack('>IH', 0, 0x0011),
+                    ('169.254.255.255' if local.startswith('169.254.') else '255.255.255.255', 6811))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.1, deadline - time.monotonic()))
+            data, sender = sock.recvfrom(512)
+            # the answer: u32 length, u16 control, then "DIAGADR..BMWMAC..BMWVIN.."
+            if len(data) >= 6 and b'DIAGADR' in data and sender[0] != nbt_host:
+                return sender[0]
+    except OSError:                             # timeout, no route, blocked by a firewall
+        pass
+    finally:
+        sock.close()
+    return None
+
+
+def install(nbt, log, root='', force=False, gateway=''):
     manifest = load_manifest()
     log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
     preflight(nbt, log, root)
@@ -280,8 +331,19 @@ def install(nbt, log, root='', force=False):
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
-    # "Restart system" used nbt_reset and the car's gateway address until 2026-11-29 (now shutdown -S reboot)
-    nbt.run("rm -f '%s/nbt_reset' '%s/gateway'" % (root + RT_DIR, root + RT_DIR), check=False)
+    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
+        # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
+        gateway_file = RT_DIR + '/gateway'
+        if gateway:
+            nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
+            log(tr('gateway_stored') % gateway)
+        elif nbt.run("test -s '%s'" % gateway_file, check=False)[0] != 0:
+            gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
+            if gateway:
+                nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
+                log(tr('gateway_found') % gateway)
+            else:
+                log(tr('gateway_missing'))
     nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
@@ -330,24 +392,40 @@ def save_logs(nbt, log, target_zip, root=''):
 
 
 def reboot(nbt, log):
-    """Reboot the head unit with QNX's shutdown (an orderly shutdown, then the reboot). The SSH connection ends with
-    it, so a closed channel counts as done; an exit code (shutdown not found, refused) as failure."""
+    """Reboot the head unit as the page's "Restart system" does: nbt_reset (UDS 11 01 through the car's gateway, the
+    address from the package's gateway file). QNX's "shutdown -S reboot" crashed the HMI instead (car 2026-11-30).
+    The SSH connection ends with the reboot, so a closed channel counts as done; an exit code as failure (127 no
+    nbt_reset, 1 gateway not reachable, 2 reset refused, 3 no answer)."""
     log(tr('rebooting'))
     transport = nbt.client.get_transport()
     channel = transport.open_session(timeout=20)
-    channel.exec_command('shutdown -S reboot')
+    channel.exec_command("R='%s'; test -x $R/nbt_reset || exit 127; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib "
+                         "$R/nbt_reset `cat $R/gateway 2>/dev/null`" % RT_DIR)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if channel.exit_status_ready():
             code = channel.recv_exit_status()
             if code != 0:
                 err = channel.recv_stderr(65536) if channel.recv_stderr_ready() else b''
-                raise InstallError('shutdown -S reboot failed (%d): %s' % (code, err.decode('utf-8', 'replace')))
+                out = channel.recv(65536) if channel.recv_ready() else b''
+                raise InstallError('nbt_reset failed (%d): %s' % (code, (out + err).decode('utf-8', 'replace')))
             break
         if channel.closed or not transport.is_active():
             break
         time.sleep(0.1)
     log(tr('rebooted'))
+
+
+def checked_gateway(text):
+    """The gateway field as an IPv4 address, '' if empty; InstallError if it is something else (it goes into a file
+    the head unit's page passes to a program)."""
+    text = text.strip()
+    if not text:
+        return ''
+    try:
+        return str(ipaddress.IPv4Address(text))
+    except ValueError:
+        raise InstallError(tr('gateway_bad') % text)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -361,7 +439,7 @@ def run_cli(args):
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
         elif args.cli == 'install':
-            install(nbt, print, args.root, force=args.force)
+            install(nbt, print, args.root, force=args.force, gateway=checked_gateway(args.gateway))
         elif args.cli == 'reboot':
             reboot(nbt, print)
         else:
@@ -387,6 +465,10 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
+    # the car's gateway for the page's "Restart system": empty = the installer searches while installing
+    ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
+    fields['gateway'] = tk.StringVar(value=args.gateway)
+    ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
     buttons = ttk.Frame(frame)
     buttons.grid(row=6, column=0, columnspan=4, sticky='w', pady=10)
     output = scrolledtext.ScrolledText(frame, height=16, state='disabled', font=('Courier', 9))
@@ -406,6 +488,9 @@ def run_gui(args):
                 for widget in widgets:
                     widget.configure(state='normal')
                 continue
+            if item.startswith('\0gateway '):
+                fields['gateway'].set(item.split(' ', 1)[1])
+                continue
             output.configure(state='normal')
             output.insert('end', item + '\n')
             output.see('end')
@@ -422,6 +507,11 @@ def run_gui(args):
             messagebox.showerror(tr('error'), 'Port?')
             return
         host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
+        try:
+            gateway = checked_gateway(fields['gateway'].get())
+        except InstallError as exc:
+            messagebox.showerror(tr('error'), str(exc))
+            return
         for widget in widgets:
             widget.configure(state='disabled')
         log('--- ' + time.strftime('%H:%M:%S') + ' ' + tr('busy'))
@@ -433,9 +523,7 @@ def run_gui(args):
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
                 elif action == 'install':
-                    install(nbt, log, args.root)
-                elif action == 'reboot':
-                    reboot(nbt, log)
+                    install(nbt, log, args.root, gateway=gateway)
                 else:
                     uninstall(nbt, log, args.root)
             except InstallError as exc:
@@ -449,13 +537,30 @@ def run_gui(args):
 
         threading.Thread(target=work, daemon=True).start()
 
+    def do_search():
+        host = fields['host'].get().strip()
+        for widget in widgets:
+            widget.configure(state='disabled')
+        log(tr('gateway_searching'))
+
+        def work():
+            found = find_gateway(host)
+            if found:
+                messages.put('\0gateway ' + found)
+                log(tr('gateway_search_found') % found)
+            else:
+                log(tr('gateway_search_none'))
+            messages.put('\0done')
+
+        threading.Thread(target=work, daemon=True).start()
+
+    search = ttk.Button(frame, text=tr('gateway_search'), command=do_search)
+    search.grid(row=5, column=2, sticky='w', padx=(8, 0), pady=2)
+    widgets.append(search)
+
     def do_uninstall():
         if messagebox.askyesno(APP_NAME, tr('confirm_uninstall')):
             start('uninstall')
-
-    def do_reboot():
-        if messagebox.askyesno(APP_NAME, tr('confirm_reboot')):
-            start('reboot')
 
     def do_logs():
         target = filedialog.asksaveasfilename(defaultextension='.zip',
@@ -464,7 +569,7 @@ def run_gui(args):
             start('logs', target)
 
     for column, (key, command) in enumerate([('install', lambda: start('install')), ('uninstall', do_uninstall),
-                                             ('logs', do_logs), ('reboot', do_reboot)]):
+                                             ('logs', do_logs)]):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
@@ -487,6 +592,8 @@ def main():
     parser.add_argument('--user', default='root')
     parser.add_argument('--output', help='logs: target zip file')
     parser.add_argument('--force', action='store_true', help='install: write every file, also the unchanged ones')
+    parser.add_argument('--gateway', default='', help='install: IP address of the car\'s gateway for "Restart system" '
+                                                      '(default: searched)')
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
     parser.add_argument('--root', default='', help=argparse.SUPPRESS)

@@ -171,7 +171,7 @@ python scripts\build_all.py --install
 
 It logs in to the head unit first (root, the password from `local\password.txt`), so a wrong password or a missing
 cable stops it before the build; then it builds, makes the payload, installs it as the installer does (files with the
-same content are not written again) and reboots the head unit with `shutdown -S reboot`. It needs paramiko 3.x
+same content are not written again) and reboots the head unit with `nbt_reset` (UDS 11 01 through the gateway). It needs paramiko 3.x
 (`pip install "paramiko>=3.4,<4"`). `--car <ip>`: another head unit address (default `169.254.199.99`); `--force`:
 write every file, also the unchanged ones.
 

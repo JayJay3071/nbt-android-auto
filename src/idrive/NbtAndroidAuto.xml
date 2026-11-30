@@ -41,7 +41,7 @@
       </combinedAction>
       <raAction id="731"/>
       <raAction id="732"/>
-      <!-- "Reboot": page 33 asks, its button leads to the inert page 34, whose focus runs "shutdown -S reboot" -->
+      <!-- "Reboot": page 33 asks, its button leads to the inert page 34, whose focus runs nbt_reset -->
       <hmiAction id="80" target="33"/>
       <hmiAction id="81" target="34"/>
     </actions>

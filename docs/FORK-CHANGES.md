@@ -21,7 +21,7 @@ The plugin starts with iDrive, can bring Android Auto to the front from anywhere
 | Change | What it does |
 | --- | --- |
 | Menu | Picture mode buttons renamed "Split screen" / "Full width", hint lines removed; mode change works right after boot |
-| Restart system | On the Android Auto page: reboots the head unit with `shutdown -S reboot` (until 2026-11-29 `nbt_reset`, UDS 11 01 through the car's gateway, which needed the gateway's address); the separate NbtReboot plugin is gone. From a laptop: `nbt_aa_installer.py --cli reboot`, or `build_all.py --install` after installing; `scripts/nbt_reset.py` (UDS through the gateway, no login) stays as a reference |
+| Restart system | On the Android Auto page: reboots the head unit with `nbt_reset` (UDS 11 01 through the gateway); the separate NbtReboot plugin is gone. From a laptop: `scripts/nbt_reset.py`, or `nbt_aa_installer.py --cli reboot` / `build_all.py --install` (the same `nbt_reset` on the head unit). `shutdown -S reboot` (2026-11-29) crashed the HMI instead of rebooting (car 2026-11-30), so this is back |
 | Start at boot | Replaced by "Connect automatically" (2026-11-27, file `gate-on` when unticked): ticked, the phone is taken when plugged in and the first session of a boot comes to the front |
 | App opened at boot | With the TerminalUI hold page in the app, iDrive takes our focus events only once one of our pages has been opened since the HMI start (2026-11-28: start at boot and long BACK did nothing after a boot; fine with the hold page a plain page). Until then a show request first performs actionEvent 785 on a combinedAction (raAction 728 + hmiAction to page 10, as if the entry had been chosen; HmiMain3D refuses an actionEvent on a plain hmiAction), then holds from page 10 as usual |
 | Service start | The Android Auto service starts at once, no 15 s delay; no HMI gate (opt-in file `gate-on`) |
@@ -151,11 +151,10 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 
 ## Build, tools
 
-- `build_all.py` also builds the test tool `nbt_key`, applies the new core patch, and deletes the VM build folder after
-  fetching; the installer creates every target folder first. It removes the old `nbt_reset` and `gateway` files.
+- `build_all.py` also builds `nbt_reset` and the test tool `nbt_key`, applies the new core patch, and deletes the VM
+  build folder after fetching. The payload ships `nbt_reset`; the installer creates every target folder first.
 - `nbt_key`: `--watch`, `back`, `source`, `cm <fkt> <op> <bytes>` (see [WORKFLOW.md](WORKFLOW.md)).
-- `scripts/nbt_reset.py`: reboot the head unit from a laptop over ENET (UDS 11 01 through the gateway), kept as a
-  reference.
+- `scripts/nbt_reset.py`: reboot the head unit from a laptop over ENET (UDS 11 01 through the gateway, no login).
 - `build_all.py` compiles with the QNX SDP 6.5.0 Windows toolchain in `local/QNX650` (`scripts/build_qnx.py`; no QNX
   VM any more, CI on a Windows runner); `--install` installs and reboots the car.
 
@@ -185,7 +184,7 @@ Multimedia -> **CarPlay / Android Auto** always opens the menu (the page titles 
 | Advanced > Use large info overlay | `decoder.panelsize` = `full` | unticked | nbt_decoder, every second |
 | Advanced > Restore audio source | `restore-source-off` when unticked | ticked | nbt_knob: when a session ends while Android Auto's / CarPlay's source still plays, the source the session started on comes back (radio, Bluetooth, AUX, ...; none: Android Auto's source is removed). A drop of less than 5 s is the same session |
 | Advanced > Debug interaction | `decoder.debuginteraction` | unticked | nbt_decoder (every second): the picture stays hidden (session, sound, input go on), to watch what iDrive does on our pages |
-| Advanced > Reboot | - | - | `shutdown -S reboot` |
+| Advanced > Reboot | - | - | nbt_reset |
 | Settings > Reset | removes all of the above (and the older `anamorph`, `center800`, `classic`, `decoder.hw`, `start-at-boot.off`) | - | - |
 
 Checkboxes are raActions with raBoolModels (`PluginApp::addHandler(action, delegate)`, libAppFramework); not yet tried
