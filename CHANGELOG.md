@@ -5,8 +5,8 @@ Versions are named after the build date of the installer payload.
 ## Unreleased
 
 From the developer of a second car (2014 F07, original NBT, **M cluster**, UK units). **Car-tested there:** the HUD
-wake route and the HUD drawing (arrow, texts), and reading fault codes without an adapter. **Installed on that car, not
-confirmed after a drive yet:** the distance number, the longer street names and the boot wait. **Not car-tested:** the
+wake route and the HUD drawing (arrow, texts, distance with unit), and reading fault codes without an adapter. **Installed on that car, not
+confirmed after a drive yet:** the longer street names and the boot wait. **Not car-tested:** the
 installer's new checkbox in the window (its logic is tested against a simulated head unit,
 `scripts/test_installer_carpanel.py`) and installing the Car Panel through it. Builds: `nbt_native_service`, `nbt_knob`,
 `nbt_cluster`, `nbt_dtc` and both plugins compile with an open QNX 6.5 cross toolchain; the QNX SDP VM build
