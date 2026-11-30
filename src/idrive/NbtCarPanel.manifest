@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Same layout as NbtAndroidAuto.manifest; own Etch connector id (Android Auto 211, stock SecurityMenu 200). -->
+<plugin>
+  <name>NbtCarPanel</name>
+  <type>App</type>
+  <file>{pluginDir}/libNbtCarPanel.so</file>
+  <config>
+    <autoStart>yes</autoStart>
+    <dependencies>
+      <pluginAppConnector>
+        <type>Etch</type>
+        <id>213</id>
+        <asyncCallbacks>yes</asyncCallbacks>
+      </pluginAppConnector>
+    </dependencies>
+    <parameters>
+      <DescFile>{pluginDir}/NbtCarPanel.xml</DescFile>
+      <TextDBFile>{pluginDir}/NbtCarPanel_ALL_Texts.zip</TextDBFile>
+      <ImageDBFile>{pluginDir}/NbtCarPanel_ALL_Images.zip</ImageDBFile>
+    </parameters>
+  </config>
+</plugin>
