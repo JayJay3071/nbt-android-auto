@@ -825,7 +825,7 @@ bool resolveLayout(char* how, size_t n) {
     if (f) {
         const bool got = fscanf(f, "%x %x %x %x %x %x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6;
         fclose(f);
-        if (got) { textProbe(&v[2], 3); }
+        if (got) { v[2] = v[1] + 8; v[3] = v[1] + 9; v[4] = v[1] + 12; textProbe(&v[2], 3); }   // texts from the picture, as below
         if (got && g_ans[kAnsText][v[2] & 63] == 0xD && g_ans[kAnsText][v[3] & 63] == 0xD && g_ans[kAnsText][v[4] & 63] == 0xD) {
             useHud(v[0], v[1], v[2], v[3], v[4], v[5], "saved");
             snprintf(how, n, "HUD %02X/%02X texts %02X %02X %02X (saved)", v[1], v[1] + 1, v[2], v[3], v[4]);
@@ -852,15 +852,13 @@ bool resolveLayout(char* how, size_t n) {
     snprintf(how, n, "HUD %02X/%02X texts %02X %02X %02X bar %02X (probed)", t0 - 8, t0 - 7, t0, t0 + 1, t0 + 4, t0 + 7);
     return true;
 }
-// iDrive's own route drew: take its handles (texts in handle order)
+// iDrive's own route drew: take its panel and picture; the texts sit 8, 9 and 12 above the picture, as in the probe
+// (car 2026-11-30: iDrive's own text writes went to 0E 0F 11, taking those hid the distance)
 void adoptLearned() {
     const Learned L = g_learn;
-    if (!L.panel || !L.picA || L.nText < 3) return;
-    unsigned t[3] = { L.text[0], L.text[1], L.text[2] };
-    for (int i = 0; i < 2; ++i) for (int j = 0; j < 2 - i; ++j) if (t[j] > t[j + 1]) { unsigned x = t[j]; t[j] = t[j + 1]; t[j + 1] = x; }
-    // useHud() replaces the distance / unit fields, so only these say whether the layout is new
-    if (g_hud && kArea == L.panel && kDraw == L.picA && kStreet == t[0]) return;
-    useHud(L.panel, L.picA, t[0], t[1], t[2], L.bar ? L.bar : kBar, "learned from iDrive");
+    if (!L.panel || !L.picA || L.picA + 12 >= 0x30) return;
+    if (g_hud && kArea == L.panel && kDraw == L.picA) return;
+    useHud(L.panel, L.picA, L.picA + 8, L.picA + 9, L.picA + 12, L.bar ? L.bar : kBar, "learned from iDrive");
 }
 
 // HUD wake (car 2026-11-29): after a boot the HUD handles only exist once an iDrive route ran. Start one on the nav unit
