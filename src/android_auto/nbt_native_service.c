@@ -924,12 +924,20 @@ int main(int argc, char** argv)
     }
 
     /* Decoder mode right after boot (valinet's car, 2026-11-18, DECODER.md in his fork): a picture shown before iDrive is
-     * up (it logs "MARKER HMIReady" at ~26 s; safe from about 34-40 s) stalls for good, every upload then waits its
-     * full timeout. So the phone is not touched before 40 s of uptime and that marker; at 60 s it goes on anyway. */
-    while (dmode && !stopping && ms() < 60000 &&
-           (ms() < 40000 || system("sloginfo 2>/dev/null | grep -q 'MARKER HMIReady'") != 0)) {
+     * up (it logs "MARKER HMIReady" at ~26 s) stalls for good, every upload then waits its full timeout.
+     * Car 2026-11-26 (boots 20-24): sessions started at ~38 s, after HMIReady, still stalled for good at ~53 s and the
+     * phone dropped off USB at ~58 s, at the end of iDrive's start-up ("STRT_MP: OPERATING STATE REACHED::Normal", 40 s in
+     * a quicker boot); sessions started after that ran fine. So the phone is not touched before that line, plus 2 s;
+     * at 90 s it goes on anyway. */
+    while (dmode && !stopping && ms() < 90000 &&
+           (ms() < 40000 || system("sloginfo 2>/dev/null | grep -q 'OPERATING STATE REACHED::Normal'") != 0)) {
         report("waiting_for_hmi", session);
         usleep(500000);
+    }
+    if (dmode && !stopping && ms() < 90000) {
+        const long long until = ms() + 2000;
+        while (!stopping && ms() < until)
+            usleep(100000);
     }
 
     /* ---- one Android Auto session per loop pass ---- */
