@@ -2196,7 +2196,7 @@ int main(int argc, char** argv)
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
     if (g_opt.panel)
         say("nbt_decoder --panel: the trip computer box");
-    if (g_opt.dummy)
+    else if (g_opt.dummy)
         say("nbt_decoder --dummy: the placeholder stream");
     else
         say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
