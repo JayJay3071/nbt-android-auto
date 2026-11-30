@@ -295,6 +295,21 @@ void nav_status(uint16_t id, const uint8_t* b, size_t len, void*)
             g_nav.dist_text = pb_str(d, n, 2);
             if (pb_int(d, n, 3, &x))
                 g_nav.unit = (int)x;
+            // car 2026-11-30: the phone's text here is "0" at any distance: build it from the meters and the unit
+            if (g_nav.dist_m > 0) {
+                const double m = (double)g_nav.dist_m;
+                char t[32];
+                switch (g_nav.unit) {
+                case 2: snprintf(t, sizeof(t), "%.0f", m / 1000.0); break;
+                case 3: snprintf(t, sizeof(t), "%.1f", m / 1000.0); break;
+                case 4: snprintf(t, sizeof(t), "%.0f", m / 1609.344); break;
+                case 5: snprintf(t, sizeof(t), "%.1f", m / 1609.344); break;
+                case 6: snprintf(t, sizeof(t), "%.0f", m * 3.28084); break;
+                case 7: snprintf(t, sizeof(t), "%.0f", m * 1.09361); break;
+                default: snprintf(t, sizeof(t), "%.0f", m); break;
+                }
+                g_nav.dist_text = t;
+            }
         }
     } else if (id == kNextTurnEvent) {
         // old event numbers -> maneuver type for a left / right turn: {event, type if left, type if right}
