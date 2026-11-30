@@ -22,6 +22,7 @@ def plugin():
     strong = set(CONTRACT["libc_imports"])
     for symbols in CONTRACT["stubs"].values():
         strong.update(symbols)
+    strong -= set(CONTRACT.get("carpanel_only", []))
     imports = [{"name": name, "binding": "GLOBAL", "visibility": "DEFAULT",
                 "type": "OBJECT" if name == "environ" else "FUNC"} for name in sorted(strong)]
     imports += [{"name": name, "binding": "WEAK", "visibility": "DEFAULT", "type": "NOTYPE"}

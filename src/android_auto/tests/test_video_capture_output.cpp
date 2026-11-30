@@ -14,9 +14,16 @@ void onAudio(uint8_t, const uint8_t*, size_t) { abort(); }
 void onState(uint8_t, bool, uint32_t, uint32_t) { abort(); }
 void setVolume(int) { abort(); }
 } }
+namespace nbt { namespace mic {
+bool start(AASession&) { abort(); }
+void stop() { abort(); }
+} }
 
 namespace {
 
+// access unit delimiter the writer puts after each frame (nbt_decoder shows the picture at once)
+#define kAud 0, 0, 0, 1, 0x09, 0xf0
+const uint8_t kAudBytes[] = {kAud};
 const uint8_t kConfig[] = {0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0, 0, 0, 1, 0x68, 0xab};
 const uint8_t kFrame[] = {0, 0, 0, 1, 0x41, 0xaa};
 
@@ -102,7 +109,8 @@ void test_padded_queue_budget()
     Capture c;
     c.live = true;
     const size_t large = 2 * 1024 * 1024;
-    const size_t tail = kLiveBudget - large - 12;
+    const size_t aud = sizeof(kAudBytes);   // queued after each frame, not counted against the budget check
+    const size_t tail = kLiveBudget - large - 12 - 2 * aud;
     std::vector<uint8_t> frame(large, 0xaa);
     memcpy(frame.data(), kFrame, sizeof(kFrame));
     feed_video(frame.data(), large, 1, &c);
@@ -110,13 +118,13 @@ void test_padded_queue_budget()
 
     // Twelve bytes remain: a six-byte frame fits only without its 24-byte padded size.
     feed_video(kFrame, sizeof(kFrame), 3, &c);
-    require(c.queue.bytes == large + tail && c.queue.dropping && c.queue.dropped == 1,
+    require(c.queue.bytes == large + tail + 2 * aud && c.queue.dropping && c.queue.dropped == 1,
             "drop dependent frame that only fits before padding");
 
     const uint8_t idr[] = {0, 0, 0, 1, 0x65, 0xaa};
     feed_video(idr, sizeof(idr), 4, &c);
     require(!c.queue.dropping && c.queue.dropped == 2 && c.queue.items.size() == 2 &&
-            c.queue.bytes == tail + 24 && c.queue.items.back()[4] == 0x65,
+            c.queue.bytes == tail + 24 + 2 * aud && c.queue.items.back()[4] == 0x65,
             "evict enough backlog to queue the padded keyframe within budget");
 }
 
@@ -131,7 +139,7 @@ void test_live_stream()
 
     const uint8_t padded_frame[] = {
         0, 0, 0, 1, 0x41, 0xaa, 0, 0, 0, 1, 0x0c,
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, kAud
     };
     std::vector<uint8_t> expected(kConfig, kConfig + sizeof(kConfig));
     expected.insert(expected.end(), padded_frame, padded_frame + sizeof(padded_frame));
@@ -152,6 +160,7 @@ void test_live_recovery()
     feed_video(frame.data(), frame.size(), 4, &c);
     require(c.frames == 4 && c.bytes == 3 * frame.size() + sizeof(kFrame),
             "live source count includes frames dropped by the queue");
+    frame.insert(frame.end(), kAudBytes, kAudBytes + sizeof(kAudBytes));
     expect_live_output(c, frame);
 }
 
@@ -216,7 +225,7 @@ void test_fifo_reconnect()
     expect_bytes(reader_fd, kConfig, sizeof(kConfig));
     const uint8_t padded_idr[] = {
         0, 0, 0, 1, 0x65, 0xaa, 0, 0, 0, 1, 0x0c,
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x80, kAud
     };
     expect_bytes(reader_fd, padded_idr, sizeof(padded_idr));
     pthread_mutex_lock(&c.queue.m);
