@@ -165,6 +165,8 @@ fi
       # the plugin log (what iDrive did with the controller) only when it has grown
       cmp -s /fs/ram3/nbt-aa-plugin.log $L/nbt-aa-plugin.log || cp /fs/ram3/nbt-aa-plugin.log $L/ 2>/dev/null
       cp /fs/ram3/nbt-aa-boot.log $R/sound.log $L/ 2>/dev/null
+      # Car Panel (optional): its log, the last fault code read and what the car sends for the sensors
+      cp /fs/ram3/nbt-carpanel.log /fs/ram3/nbt-dtc.txt /fs/ram3/nbt-car-sensors.log $L/ 2>/dev/null
       for k in decoder hwvideo; do
         f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
         if test -n "$f"; then cp $f $L/$k-last.log; fi

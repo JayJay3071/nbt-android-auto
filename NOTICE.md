@@ -89,6 +89,8 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 <https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>, licensed under the PolyForm Noncommercial License 1.0.0:
 
 - `src/android_auto/knob/ref/` (MOST/DSI client, CCS controller decoding)
+- the car sensor observer in `src/android_auto/knob/nbt_knob.cpp` (`namespace car`): its decoders and message layouts
+  follow NBT-AAD's `car/vehicle.hpp` and `car/gps.hpp`; that block stays under the PolyForm Noncommercial License 1.0.0
 - `src/android_auto/aa_cryptor.hpp`, `src/android_auto/aa_cryptor_mbedtls.cpp`
 - `src/android_auto/accessory_window.c`, `src/android_auto/oneplus_aoa.c`, `src/android_auto/tls_usb_probe.cpp`
 - the Android Auto protocol core (`aa_session`, `sdr_builder`, `audio_acks`, `crash_handler`), which is built from the
@@ -112,6 +114,7 @@ the PolyForm Noncommercial License 1.0.0 and agreed on 2026-11-25 that they are 
 Noncommercial License 1.0.0 in version 2026.11.24.2:
 
 - `src/android_auto/nbt_native_service.c`
+- `src/android_auto/knob/nbt_knob.cpp` (the trip computer reader, `namespace trip`)
 - `src/idrive/aa_entry_plugin.cpp`, `src/idrive/NbtAndroidAuto.xml`, `src/idrive/make_aa_entry_resources.py`,
   `src/idrive/reboot/README.md`
 - `scripts/nbt-aa-boot.sh`, `scripts/build-qnx.sh`, `scripts/build_all.py`
