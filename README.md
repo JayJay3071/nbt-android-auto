@@ -22,6 +22,9 @@ No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
   Auto forward and, when already open, switches to its audio or toggles playback.
 - **Audio:** USB audio uses the `f6` source by default. Navigation prompts and Assistant answers play over the radio,
   which carries on afterwards. A call in iDrive pauses the phone's music and resumes it afterwards.
+  JayJay3071's alternative (optional build, see [installer/README.md](installer/README.md)): the music as an Apple
+  entry "Android Auto" under Multimedia with title, cover and skip keys ("iPod over Bluetooth", phone on USB and
+  Bluetooth).
 - **Car microphone:** Google Assistant hears the car's microphones (`NBT_MIC=0` turns it off). Long press of the
   steering-wheel voice button starts the Assistant; a short press stays with BMW voice control.
 - **Navigation:** a compatible 6WB cluster can show Google Maps guidance, including arrows, distance and street names.
@@ -62,9 +65,16 @@ next session to fall back to Bluetooth. Software volume on `f6` may be attenuate
 Stock NBT does not accept SSH logins. The developer used FeatureInstaller to unlock it; this can take several attempts
 and may report an error even when it succeeds. Check with `ssh root@169.254.199.99`. The default root password is
 `ts&SK412`.
+Another way that worked for a community member: the
+[Enable SSH guide on Bimmerfest](https://www.bimmerfest.com/threads/enable-ssh.1495527/).
 
 Alternatively, follow the [serial-port SSH guide](docs/SSH-ACCESS-SERIAL.md). Unlocking SSH changes the head unit's
 configuration and is at your own risk.
+
+If you type commands on the head unit yourself: do not run `/sbin/shutdown` there. On one car it left the head unit
+unable to start until the car battery was disconnected. To restart the head unit, use *Restart NBT* on the page or in the installer (see
+[src/idrive/reboot/README.md](src/idrive/reboot/README.md)). The installer and this project's programs never run that
+command.
 
 ## Install
 
@@ -158,14 +168,45 @@ Technical notes: [video](docs/HW-VIDEO-PATH.md), [decoder](docs/DECODER.md), [Ca
 ## Credits and license
 
 This fork brings together the original [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto)
-and the [valinet](https://github.com/valinet/nbt-android-auto) and
-[adityadroid](https://github.com/adityadroid/nbt-android-auto) forks. Parts of the Android Auto core and controller
-code come from [NBT-AAD](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto) by nanaisu. The CarPlay USB route follows
-[xcertplay](https://github.com/shilapi/xcertplay).
+(merged up to its 2026.11.28 installer) and the [mbalous](https://github.com/mbalous/nbt-android-auto),
+[valinet](https://github.com/valinet/nbt-android-auto) and [adityadroid](https://github.com/adityadroid/nbt-android-auto)
+forks. The CarPlay USB route follows [xcertplay](https://github.com/shilapi/xcertplay).
 
-Licensed under [PolyForm Noncommercial 1.0.0](LICENSE): noncommercial use only. CarPlay (`nbt_carplay`), the decoder
-(`nbt_decoder`) and the other files listed in [NOTICE.md](NOTICE.md#gplv3-parts) are licensed under the
-[GNU GPL version 3](LICENSE-GPL-3.0.txt). Third-party notices are in [NOTICE.md](NOTICE.md).
+### Credits
+
+- **Valentin Radu** ([valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto)) wrote most of what is
+  new since 2026.11.24.2:
+  - `nbt_decoder`: the picture through the head unit's NVIDIA video interface, the sharp full-width mode and decoding
+    by the car's own H.264 decoder;
+  - `nbt_carplay`: wired CarPlay through the NBT's own USB port and Apple chip, with Siri, calls and the car's
+    microphone;
+  - `nbt_reset`: the restart of the head unit from the page;
+  - how the service keeps the decoder running, the page's buttons, and findings this project uses: iDrive performs
+    each focus event only about ten times per start, every id in a page file has to be unique, and a longer wait on
+    USB reads.
+
+  He also gave this project the permission to ship his programs in its releases. Thank you, Valentin!
+- **NBT-AAD** by nanaisu and its contributors
+  ([Sq00ky/Supra-iDrive6-Android-Auto](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)): the Android Auto
+  protocol core and the controller code come from there. Without NBT-AAD this project would not exist. Thank you!
+- Everyone who tests, reports and explains things in the issues.
+
+### License
+
+- **The code written for this project** is licensed under the [GNU General Public License version 3](LICENSE-GPL-3.0.txt)
+  (`GPL-3.0-only`), with a permission to combine it with NBT-AAD and the head unit's libraries.
+- **Valentin Radu's programs** (`nbt_decoder`, `nbt_carplay`, `nbt_reset`) are GPL-3.0-only as well.
+- **The NBT-AAD parts** are under the
+  [PolyForm Noncommercial License 1.0.0](LICENSE-PolyForm-Noncommercial-1.0.0.md).
+- **Releases (installer and payload)** contain NBT-AAD code and are distributed under the PolyForm Noncommercial
+  License: free for private and other noncommercial use, **no commercial use** (for example selling it or selling it
+  pre-installed). Valentin Radu's programs are in them under his
+  [permission for binary releases](PERMISSION-valinet-binary-releases.txt).
+
+Which file is under which license, and the third-party notices: [NOTICE.md](NOTICE.md), overview in
+[LICENSE.md](LICENSE.md).
+
+Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
 
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 

@@ -185,24 +185,22 @@ Without the assembly the car decoded a picture in ~10 ms, with it ~7 ms.
 
 ## Car results (2026-11-19, 800x480)
 
-| | 30 fps | 60 fps |
-|---|---|---|
-| Decode | ~7 ms (~10 ms while driving with the map moving) | ~7 ms |
-| Upload (`VideoFrame`) | ~13 ms | ~14-15 ms |
-| Replaced before upload | 43 of 133,410 pictures in 75 min | 18 of 1,920 in a minute of scrolling |
-| CPU (`aps show -v`, 10 s) | | total ~58 %, partition `interaction` ~39 % (budget 33 %) |
+In the runtime folder `/fs/ram3/nbt-aa-native` (RAM): `nbt_decoder.log` (statistics every 5 s), `decoder.notes` (what
+the service did with the decoder), `decoder.kind` (the kind of phone that has the picture in this start),
+`decoder.hwfail` (the car's decoder gave up, CPU until the next start). The last lines of both logs are copied to the
+persistent `logs/` and `journal/` folders once a minute and come with the installer's **Save diagnostic logs**.
 
-## Log
+## Building
 
-`/fs/ram3/nbt-aa-native/nbt_decoder-<session>.log` (RAM, the session it was started in). Every 5 s, for that interval:
+`scripts/build_all.py` builds `nbt_decoder` with the other programs. It needs an FFmpeg checkout at tag `n2.8.22`
+(cloned into `.local/` by `scripts/ffmpeg_qnx.py`, H.264 decoder only) and yasm 1.3.0 for the assembly files; without
+them `nbt_decoder` is skipped and the rest is built. Details are in the header of `scripts/ffmpeg_qnx.py`.
 
 ```
 stats 5.0 s: 150 decoded (30.0/s), 149 shown (0 repeats), 1 replaced, 0 while hidden, 0 errors; decode 6.8 ms (max 14.1), upload 12.9 ms (max 21.0)
 ```
 
-```
-%CAR% "grep stats /fs/ram3/nbt-aa-native/nbt_decoder-*.log"
-```
+## Not taken from the fork
 
 ```
 %CAR% "grep -e video: -e window: -e input: -e decoder: /fs/ram3/nbt-aa-native/nbt_decoder-*.log"
@@ -257,3 +255,13 @@ A box at x 875, y 96, 384x167 with a "Trip computer" title line (20 px from the 
   page 1, page 2 (`/fs/ram3/nbt-aa-panel-page2`), off, page 1 again; each session starts on page 1; a page change is
   drawn and uploaded at once (not waiting for the once-a-second update). Trip only / Car only: one page, no dots, long
   NAV shows / hides it.
+
+## From JayJay3071's line (merged 2026-11-30)
+
+- **Placeholder stream:** on JayJay3071's car (F07, no rear camera) the first video stream of a boot becomes the window
+  server's "driving stream" and never shows. `nbt_decoder` therefore starts a second process (`--dummy`) that creates
+  a small hidden stream first. Off: `dummy.off` in the package folder. Not yet tried on the car line's test car.
+- **One kind of phone per start of the head unit:** an iPhone after an Android phone (or the other way round) in the
+  same start ended the car's decoder and then the head unit on his car. `native_service` remembers which kind had the
+  picture (`decoder.kind`) and refuses the other one until the head unit was restarted; the page then shows
+  "Restart the NBT first".

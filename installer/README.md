@@ -59,6 +59,16 @@ quickly opens the side panel.
 **Car Panel (optional):** tick **Car Panel** (CLI: `--carpanel`) to also install the Car Panel entry
 ([docs/CARPANEL.md](../docs/CARPANEL.md)); without the tick, a Car Panel installed earlier is removed.
 
+**Restart NBT** (CLI: `--cli restart`) restarts the head unit with `nbt_reset` from the package (the head unit's own
+diagnostic port, no gateway address needed). The installer also logs the NBT's software version and its clock: a clock
+at 1 January 2000 makes Android Auto's TLS fail, set the date in iDrive first.
+
+**JayJay3071's sound path (optional build):** a payload with `nbt_a2i_play` (`scripts/build_open.py --programs
+nbt_a2i_play`) plays the media sound through `audio.fifo` instead of the session's own output. Adding `nbt_aa_wms`,
+`nbt_ipod_tap` and `nbt_aa_ipod` (QNX SDP VM build only, `scripts/build-qnx.sh`) shows Android Auto under Multimedia as
+Apple device "Android Auto" with title, cover and skip keys (phone on USB and Bluetooth). Off: `iap.off` in the
+package folder. Without those programs the session's own sound path stays.
+
 **Uninstall** removes exactly the installed folders. **Save diagnostic logs** downloads the logs as a ZIP, for
 example to attach to a bug report.
 

@@ -12,12 +12,15 @@
  * sequence, acknowledgement, session, header checksum, payload, payload checksum. Session 10 carries the control
  * messages: 40 40, length, id, parameters (length, id, data; groups nest).
  */
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "cp.h"
 #include "cp_lockdown.h"
 
-enum { CONTROL = 10 };
+enum { CONTROL = 10, FILES = 12 };   /* the sessions named in the SYN (iap2_run) */
 
 static struct {
     struct stream* s;
@@ -150,8 +153,9 @@ static int send_identification(void)
 {
     static const unsigned short sent[] = {0x5000, 0x5002, 0x5200, 0x5203, 0xae00, 0xae02, 0x4157, 0x4159,
                                           0x4154, 0x4156, 0xae03, 0x4301, 0x6800, 0x6802, 0x6803};
+    /* 5204 = lanes; accepted with the display's lane limits by iOS 27 on the car, 2026-11-25 */
     static const unsigned short taken[] = {0xea00, 0xea01, 0x5001, 0x5201, 0x5202, 0xae01, 0x4158, 0x4155, 0x4300,
-                                           0x6801};
+                                           0x6801, 0x5204};
     unsigned char b[2048], g[256];
     unsigned at = 0, gn;
     at = prm_str(b, at, 0, "BMW NBT");
@@ -180,6 +184,18 @@ static int send_identification(void)
     gn = prm_str(g, gn, 1, "Media Playback Remote");
     gn = prm_u8(g, gn, 2, 1);
     at = prm(b, at, 18, g, gn);
+    {   /* a route guidance display: without one the iPhone sends no 5201 / 5202 (car 2026-11-24, iOS 27) */
+        gn = prm_u16(g, 0, 0, 1);
+        gn = prm_str(g, gn, 1, "Instrument Cluster");
+        gn = prm_u16(g, gn, 2, 64);
+        gn = prm_u16(g, gn, 3, 64);
+        gn = prm_u16(g, gn, 4, 64);
+        gn = prm_u16(g, gn, 5, 64);
+        gn = prm_u16(g, gn, 6, 8);
+        gn = prm_u16(g, gn, 7, 64);   /* lane guidance: description length, storage */
+        gn = prm_u16(g, gn, 8, 8);
+        at = prm(b, at, 30, g, gn);
+    }
     return csm_send(0x1d01, b, at);
 }
 
@@ -208,7 +224,8 @@ static void start_control(void)
     gn = prm(g, gn, 7, 0, 0);
     at = prm(b, at, 1, g, gn);
     csm_send(0x5000, b, at);
-    csm_send(0x5200, b, 0);
+    at = prm_u16(b, 0, 0, 1);   /* route guidance for the display named in the identification */
+    csm_send(0x5200, b, at);
     at = prm(b, 0, 4, 0, 0);
     at = prm(b, at, 5, 0, 0);
     at = prm(b, at, 6, 0, 0);
@@ -249,15 +266,304 @@ static void carplay_start(void)
     cp_reached(STOP_IAP2);
 }
 
+/* What the iPhone plays, in the file this project's displays read (the iPod entry of nbt_ipod_tap / nbt_aa_ipod, which
+ * only counts as playing with state=2 there; the instrument cluster; nbt_knob's skip keys): the same media.state as
+ * oneplus_native writes for Android Auto (state 1 stopped, 2 playing, 3 paused; seconds). An update carries only what
+ * changed, so the values are kept here. The cover (media.cover, "cover" = its size) comes as a file transfer, below. */
+#define MEDIA_STATE "/fs/ram3/nbt-aa-native/media.state"
+#define MEDIA_COVER "/fs/ram3/nbt-aa-native/media.cover"
+static struct {
+    unsigned seq, track, state, cover;
+    long long position, duration;
+    char source[64], title[204], artist[204], album[204];
+} g_np = {0, 0, 0, 0, -1, -1, "", "", "", ""};
+
+static void np_write(void)
+{
+    char buf[900];
+    const int m = snprintf(buf, sizeof(buf),
+                           "seq=%u\ntrack=%u\nstate=%u\nposition=%lld\nduration=%lld\nsource=%s\ntitle=%s\nartist=%s\n"
+                           "album=%s\ncover=%u\n",
+                           ++g_np.seq, g_np.track, g_np.state, g_np.position, g_np.duration, g_np.source, g_np.title,
+                           g_np.artist, g_np.album, g_np.cover);
+    const int fd = open(MEDIA_STATE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return;
+    if (write(fd, buf, (size_t)m) == m)
+        rename(MEDIA_STATE ".tmp", MEDIA_STATE);
+    close(fd);
+}
+
+/* The artwork of the song (attribute 26 of the song names the transfer): file transfer session, each packet the
+ * transfer's identifier and a type - 04 set-up (then the size, 8 bytes), 80 / 00 / 40 first / more / last data (c0 = all
+ * in one), 02 cancel. We answer 01 (start) to the set-up and 05 (success) to the last data. ponytail: the packet types
+ * are from memory of the iAP2 specification, not from a document at hand; an unknown type is logged, not guessed at. */
+static struct {
+    int on, id;   /* on: a transfer was set up and is not over */
+    unsigned n;
+    unsigned char b[1024 * 1024];
+} g_ft;
+
+static int link_packet(unsigned control, unsigned seq, unsigned session, const unsigned char* p, unsigned n);
+
+static void ft_answer(unsigned id, unsigned type)
+{
+    const unsigned char b[2] = {(unsigned char)id, (unsigned char)type};
+    g_l.sent_seq = (g_l.sent_seq + 1) & 0xff;
+    link_packet(0x40, g_l.sent_seq, FILES, b, 2);
+}
+
+static void ft_in(const unsigned char* p, unsigned n)
+{
+    if (n < 2)
+        return;
+    if (p[1] == 0x04) {
+        say("iap2: artwork transfer %u: %u bytes", p[0], n >= 10 ? get32(p + 6) : 0);
+        g_ft.on = 1;
+        g_ft.id = p[0];
+        g_ft.n = 0;
+        ft_answer(p[0], 0x01);
+        return;
+    }
+    if (p[1] & 0x3f) {
+        say("iap2: file transfer %u: type %02x (%u bytes)", p[0], p[1], n);
+        return;
+    }
+    if (!g_ft.on || p[0] != g_ft.id)
+        return;
+    if (p[1] & 0x80)
+        g_ft.n = 0;
+    if (n - 2 > sizeof(g_ft.b) - g_ft.n) {   /* larger than any cover: given up */
+        g_ft.on = 0;
+        return;
+    }
+    memcpy(g_ft.b + g_ft.n, p + 2, n - 2);
+    g_ft.n += n - 2;
+    if (p[1] & 0x40) {
+        const int fd = open(MEDIA_COVER ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        ft_answer(p[0], 0x05);
+        g_ft.on = 0;
+        if (fd < 0)
+            return;
+        if (write(fd, g_ft.b, g_ft.n) == (int)g_ft.n && !rename(MEDIA_COVER ".tmp", MEDIA_COVER)) {
+            say("iap2: artwork %u bytes", g_ft.n);
+            g_np.cover = g_ft.n;
+            np_write();
+        }
+        close(fd);
+    }
+}
+
+/* a text parameter into out (one line); 1 if it changed */
+static int np_text(const unsigned char* g, unsigned len, unsigned id, char* out, unsigned size)
+{
+    char t[204];
+    unsigned l, i;
+    const unsigned char* v = prm_find(g, len, id, &l);
+    if (!v)
+        return 0;
+    if (l >= size)
+        l = size - 1;
+    for (i = 0; i < l && v[i]; ++i)
+        t[i] = v[i] == '\n' || v[i] == '\r' ? ' ' : (char)v[i];
+    t[i] = 0;
+    if (!strcmp(t, out))
+        return 0;
+    strcpy(out, t);
+    return 1;
+}
+
+/* The iPhone's route guidance for the instrument cluster: the same nav.state as oneplus_native writes for Android Auto
+ * (read by nbt_cluster). 5202 = one manoeuvre of the route (1 index, 3 type, 4 road after it, 10 exit angle, counted
+ * counter-clockwise: -90 = right); 5201 = the state (1: 1 = guiding), the distance to the next manoeuvre (10 metres, 11
+ * text, 12 unit: 0 km, 1 mi, 2 m, 3 yd, 4 ft) and the coming manoeuvres' indices (13). Seen on the car 2026-11-24.
+ * In 5202, 10 (several) are the angles of the junction's other roads and 11 is the exit's, clockwise from straight on:
+ * 90 = right, -90 = left (car log 2026-11-24: a right turn has 11 = 90, a left turn -90).
+ * 5204 = one lane picture (1 index, 2 per lane: 1 status, 0 = not to take, 2 angles, 3 the angle to drive); 5201 says
+ * which one to show (16 index, 17 how many, 18 showing; car log 2026-11-24).
+ * ponytail: the type numbers beyond 1, 2 and 11 and all of 5204 are from memory of the iAP2 specification; an unknown
+ * type draws the straight arrow. Roundabouts are drawn from the exit angle, the other roads as stubs (exits=).
+ * nav.state's angle is Android Auto's: the way round the roundabout from the entry (90 right, 180 straight on, 270
+ * left), so 180 - the iPhone's. */
+#define NAV_STATE "/fs/ram3/nbt-aa-native/nav.state"
+static struct {
+    int type, angle;
+    char road[124];
+    char exits[36];   /* the junction's other roads, as nav.state's exits= */
+} g_man[64];
+static struct {
+    unsigned seq, state, unit, cur, next, has_next, lane, lanes_on;
+    long long dist, written;
+    char dist_text[16];
+} g_rg;
+
+static char g_lanes[16][40];   /* per lane picture: "4h,1o,1o" as nbt_cluster reads it */
+/* 1 = on the route, 6 = "proceed to the route" (parked beside the road: the first manoeuvre is already given; car
+ * 2026-11-25) */
+#define GUIDING (g_rg.state == 1 || g_rg.state == 6)
+
+/* iAP2 manoeuvre type -> Android Auto's (as nbt_cluster draws it) */
+static int nav_type(unsigned t)
+{
+    switch (t) {
+    case 1: case 20: return 7;                 /* left */
+    case 2: case 21: return 8;                 /* right */
+    case 47: return 9;                         /* sharp left */
+    case 48: return 10;                        /* sharp right */
+    case 49: return 5;                         /* slight left */
+    case 50: return 6;                         /* slight right */
+    case 13: return 3;                         /* keep left */
+    case 14: return 4;                         /* keep right */
+    case 4: case 18: case 26: return 11;       /* U-turn */
+    case 22: case 52: return 13;               /* ramp / change of motorway to the left */
+    case 8: case 23: case 53: return 14;       /* ... to the right */
+    case 10: case 12: case 24: case 25: case 27: return 39;   /* arrival */
+    case 6: case 7: case 19: return 34;        /* roundabout */
+    default: return t >= 28 && t <= 46 ? 34 : 0;   /* roundabout exit 1..19; else straight */
+    }
+}
+
+static void nav_write(void)
+{
+    char buf[512];
+    const int on = GUIDING && g_rg.cur < 64, two = on && g_rg.has_next && g_rg.next < 64;
+    const int type = on ? nav_type((unsigned)g_man[g_rg.cur].type) : 0;
+    const int m = snprintf(buf, sizeof(buf),
+                           "seq=%u\nstatus=%d\ntype=%d\nangle=%d\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%u\nroad=%s\n"
+                           "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\n",
+                           ++g_rg.seq, on, type, on ? 180 - g_man[g_rg.cur].angle : 0, type == 34, g_rg.dist, g_rg.dist_text,
+                           g_rg.unit, on ? g_man[g_rg.cur].road : "", two ? nav_type((unsigned)g_man[g_rg.next].type) : -1,
+                           two ? g_man[g_rg.next].road : "",
+                           on && g_rg.lanes_on && g_rg.lane < 16 ? g_lanes[g_rg.lane] : "",
+                           type == 34 ? g_man[g_rg.cur].exits : "");
+    const int fd = open(NAV_STATE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return;
+    if (write(fd, buf, (size_t)m) == m)
+        rename(NAV_STATE ".tmp", NAV_STATE);
+    close(fd);
+    g_rg.written = ms_now();
+}
+
+static void manoeuvre(const unsigned char* p, unsigned n)
+{
+    unsigned l, i, at = 0, len = 0;
+    const unsigned char* v = prm_find(p, n, 1, &l);
+    if (!v || l < 2 || (i = get16(v)) >= 64)
+        return;
+    while (at + 4 <= n) {   /* every parameter 10 is another road of the junction; the one we came from is left out */
+        const unsigned pl = get16(p + at);
+        if (pl < 4 || at + pl > n)
+            break;
+        if (get16(p + at + 2) == 10 && pl >= 6 && len + 6 < sizeof(g_man[i].exits)) {
+            const int a = (short)get16(p + at + 4);
+            if (a > -160 && a < 160)
+                len += (unsigned)snprintf(g_man[i].exits + len, sizeof(g_man[i].exits) - len, "%s%d", len ? "," : "",
+                                          180 - a);
+        }
+        at += pl;
+    }
+    g_man[i].exits[len] = 0;
+    if ((v = prm_find(p, n, 3, &l)) != 0 && l >= 1)
+        g_man[i].type = v[0];
+    if ((v = prm_find(p, n, 11, &l)) != 0 && l >= 2)
+        g_man[i].angle = (short)get16(v);
+    np_text(p, n, 4, g_man[i].road, sizeof(g_man[i].road));
+    if (nav_type((unsigned)g_man[i].type) == 34)
+        say("iap2: manoeuvre %u: roundabout type %d, exit at %d degrees, others %s", i, g_man[i].type, g_man[i].angle,
+            g_man[i].exits);
+}
+
+/* an angle (clockwise from straight on) -> the lane arrow's shape in nav.state */
+static int lane_shape(int a)
+{
+    const int right = a > 0, m = a < 0 ? -a : a;
+    return m < 20 ? 1 : m < 68 ? 2 + right : m < 113 ? 4 + right : m < 170 ? 6 + right : 8 + right;
+}
+
+static void lane_guidance(const unsigned char* p, unsigned n)
+{
+    static unsigned shown;
+    unsigned l, i, at = 0, len = 0;
+    const unsigned char* v = prm_find(p, n, 1, &l);
+    if (shown < 8) {   /* the first ones whole: the layout is unconfirmed */
+        shown++;
+        hexdump("iap2: lanes", p, n < 400 ? n : 400);
+    }
+    if (!v || l < 2 || (i = get16(v)) >= 16)
+        return;
+    while (at + 4 <= n) {   /* every parameter 2 is one lane, left to right */
+        const unsigned gl = get16(p + at), id = get16(p + at + 2);
+        unsigned sl, al;
+        const unsigned char *s, *a;
+        if (gl < 4 || at + gl > n)
+            break;
+        if (id == 2 && len + 6 < sizeof(g_lanes[i])) {
+            const unsigned char* g = p + at + 4;
+            const int take = (s = prm_find(g, gl - 4, 1, &sl)) != 0 && sl >= 1 && s[0] != 0;
+            a = take ? prm_find(g, gl - 4, 3, &al) : 0;
+            if (!a || al < 2)
+                a = prm_find(g, gl - 4, 2, &al);
+            len += (unsigned)snprintf(g_lanes[i] + len, sizeof(g_lanes[i]) - len, "%s%d%c", len ? "," : "",
+                                      a && al >= 2 ? lane_shape((short)get16(a)) : 1, take ? 'h' : 'o');
+        }
+        at += gl;
+    }
+    g_lanes[i][len] = 0;
+    if (g_rg.lanes_on && g_rg.lane == i)
+        nav_write();
+}
+
+static void route_guidance(const unsigned char* p, unsigned n)
+{
+    static const unsigned char units[5] = {3, 5, 1, 7, 6};   /* -> nav.state: km, mi, m, yd, ft */
+    unsigned l;
+    const unsigned char* v;
+    if ((v = prm_find(p, n, 1, &l)) != 0 && l >= 1) {
+        if (v[0] != g_rg.state)
+            say("iap2: route guidance state %u", v[0]);
+        g_rg.state = v[0];
+    }
+    if ((v = prm_find(p, n, 10, &l)) != 0 && l >= 4)
+        g_rg.dist = get32(v);
+    if ((v = prm_find(p, n, 12, &l)) != 0 && l >= 1)
+        g_rg.unit = v[0] < 5 ? units[v[0]] : 0;
+    np_text(p, n, 11, g_rg.dist_text, sizeof(g_rg.dist_text));
+    if ((v = prm_find(p, n, 13, &l)) != 0 && l >= 2) {
+        g_rg.cur = get16(v);
+        g_rg.has_next = l >= 4;
+        if (g_rg.has_next)
+            g_rg.next = get16(v + 2);
+    }
+    if ((v = prm_find(p, n, 16, &l)) != 0 && l >= 2)
+        g_rg.lane = get16(v);
+    if ((v = prm_find(p, n, 18, &l)) != 0 && l >= 1)
+        g_rg.lanes_on = v[0];
+    nav_write();
+}
+
 static void now_playing(const unsigned char* p, unsigned n)
 {
     unsigned len, l2;
-    const unsigned char* g = prm_find(p, n, 1, &len);
-    const unsigned char* st;
-    if (!g || !(st = prm_find(g, len, 0, &l2)) || l2 < 1)
-        return;
-    say("iap2: playback state %u", st[0]);
-    flag_set("/fs/ram3/nbt-aa-media", st[0] == 1 ? "2\n" : "3\n");
+    const unsigned char *g, *v;
+    if ((g = prm_find(p, n, 0, &len)) != 0) {   /* the song: 1 title, 4 duration in ms, 6 album, 12 artist */
+        if (np_text(g, len, 1, g_np.title, sizeof(g_np.title)) | np_text(g, len, 12, g_np.artist, sizeof(g_np.artist)) |
+            np_text(g, len, 6, g_np.album, sizeof(g_np.album)))
+            ++g_np.track;   /* the cover stays until the next one came: it may arrive before the title (car 2026-11-24) */
+        if ((v = prm_find(g, len, 4, &l2)) != 0 && l2 >= 4)
+            g_np.duration = get32(v) / 1000;
+    }
+    if ((g = prm_find(p, n, 1, &len)) != 0) {   /* the playback: 0 status, 1 elapsed ms, 7 app name */
+        if ((v = prm_find(g, len, 0, &l2)) != 0 && l2 >= 1) {
+            say("iap2: playback state %u", v[0]);
+            flag_set("/fs/ram3/nbt-aa-media", v[0] == 1 ? "2\n" : "3\n");
+            g_np.state = v[0] == 1 ? 2 : v[0] == 0 ? 1 : 3;
+        }
+        if ((v = prm_find(g, len, 1, &l2)) != 0 && l2 >= 4)
+            g_np.position = get32(v) / 1000;
+        np_text(g, len, 7, g_np.source, sizeof(g_np.source));
+    }
+    np_write();
 }
 
 static void on_message(unsigned id, const unsigned char* p, unsigned n)
@@ -265,7 +571,7 @@ static void on_message(unsigned id, const unsigned char* p, unsigned n)
     unsigned char out[1400], sig[128];
     unsigned at, len, sl;
     const unsigned char* v;
-    if (id != 0x5001 && id != 0xae01)
+    if (id != 0x5001 && id != 0xae01 && id != 0x5201 && id != 0x5202 && id != 0x5204)
         say("iap2: <- %04x (%u bytes)", id, n + 6);
     switch (id) {
     case 0x1d00:
@@ -328,6 +634,15 @@ static void on_message(unsigned id, const unsigned char* p, unsigned n)
         break;
     case 0x5001:
         now_playing(p, n);
+        break;
+    case 0x5201:
+        route_guidance(p, n);
+        break;
+    case 0x5202:
+        manoeuvre(p, n);
+        break;
+    case 0x5204:
+        lane_guidance(p, n);
         break;
     default:
         break;
@@ -421,6 +736,8 @@ static void link_in(void)
                     g_l.last_rx = seq;
                     if (session == CONTROL)
                         csm_in(pl, pn);
+                    else if (session == FILES)
+                        ft_in(pl, pn);
                 }
                 if (g_l.peer_acks)
                     link_packet(0x40, g_l.sent_seq, 0, 0, 0);
@@ -459,6 +776,11 @@ int iap2_run(struct stream* s, const struct iap2_carplay* cp)
             g_l.inn += (unsigned)r;
             link_in();
         }
+        /* nbt_cluster shows the guidance only while nav.state is younger than 15 s; the iPhone sends nothing while
+         * nothing changes (standing at a light), so the file is written again every 5 s (car 2026-11-24: the arrow
+         * went on and off) */
+        if (GUIDING && ms_now() - g_rg.written > 5000)
+            nav_write();
         if (!g_l.synced && !resent && ms_now() - t0 > 5000) {
             resent = 1;
             link_packet(0x80, g_l.sent_seq, 0, syn, sizeof(syn));
@@ -473,5 +795,8 @@ int iap2_run(struct stream* s, const struct iap2_carplay* cp)
         g_l.identified ? "accepted" : "not accepted", g_l.authenticated ? "succeeded" : "not succeeded",
         g_l.carplay_sent);
     flag_clear("/fs/ram3/nbt-aa-media");
+    unlink(MEDIA_STATE);
+    unlink(MEDIA_COVER);
+    unlink(NAV_STATE);
     return g_l.authenticated ? 0 : -1;
 }
