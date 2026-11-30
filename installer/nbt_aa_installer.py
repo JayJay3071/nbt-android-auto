@@ -45,6 +45,9 @@ RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
 CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
+# JayJay3071's sound path: boot.sh switches it on when these are in RT_DIR, so stale ones from an older install must go
+# (car 2026-11-30: leftovers of 2026-11-27 turned on the iPod mode and the head unit restarted when Android Auto started)
+SOUND_RT_FILES = ('nbt_a2i_play', 'nbt_aa_wms', 'nbt_ipod_tap', 'nbt_aa_ipod', 'iap.sh', 'nbt_bt_inject', 'bt-inject.sh')
 
 
 def payload_dir():
@@ -400,6 +403,11 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
         nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in CARPANEL_RT_FILES), check=False)
         if had:
             log(tr('carpanel_removed'))
+    if not root:
+        shipped = {e['target'].rsplit('/', 1)[1] for e in files if e['target'].startswith(RT_DIR + '/')}
+        stale = [name for name in SOUND_RT_FILES if name not in shipped]
+        if stale:
+            nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in stale), check=False)
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
