@@ -47,7 +47,8 @@ MBEDTLS_DISABLED = ["MBEDTLS_AESNI_C", "MBEDTLS_HAVE_ASM", "MBEDTLS_PADLOCK_C"]
 PROGRAMS = {"oneplus_native": "rt", "native_service": "rt", "decode_runner": "rt", "fifo_http": "rt",
             "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt",
             "nbt_a2i_play": "rt", "nbt_aa_wms": "rt", "nbt_ipod_tap": "rt", "nbt_aa_ipod": "rt", "nbt_bt_inject": "rt",
-            "libNbtAndroidAuto.so": "plugin", "nbt_decoder": "rt", "nbt_reset": "rt", "nbt_carplay": "rt"}
+            "libNbtAndroidAuto.so": "plugin", "nbt_decoder": "rt", "nbt_reset": "rt", "nbt_carplay": "rt",
+            "nbt_dtc": "rt", "libNbtCarPanel.so": "carpanel"}   # the last two: the optional Car Panel (docs/CARPANEL.md)
 
 
 def git(*args, cwd=None):

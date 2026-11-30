@@ -10,13 +10,21 @@ import xml.etree.ElementTree as ET
 source = Path(__file__).resolve().parent
 output = Path(sys.argv[1]).resolve()
 output.mkdir(parents=True, exist_ok=True)
-for name in ('NbtAndroidAuto.xml', 'NbtAndroidAuto.manifest'):
+for name in ('NbtAndroidAuto.xml', 'NbtAndroidAuto.manifest', 'NbtCarPanel.xml', 'NbtCarPanel.manifest'):
     ET.parse(source / name)
     # the HMI wants LF line ends and no BOM (car 2026-11-12); a Windows checkout may add CR
     data = (source / name).read_bytes().replace(b'\r\n', b'\n')
     if data.startswith(b'\xef\xbb\xbf'):
         data = data[3:]
     (output / name).write_bytes(data)
+# Car Panel (optional second plugin, docs/CARPANEL.md): a fault code's details, pages 600..615 (one per line of page
+# 12/14, 16 labels each on models 240..255)
+detail = ''.join('      <hmiState id="%d" parentId="12" textModel="49" text="Fault codes"><components>%s</components>'
+                 '</hmiState>\n' % (600 + s, ''.join('<label id="%d" model="%d" text=""/>' % (300 + 16 * s + k, 240 + k)
+                                                     for k in range(16))) for s in range(16))
+carpanel = (output / 'NbtCarPanel.xml').read_text(encoding='utf-8').replace('    </hmiStates>', detail + '    </hmiStates>')
+(output / 'NbtCarPanel.xml').write_text(carpanel, encoding='utf-8')
+ET.fromstring(carpanel)
 # keep every line short: the page shows about 25 characters per line (car 2026-11-08)
 GERMAN = {
     1: 'Android Auto / CarPlay',
@@ -81,5 +89,13 @@ with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_D
         body = '100000=' + language + '\n' + ''.join('%d=%s\n' % (k, v) for k, v in sorted(texts.items()))
         archive.writestr(language + '.txt', body)
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Images.zip', 'w'):
+    pass
+# the Car Panel (car_panel_plugin.cpp): only its title and the fault code texts, the value lines are dynamic text
+with zipfile.ZipFile(output / 'NbtCarPanel_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
+    for language in languages:
+        archive.writestr(language + '.txt', '100000=' + language + '\n1=Car Panel\n2=Fault codes ...\n3=Read fault codes\n'
+                         '4=Clear all fault codes ...\n5=Clear the fault memory of all control units?\n6=Clear now\n'
+                         '7=Fault codes\n')
+with zipfile.ZipFile(output / 'NbtCarPanel_ALL_Images.zip', 'w'):
     pass
 print('Local package resources created:', output)
