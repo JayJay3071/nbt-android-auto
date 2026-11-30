@@ -45,6 +45,7 @@ def check_plugin(elf, contract):
     required = set(contract["libc_imports"])
     for symbols in contract["stubs"].values():
         required.update(symbols)
+    required -= set(contract.get("carpanel_only", []))   # in the stubs for libNbtCarPanel.so only
     strong = [item for item in elf["imports"] if item["binding"] == "GLOBAL"]
     weak = [item for item in elf["imports"] if item["binding"] == "WEAK"]
     check_set("plugin strong imports", (item["name"] for item in strong), required)
