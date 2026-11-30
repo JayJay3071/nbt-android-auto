@@ -4,6 +4,11 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **HUD distance number and street names** (2026.11.30-4, not car-tested yet): the distance number vanished with the
+  `205` after each swap (2026.11.30-2), so the texts are made visible and sent again after it, and built from the meters
+  when the phone's text is "0". Names like "A / B" show only "A" (the HUD drops the end of a long name, they ended in
+  "/"). The wake route only starts while the cluster answers and lasts at most 10 s, so it cannot be left running when
+  the car powers off (iDrive then offered to resume the trip at the next start).
 - **HUD works without starting iDrive navigation first** (car 2026-11-29, fresh boot): when `nbt_cluster` finds no HUD
   layout, it starts an iDrive route on the nav unit with iDrive's own StartGuidance message (52/00 fkt C82, captured
   from iDrive into `hud-wake.hex` in the package folder; it holds the destination, so it is not in the repo), waits

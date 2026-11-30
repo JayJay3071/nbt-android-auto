@@ -431,9 +431,27 @@ bool readNowPlaying(NowPlaying& np) {
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
+std::string distFromMeters(long long m, int unit) {   // the phone's display units: 2/3 km, 4/5 mi (3, 5 with a decimal), 6 ft, 7 yd
+    char t[16];
+    switch (unit) {
+    case 2: snprintf(t, sizeof(t), "%.0f", m / 1000.0); break;
+    case 3: snprintf(t, sizeof(t), "%.1f", m / 1000.0); break;
+    case 4: snprintf(t, sizeof(t), "%.0f", m / 1609.344); break;
+    case 5: snprintf(t, sizeof(t), "%.1f", m / 1609.344); break;
+    case 6: snprintf(t, sizeof(t), "%.0f", m * 3.28084); break;
+    case 7: snprintf(t, sizeof(t), "%.0f", m * 1.09361); break;
+    default: snprintf(t, sizeof(t), "%lld", m); break;
+    }
+    return t;
+}
 std::string fitStreet(const std::string& isoIn) {  // 6WB cluster: about 15 characters, cut on the left; HUD: more
     const size_t maxLen = g_hud ? 24 : 15;           // car 2026-11-30: "Street Rd / Example Rd" lost everything after "/"
     std::string iso = isoIn;
+    // HUD (car 2026-11-30): it shows the start of a long name in big letters and drops the rest, so "A / B" ended in "/"
+    if (g_hud) {
+        const size_t slash = iso.find(" / ");
+        if (slash != std::string::npos && slash > 0) iso.erase(slash);
+    }
     const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
     for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
         size_t p = iso.find(longForms[i]);
@@ -954,6 +972,11 @@ std::vector<uint8_t> relocate(const std::vector<uint8_t>& p, int32_t dLon, int32
 }
 bool hudWake() {
     if (!access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake-off", F_OK)) { printf("[hudwake] off (hud-wake-off)\n"); return false; }
+    // only while the cluster answers (the probe just before this): a route started while the car falls asleep may still run
+    // when the head unit powers off, and iDrive then offers to resume it at the next start (user 2026-11-30)
+    bool awake = false;
+    for (unsigned h = 1; h < 0x30 && !awake; ++h) awake = g_ans[kAnsText][h] != 0;
+    if (!awake) { printf("[hudwake] the cluster does not answer (car asleep?): no route\n"); return false; }
     std::vector<uint8_t> start;
     if (FILE* f = fopen(kWakeFile, "r")) {
         unsigned b;
@@ -997,12 +1020,12 @@ bool hudWake() {
     printf("[hudwake] route started on nav %04X (guidance %02X%02X), waiting for the HUD layout\n", g_navDev, guidance[0], guidance[1]);
     bool found = false;
     char how[120] = "";
-    for (int i = 0; i < 10 && !g_stop && !found; ++i) {
+    for (int i = 0; i < 5 && !g_stop && !found; ++i) {   // found at the first check on the car: keep the route short
         sleep(2);
         adoptLearned();
         found = g_hud || resolveLayout(how, sizeof(how));
     }
-    printf("[hudwake] layout %s%s\n", found ? "found " : "NOT found after 20 s", how);
+    printf("[hudwake] layout %s%s\n", found ? "found " : "NOT found after 10 s", how);
     std::vector<uint8_t> id(start.begin(), start.begin() + 2), stop(id);
     stop.push_back(guidance[0]); stop.push_back(guidance[1]);
     const bool s1 = navCall(0x275, id, ans, n);
@@ -1180,6 +1203,9 @@ int main(int argc, char** argv) {
                     switchVis(g_hudFront, buf);
                     // iDrive follows every swap with 205 [panel][01]; without it the HUD shows no arrow (car 2026-11-30)
                     { std::vector<uint8_t> b; put16(b, kArea); b.push_back(1); send(0x205, b); }
+                    // car 2026-11-30: from the build with 205 on, the distance number was gone: show the texts again after it
+                    visible(kStreet, true); visible(kDist, true);
+                    shownStreet = shownDist = shownUnit = "\x01";
                     g_hudBack = g_hudFront; g_hudFront = buf;
                     clearInst(g_hudBack);
                 }
@@ -1189,6 +1215,7 @@ int main(int argc, char** argv) {
             // top line: street and distance of the current step (user 2026-11-08: the following step later)
             std::string street = fitStreet(toIso(n.road));
             std::string dist = n.distText;
+            if ((dist.empty() || dist == "0") && n.dist > 0) dist = distFromMeters(n.dist, n.unit);   // the phone's text is "0" at times
             // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
             for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
             if (dist.size() > 5) dist = dist.substr(0, 5);
@@ -1211,7 +1238,10 @@ int main(int argc, char** argv) {
             // HUD: the number goes in handle 11 (kDist) and the cluster adds the unit; no separate unit field
             std::string distField = dist, unitField = unit;
             if (g_hud) { distField = dist; unitField.clear(); }
-            if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
+            if (street != shownStreet) {
+                if (shownStreet != "\x01") printf("[cluster] street '%s', distance '%s'\n", street.c_str(), distField.c_str());
+                text(kStreet, street); shownStreet = street;
+            }
             if (distField != shownDist) { text(kDist, distField); shownDist = distField; }
             if (unitField != shownUnit) { text(kUnit, unitField); shownUnit = unitField; }
             // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
