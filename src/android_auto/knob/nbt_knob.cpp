@@ -1172,8 +1172,12 @@ void onTripStatus(const nbt::most::View& m, void*) {
 //                    (its maximum), big endian; e.g. 0x25 .. 0x32 for 8 steps up
 // (C30 to 2011 carries the raw step, 0x16 .. 0x1d.) The keys, for reference: knob 15/0C C01 (02 01 right, 01 01 left,
 // 00 00 released), mute 15/0C C04 (01 pressed, 00 released), wheel 15/02 401 (00 00 02 01 up, 00 00 01 01 down).
+// During a call (car 2026-12-01, a call over CarPlay with the call connection 090) the keys set the telephone volume:
+//   01 00 3d 19 64   [3] 19 instead of 00, [4] the maximum (100) alone: read as 16 bits it was 0x1964 = 6500, so the
+//                    popup showed "Entertainment" almost empty. So: the level [1..2], the kind [3] (00 entertainment,
+//                    19 seen only in calls: the telephone), the maximum [4].
 // Each C08 -> one line in /fs/ram3/nbt-aa-volume for nbt_decoder's volume popup: "<n> <level> <max> <muted> <type>"
-// (n counts up). Muted: the level 0 within 1 s after the mute key, until a level above 0 (level 0 from turning down is
+// (n counts up; type 1 entertainment, 2 telephone, 0x100 + the kind byte for others). Muted: the level 0 within 1 s after the mute key, until a level above 0 (level 0 from turning down is
 // not muted). Not in a --trace copy.
 const char* const kVolumeFile = "/fs/ram3/nbt-aa-volume";
 long long g_muteKeyAt = -100000;
@@ -1184,18 +1188,21 @@ void onMuteKey(const nbt::most::View& m, void*) {
 void onVolume(const nbt::most::View& m, void*) {
     static unsigned long n = 0;
     if (m.len < 5) return;
-    const unsigned level = be16(m.data + 1), max = be16(m.data + 3);
+    const unsigned level = be16(m.data + 1), kind = m.data[3], max = m.data[4] ? m.data[4] : 100;
+    const unsigned type = kind == 0 ? 1 : kind == 0x19 ? 2 : 0x100 + kind;
     if (level == 0 && nowMs() - g_muteKeyAt < 1000) g_muted = true;
     else if (level > 0) g_muted = false;
     char line[64], tmp[64];
-    const int k = snprintf(line, sizeof(line), "%lu %u %u %d %u\n", ++n, level, max, g_muted ? 1 : 0, m.data[0]);
+    const int k = snprintf(line, sizeof(line), "%lu %u %u %d %u\n", ++n, level, max, g_muted ? 1 : 0, type);
     snprintf(tmp, sizeof(tmp), "%s.tmp", kVolumeFile);
     const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
     const bool ok = write(fd, line, (size_t)k) == k;
     close(fd);
     if (ok) rename(tmp, kVolumeFile);
-    if (n <= 20) printf("[Volume] %u of %u%s (type %u)\n", level, max, g_muted ? ", muted" : "", m.data[0]);
+    if (n <= 20 || (kind && n <= 200))
+        printf("[Volume] %u of %u%s (%02x %02x: %s)\n", level, max, g_muted ? ", muted" : "", m.data[0], kind,
+               type == 1 ? "entertainment" : type == 2 ? "telephone" : "other");
 }
 
 void tripIfNeeded(nbt::most::Client& most) {
