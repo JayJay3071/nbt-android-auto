@@ -151,7 +151,7 @@ static struct {
     long stale_ms, repeat_ms;
     int rows;   /* 0 = the whole picture */
     int hw;     /* --hw */
-    int panel;  /* --panel: this process is the trip computer box (started by the main one) */
+    int panel;  /* --panel: this process is the overlay (volume pill), started by the main one */
     const char* self;
     int hwscale; /* --hw-scale: hardware decoding with --rows into stream buffers of the whole coded height (scaled twice) */
     int dummy;   /* --dummy: this process only holds the placeholder stream (see DUMMY_STREAM_ID) */
@@ -488,77 +488,14 @@ static void car_present(const struct picture* p)
 }
 
 
-/* ---- trip computer box (2026-11-23; shown per iDrive's "Trip computer" option and long NAV) ----
- * User: instead of iDrive's split screen, a box over Android Auto at x 880, y 100, 380 x 136 with the trip computer (20 px from the right edge, icons before the values).
- * The picture cannot be drawn on with hardware decoding (the car decodes into its own surfaces).
- * Car 2026-11-23, a stream of its own for the box: (1) in this process it took over Android Auto's window (only its
- * top-left 280 x 100 was left, as the reference decoder's 64x64 stream created first was taken over by the real one);
- * (2) in a process of its own it never showed, with stream id -27 or 0 (slog: window 1052=VIDEO placed at 1000/120,
- * 280/100, visible, z 1, nothing on screen): a window shows the stream its owner accepts (kdAcceptClientStreamNV), and
- * 1052 belongs to another application (conn 151586_2).
- * Now a WAL sprite (user's go, 2026-11-23): an RGBA bitmap with alpha that the window server draws inside a window
- * (wal::WalApplicationInterface createSprite / assignSpriteToWindow / setSpritePosition / setSpriteSize /
- * setSpriteVisible, as in experiments/wal-overlay). Caution: the earlier sprite path for the whole picture (800x480,
- * ~1.5 MB per upload, 10-15 uploads/s) deadlocked the WalServer and restarted the head unit (docs/DEVELOPMENT.md).
- * Here: one sprite of 384 x 167 (257 KB), uploaded only when its text changed and at most once a second; a watchdog
- * ends the box's process if a WAL call blocks for over 4 s. createSprite with an existing id only replaces the content
- * (assignment, position, size and visibility stay; car 2026-11-06).
- * Window: decoder.panelwin (default 1024 = EARLYVIDEO, Android Auto's own window; the sprite is drawn over its stream,
- * hopefully; 0x50 = MOUSE, the cursor's, is the next candidate; 0x100 HMI showed sprites on 2026-11-06 but lies under
- * Android Auto). Position relative to the window, decoder.panelx / decoder.panely (default 1000 / 120).
- * The box is its own process, nbt_decoder --panel (a WAL client of its own: a stuck WAL call does not stop the
- * picture), started by the main one once its stream is up; the main one tells it over a pipe (its stdin) whether
- * Android Auto's window is shown ('1' / '0', on a change and every second); the end of the pipe means the main one has
- * ended: the sprite is hidden and destroyed and the process ends.
- * Data: /fs/ram3/nbt-aa-tripkombi (nbt_knob, from the cluster: trip start, duration, distance, averages) and
- * /fs/ram3/nbt-aa-trip (HMI plugin, CDS: range, tank, temperatures, instantaneous consumption, averages as fallback).
- *   12:04        44 min        30 km
- *   7.4 L/100km           42.1 km/h
- *   833 km        52 L        0.7 L/h (stationary) / 6.3 L/100km (moving)
- *   11.5°C    E 80°    O 73°    B 85%
- * White text on a translucent black background. Shown while Android Auto's window is shown full width and
- * /fs/ram3/nbt-aa-panel-off does not exist (long NAV in nbt_knob). */
-#define PANEL_OFF_FILE "/fs/ram3/nbt-aa-panel-off"
-#define TRIP_KOMBI_FILE "/fs/ram3/nbt-aa-tripkombi"
-#define TRIP_CDS_FILE "/fs/ram3/nbt-aa-trip"
-/* user 2026-11-23: icons before the values, 22 px font, 4 px between lines (380 x 136, x 880, 20 px from the right edge, 12 px inner padding); at y 100, corners rounded like Android Auto's (radius 12), 20 px font
- * at full precision ("-12.5°C  E 105°  O 120°  B 100%" and "1036 km  57 L  112.5 L/100km" fit), inner padding 16 px
- * left / right and 8 px top / bottom: 356 x 112 */
-enum { PANEL_PAD_X = 12, PANEL_PAD_Y = 8 };
-enum { PANEL_LINE = PANEL_FONT_HEIGHT + 4 };   /* line pitch: 31 px at 22 px */
-enum { PANEL_X = 875, PANEL_Y = 96, PANEL_W = 384, PANEL_H = 2 * 8 + 4 * PANEL_LINE + PANEL_FONT_HEIGHT, PANEL_BG = 24, PANEL_FG = 235, PANEL_RADIUS = 16 };
-/* small box (user 2026-11-23): "Widget size" in iDrive's Android Auto page, decoder.panelsize in RT_DIR (read when
- * the session starts): "full" = the full box; none (the default) or "small" = a third narrower (256 px, the right edge where the full box's
- * is, so x 1003), two pages of a title and four lines ("Trip": start, duration, distance, average consumption, average
- * speed; "Car": range, tank, instantaneous consumption, temperatures, battery), as tall as the full box, long NAV
- * (nbt_knob) cycles page 1, page 2, off (/fs/ram3/nbt-aa-panel-page2 = the second page); "trip" / "car" = the same
- * box with only that page, long NAV on / off. At the end of the title: the short-term average speed while it runs,
- * else (two pages only) two dots for the page (as Android Auto shows pages: top right, same size, the current one
- * white, the other grey). */
-#define PANEL_PAGE2_FILE "/fs/ram3/nbt-aa-panel-page2"
-enum { PANEL_PAGED_W = 256, PANEL_PAGED_H = PANEL_H, PANEL_H_MAX = PANEL_H };
+/* ---- overlay process (nbt_decoder --panel): the volume pill as a WAL sprite over Android Auto's window ----
+ * A WAL sprite (experiments/wal-overlay): an RGBA bitmap the window server draws inside a window. Its own process (a
+ * WAL client of its own: a stuck WAL call does not stop the picture), started by the main one once its stream is up;
+ * the main one tells it over a pipe (its stdin) whether Android Auto's window is shown ('1' / '0'); the end of the
+ * pipe means the main one has ended. Caution: the earlier sprite path for the whole picture deadlocked the WalServer
+ * (docs/DEVELOPMENT.md); a watchdog ends this process if a WAL call blocks for over 4 s. */
+enum { PANEL_BG = 24, PANEL_FG = 235 };
 
-static struct {
-    int ok, have;
-    volatile int shown;
-    int w, h, paged, pages, page;          /* size (PANEL_W x PANEL_H, or small), pages 1 or 2, page 1 or 2 */
-    uint8_t draw[PANEL_W * PANEL_H_MAX];   /* coverage over PANEL_BG, rows of w */
-    long long text_at;
-} g_panel;
-
-/* our own icons (scripts/gen_panel_font.py), characters 1..12 in the strings */
-#define I_CLOCK "\x01"
-#define I_STOPWATCH "\x02"
-#define I_ROAD "\x03"
-#define I_PUMP "\x04"
-#define I_GAUGE "\x05"
-#define I_RANGE "\x06"
-#define I_CAN "\x07"
-#define I_DROP "\x08"
-#define I_THERMO "\x09"
-#define I_COOLANT "\x0a"
-#define I_OIL "\x0b"
-#define I_BATTERY "\x0c"
 static int panel_glyph(unsigned char c)
 {
     return c >= 32 && c <= 126 ? c - 32 : c == 0xb0 ? 95 : c >= 1 && c <= 12 ? 95 + c : '?' - 32;
@@ -599,11 +536,6 @@ static void text_into(uint8_t* buf, int bw, int bh, int bg, const char* t, int x
     }
 }
 
-static void panel_text_at(const char* t, int x, int top, int align)
-{
-    text_into(g_panel.draw, g_panel.w, g_panel.h, PANEL_BG, t, x, top, align);
-}
-
 static int panel_read(const char* path, char* buf, size_t size)
 {
     buf[0] = 0;
@@ -616,296 +548,6 @@ static int panel_read(const char* path, char* buf, size_t size)
     return n > 0;
 }
 
-/* "key=value" line of nbt_knob's file */
-static int kombi_value(const char* text, const char* key, int* out)
-{
-    char k[24];
-    snprintf(k, sizeof(k), "%s=", key);
-    for (const char* p = text; (p = strstr(p, k)); ++p)
-        if (p == text || p[-1] == '\n')
-            return sscanf(p + strlen(k), "%d", out) == 1 && *out >= 0;
-    return 0;
-}
-
-/* a number after "key": on the CDS line that starts with name */
-static int cds_value(const char* text, const char* name, const char* key, double* out)
-{
-    const size_t n = strlen(name);
-    for (const char* line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : 0) {
-        if (strncmp(line, name, n) || line[n] != ' ')
-            continue;
-        const char* end = strchr(line, '\n');
-        char k[40];
-        snprintf(k, sizeof(k), "\"%s\":", key);
-        const char* p = strstr(line, k);
-        if (!p || (end && p > end))
-            return 0;
-        return sscanf(p + strlen(k), "%lf", out) == 1;
-    }
-    return 0;
-}
-
-/* a filled circle (4 x 4 samples per pixel) in the drawing, level = brightness in percent of the text's */
-static void panel_dot(double cx, double cy, double r, int level)
-{
-    for (int y = (int)(cy - r) - 1; y <= (int)(cy + r) + 1; ++y)
-        for (int x = (int)(cx - r) - 1; x <= (int)(cx + r) + 1; ++x) {
-            if (y < 0 || y >= g_panel.h || x < 0 || x >= g_panel.w)
-                continue;
-            int in = 0;
-            for (int sy = 0; sy < 4; ++sy)
-                for (int sx = 0; sx < 4; ++sx) {
-                    const double dx = x + (sx + 0.5) / 4 - cx, dy = y + (sy + 0.5) / 4 - cy;
-                    in += dx * dx + dy * dy <= r * r;
-                }
-            const unsigned v = PANEL_BG + (PANEL_FG - PANEL_BG) * level / 100 * in / 16;
-            uint8_t* d = &g_panel.draw[y * g_panel.w + x];
-            if (v > *d)
-                *d = (uint8_t)v;
-        }
-}
-
-/* paged box: the page's four lines (two values: one left, one right).
- * v = start, duration, distance, average consumption, average speed, range, tank, instantaneous consumption, outside,
- * coolant, oil, battery */
-static void panel_pages(char v[12][40], const int top[4], int L, int R)
-{
-    static const signed char page[2][4][2] = {
-        {{0, 1}, {2, -1}, {3, -1}, {4, -1}},    /* Trip */
-        {{5, 6}, {7, -1}, {8, 11}, {9, 10}},    /* Car */
-    };
-    const int p = g_panel.page == 2;
-    for (int line = 0; line < 4; ++line) {
-        panel_text_at(v[(int)page[p][line][0]], R, top[line], 0);
-        if (page[p][line][1] >= 0)
-            panel_text_at(v[(int)page[p][line][1]], L, top[line], 2);
-    }
-}
-
-static void panel_compose(void)
-{
-    char kombi[256], cds[1200];
-    const int have_kombi = panel_read(TRIP_KOMBI_FILE, kombi, sizeof(kombi));
-    const int have_cds = panel_read(TRIP_CDS_FILE, cds, sizeof(cds));
-    if (!have_kombi && !have_cds)
-        return;
-    char a[40], b[40], c[40];
-    char pg[12][40];   /* paged box: the values, in the order they appear on the pages */
-    const int paged = g_panel.paged;
-    int v, w;
-    double x;
-    memset(g_panel.draw, PANEL_BG, sizeof(g_panel.draw));
-    const int L = g_panel.w - PANEL_PAD_X, M = g_panel.w / 2, R = PANEL_PAD_X;
-    /* title line (user 2026-11-23): "Trip computer" and a rule from after it to the right padding, 2 px, at the height
-     * of the lower-case letters' middle, a little dimmer than the text; the four value lines below it */
-    {
-        /* short-term average speed (user 2026-11-23): a long roller push (nbt_knob) creates /fs/ram3/nbt-aa-avgspeed
-         * with its start time and removes it on the next one. From a new start on, driving.speedActual (CDS, km/h) is
-         * integrated over time once a second (standing time counts, as in the trip computer's average) and shown at
-         * the end of the title line, the rule ending before it. */
-        char avg[40] = "";
-        {
-            static char started[32];
-            static double km, secs;
-            static long long last;
-            char mark[32];
-            if (panel_read("/fs/ram3/nbt-aa-avgspeed", mark, sizeof(mark))) {
-                const long long now = now_ms();
-                double speed;
-                if (strcmp(mark, started)) {   /* a new start */
-                    snprintf(started, sizeof(started), "%s", mark);
-                    km = secs = 0;
-                } else if (now - last > 0 && now - last < 5000) {
-                    const double dt = (now - last) / 1000.0;
-                    secs += dt;
-                    if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed > 0)
-                        km += speed * dt / 3600.0;
-                }
-                last = now;
-                if (secs >= 1)
-                    snprintf(avg, sizeof(avg), I_GAUGE "%.1f km/h", km / secs * 3600.0);
-                else
-                    strcpy(avg, I_GAUGE "-- km/h");
-            } else
-                started[0] = 0;
-        }
-        const char* const title = !paged ? "Trip computer" : g_panel.page == 2 ? "Car" : "Trip";
-        panel_text_at(title, R, PANEL_PAD_Y, 0);
-        if (avg[0])
-            panel_text_at(avg, L, PANEL_PAD_Y, 2);
-        const int x0 = R + panel_width(title) + 10, y = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
-        int x1 = avg[0] ? L - panel_width(avg) - 10 : L;
-        if (paged && g_panel.pages == 2 && !avg[0]) {   /* the page dots, right-aligned, centred on the rule */
-            panel_dot(L - 4 - 16, y + 1, 4, g_panel.page == 2 ? 50 : 100);
-            panel_dot(L - 4, y + 1, 4, g_panel.page == 2 ? 100 : 50);
-            x1 = L - 24 - 10;
-        }
-        for (int row = y; row < y + 2; ++row)
-            for (int col = x0; col < x1; ++col)
-                g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
-    }
-    const int top[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE, PANEL_PAD_Y + 3 * PANEL_LINE,
-                        PANEL_PAD_Y + 4 * PANEL_LINE};
-    /* 1: trip start, duration, distance (cluster) */
-    if (strstr(kombi, "start=") && sscanf(strstr(kombi, "start=") + 6, "%d:%d", &v, &w) == 2 && v >= 0)
-        snprintf(a, sizeof(a), I_CLOCK "%d:%02d", v, w);
-    else
-        strcpy(a, I_CLOCK "--:--");
-    int hours = 0, minutes;
-    kombi_value(kombi, "hours", &hours);
-    if (kombi_value(kombi, "minutes", &minutes) && hours > 0)
-        snprintf(b, sizeof(b), I_STOPWATCH "%d:%02d h", hours, minutes);
-    else if (kombi_value(kombi, "minutes", &minutes))
-        snprintf(b, sizeof(b), I_STOPWATCH "%d min", minutes);
-    else
-        strcpy(b, I_STOPWATCH "-- min");
-    if (kombi_value(kombi, "km", &v))
-        snprintf(c, sizeof(c), I_ROAD "%d km", v);
-    else
-        strcpy(c, I_ROAD "-- km");
-    if (paged) {
-        strcpy(pg[0], a);
-        strcpy(pg[1], b);
-        strcpy(pg[2], c);
-    } else {
-        panel_text_at(a, R, top[0], 0);
-        panel_text_at(b, M, top[0], 1);
-        panel_text_at(c, L, top[0], 2);
-    }
-    /* 2: average consumption and speed (cluster, x0.1; CDS averageConsumption2 / averageSpeed2 otherwise) */
-    if (kombi_value(kombi, "cons", &v) && v < 4095)
-        snprintf(a, sizeof(a), I_PUMP "%d.%d L/100km", v / 10, v % 10);
-    else if (cds_value(cds, "driving.averageConsumption", "averageConsumption2", &x))
-        snprintf(a, sizeof(a), I_PUMP "%.1f L/100km", x);
-    else
-        strcpy(a, I_PUMP "-- L/100km");
-    if (kombi_value(kombi, "speed", &v) && v < 4095)
-        snprintf(b, sizeof(b), I_GAUGE "%d.%d km/h", v / 10, v % 10);
-    else if (cds_value(cds, "driving.averageSpeed", "averageSpeed2", &x))
-        snprintf(b, sizeof(b), I_GAUGE "%.1f km/h", x);
-    else
-        strcpy(b, I_GAUGE "-- km/h");
-    if (paged) {
-        strcpy(pg[3], a);
-        strcpy(pg[4], b);
-    } else {
-        panel_text_at(a, R, top[1], 0);
-        panel_text_at(b, L, top[1], 2);
-    }
-    /* 3: range, tank, instantaneous consumption. CDS engine.consumption is a counter, not a rate (car 2026-11-23: it
-     * rises with the engine idling and wraps at 65536). Its unit is a guess: microlitres of fuel per count
-     * (decoder.fuelscale: microlitres per count x 1000, default 1000), so L/h = counts per second x 0.0036. The rate is
-     * taken over the last 5 s (one sample a second, each step unwrapped on its own); from 5 km/h on
-     * (driving.speedActual) it is shown as L/100km. */
-    if (cds_value(cds, "sensors.fuel", "range", &x))
-        snprintf(a, sizeof(a), I_RANGE "%.0f km", x);
-    else
-        strcpy(a, I_RANGE "-- km");
-    if (cds_value(cds, "sensors.fuel", "tanklevel", &x))
-        snprintf(b, sizeof(b), I_CAN "%.0f L", x);
-    else
-        strcpy(b, I_CAN "-- L");
-    {
-        enum { SAMPLES = 6 };
-        static long long when[SAMPLES];
-        static long count[SAMPLES];
-        static int n;
-        static long scale = -1;
-        if (scale < 0)
-            scale = read_number(RT_DIR "/decoder.fuelscale", 1000);
-        strcpy(c, I_DROP "-- L/h");
-        if (cds_value(cds, "engine.consumption", "consumption", &x)) {
-            if (n == SAMPLES) {
-                memmove(when, when + 1, sizeof(when[0]) * (SAMPLES - 1));
-                memmove(count, count + 1, sizeof(count[0]) * (SAMPLES - 1));
-                --n;
-            }
-            when[n] = now_ms();
-            count[n] = (long)x;
-            ++n;
-            long counts = 0;
-            for (int i = 1; i < n; ++i)
-                counts += (count[i] - count[i - 1]) & 0xffff;
-            const double secs = n > 1 ? (when[n - 1] - when[0]) / 1000.0 : 0;
-            if (secs >= 2.0) {
-                const double lph = counts / secs * 0.0036 * scale / 1000.0;
-                double speed = 0;
-                if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed >= 5)
-                    snprintf(c, sizeof(c), lph / speed >= 0.9995 ? I_DROP "%.0f L/100km" : I_DROP "%.1f L/100km",
-                             lph / speed * 100.0);   /* 100 and more (pulling away) without the decimal: fits */
-                else
-                    snprintf(c, sizeof(c), I_DROP "%.1f L/h", lph);
-            }
-        }
-    }
-    if (paged) {
-        strcpy(pg[5], a);
-        strcpy(pg[6], b);
-        strcpy(pg[7], c);
-    } else {
-        /* "833 km  52 L  8.8 L/100km" does not fit at 380 px: the instantaneous consumption reads "L/100" then */
-        if (R + panel_width(a) + 16 + panel_width(b) + 12 > L - panel_width(c)) {
-            char* km = strstr(c, "L/100km");
-            if (km)
-                km[5] = 0;
-        }
-        panel_text_at(a, R, top[2], 0);
-        panel_text_at(b, R + panel_width(a) + 16, top[2], 0);   /* tank right after range */
-        panel_text_at(c, L, top[2], 2);
-    }
-    /* 4: outside, coolant, oil temperature, starter battery charge (CDS sensors.battery {"battery":N}, percent as
-     * BimmerGestalt's apps read it, "ACC battery"; 255 = not known). Four items spread evenly over the line. */
-    char d[40];
-    double out_value = 0;
-    const int have_out_value = cds_value(cds, "sensors.temperatureExterior", "temperatureExterior", &out_value);
-    x = out_value;
-    if (have_out_value)
-        snprintf(a, sizeof(a), I_THERMO "%.1f\xb0" "C", x);
-    else
-        strcpy(a, I_THERMO "--\xb0" "C");
-    if (cds_value(cds, "engine.temperature", "engine", &x))
-        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", x);
-    else
-        strcpy(b, I_COOLANT "--\xb0");
-    if (cds_value(cds, "engine.temperature", "oil", &x))
-        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", x);
-    else
-        strcpy(c, I_OIL "--\xb0");
-    if (cds_value(cds, "sensors.battery", "battery", &x) && x >= 0 && x < 255)
-        snprintf(d, sizeof(d), I_BATTERY "%.0f%%", x);
-    else
-        strcpy(d, I_BATTERY "--%");
-    if (paged) {
-        strcpy(pg[8], a);
-        strcpy(pg[9], b);
-        strcpy(pg[10], c);
-        strcpy(pg[11], d);
-        panel_pages(pg, top, L, R);
-        g_panel.have = 1;
-        return;
-    }
-    const char* items[4] = {a, b, c, d};
-    int total = 0;
-    for (int i = 0; i < 4; ++i)
-        total += panel_width(items[i]);
-    if (L - R - total < 3 * 6 && have_out_value) {   /* hot engine and cold outside at 380 px: "-12°C" */
-        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0" "C", out_value);
-        total = 0;
-        for (int i = 0; i < 4; ++i)
-            total += panel_width(items[i]);
-    }
-    {
-        const int gap = (L - R - total) / 3;
-        int xpos = R;
-        for (int i = 0; i < 4; ++i) {
-            panel_text_at(items[i], i == 3 ? L : xpos, top[3], i == 3 ? 2 : 0);
-            xpos += panel_width(items[i]) + (gap > 4 ? gap : 4);
-        }
-    }
-    g_panel.have = 1;
-}
-
-/* --panel: the box as a WAL sprite */
 typedef void* (*spr_create_ptr_fn)(void);
 typedef void (*spr_create_fn)(void*, unsigned long, const void*, unsigned long, unsigned long);
 typedef void (*spr_id_fn)(void*, unsigned long);
@@ -913,10 +555,8 @@ typedef void (*spr_assign_fn)(void*, unsigned long, unsigned long);
 typedef void (*spr_pos_fn)(void*, unsigned long, long, long);
 typedef void (*spr_size_fn)(void*, unsigned long, unsigned long, unsigned long);
 typedef void (*spr_visible_fn)(void*, unsigned long, int);
-enum { SPRITE_ID = 0x7a40 };
 /* background colour and opacity: decoder.panelbg, hex RRGGBBAA (user 2026-11-23: to match Android Auto's dark grey
- * buttons; default 000000B4, translucent black; the car: 323232F0). Read when the box's process starts (iDrive
- * restart). Text colour and outline follow from it (spr_rgba). */
+ * buttons; default 000000B4, translucent black; the car: 323232F0). Read when the overlay process starts. */
 static unsigned g_bg_r = 0, g_bg_g = 0, g_bg_b = 0, g_bg_a = 0xB4;
 
 static struct {
@@ -928,12 +568,9 @@ static struct {
     spr_size_fn size;
     spr_visible_fn visible;
     unsigned long window;
-    long x, y;
-    int created;
     volatile long long busy_since;   /* a WAL call in progress since (ms), 0 = none */
-    long long upload_at;
 } g_spr;
-static int g_spr_flip = 1;   /* decoder.panelflip, see spr_rgba */
+static int g_spr_flip = 1;   /* decoder.panelflip: bit 0 rows reversed (the WalServer reads sprites bottom-up), bit 1 columns */
 
 static void* spr_watchdog(void* arg)
 {
@@ -942,14 +579,12 @@ static void* spr_watchdog(void* arg)
         usleep(500000);
         const long long since = g_spr.busy_since;
         if (since && now_ms() - since > 4000) {
-            say("panel: a WAL call blocked for over 4 s, the box's process ends");
+            say("panel: a WAL call blocked for over 4 s, the overlay process ends");
             _exit(4);
         }
     }
     return 0;
 }
-
-static void corner_mask(void);
 
 static int spr_open(void)
 {
@@ -977,19 +612,6 @@ static int spr_open(void)
         return -1;
     }
     g_spr.window = (unsigned long)read_number(RT_DIR "/decoder.panelwin", 1024);
-    {
-        char size[16] = "";
-        panel_read(RT_DIR "/decoder.panelsize", size, sizeof(size));
-        const int trip = !strncmp(size, "trip", 4), car = !strncmp(size, "car", 3);
-        const int small = !trip && !car && strncmp(size, "full", 4) != 0;   /* the default */
-        g_panel.paged = small || trip || car;
-        g_panel.pages = small ? 2 : 1;
-        g_panel.page = car ? 2 : small && access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
-    }
-    g_panel.w = g_panel.paged ? PANEL_PAGED_W : PANEL_W;
-    g_panel.h = g_panel.paged ? PANEL_PAGED_H : PANEL_H;
-    g_spr.x = read_number(RT_DIR "/decoder.panelx", PANEL_X + PANEL_W - g_panel.w);
-    g_spr.y = read_number(RT_DIR "/decoder.panely", PANEL_Y);
     g_spr_flip = (int)read_number(RT_DIR "/decoder.panelflip", 1);
     {
         FILE* f = fopen(RT_DIR "/decoder.panelbg", "r");
@@ -1004,136 +626,23 @@ static int spr_open(void)
             fclose(f);
         }
     }
-    corner_mask();
     pthread_t t;
     if (pthread_create(&t, 0, spr_watchdog, 0) != 0) {
         say("panel: watchdog could not start");
         return -1;
     }
-    g_panel.ok = 1;
-    const char* const kind = !g_panel.paged      ? ""
-                             : g_panel.pages == 2 ? " (small)"
-                             : g_panel.page == 2  ? " (car only)"
-                                                  : " (trip only)";
-    say("panel: sprite 0x%x, %dx%d%s, window %lu at %ld,%ld, background %02x%02x%02x%02x", SPRITE_ID, g_panel.w,
-        g_panel.h, kind, g_spr.window, g_spr.x, g_spr.y, g_bg_r, g_bg_g, g_bg_b, g_bg_a);
+    say("panel: overlay, window %lu, background %02x%02x%02x%02x", g_spr.window, g_bg_r, g_bg_g, g_bg_b, g_bg_a);
     return 0;
 }
 
-/* coverage of the box with rounded corners (PANEL_RADIUS), and of the same shape 1 px inside it: the difference is
- * the 1 px outline (user 2026-11-23); 4 x 4 samples per pixel */
-static uint8_t g_corner[PANEL_W * PANEL_H_MAX], g_inner[PANEL_W * PANEL_H_MAX];
-static int shape_samples(int col, int row, double inset)
-{
-    int in = 0;
-    const double r = PANEL_RADIUS - inset;
-    for (int sy = 0; sy < 4; ++sy)
-        for (int sx = 0; sx < 4; ++sx) {
-            const double x = col + (sx + 0.5) / 4, y = row + (sy + 0.5) / 4;
-            const int W = g_panel.w, H = g_panel.h;
-            if (x < inset || y < inset || x > W - inset || y > H - inset)
-                continue;
-            const double cx = x < PANEL_RADIUS ? PANEL_RADIUS : x > W - PANEL_RADIUS ? W - PANEL_RADIUS : x;
-            const double cy = y < PANEL_RADIUS ? PANEL_RADIUS : y > H - PANEL_RADIUS ? H - PANEL_RADIUS : y;
-            in += (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
-        }
-    return in;
-}
-static void corner_mask(void)
-{
-    for (int row = 0; row < g_panel.h; ++row)
-        for (int col = 0; col < g_panel.w; ++col) {
-            g_corner[row * g_panel.w + col] = (uint8_t)(shape_samples(col, row, 0) * 255 / 16);
-            g_inner[row * g_panel.w + col] = (uint8_t)(shape_samples(col, row, 1) * 255 / 16);
-        }
-}
-
-/* the drawn box (coverage over PANEL_BG) as RGBA (user 2026-11-23): text and icons white on a dark background, black
- * on a light one (decoder.panelbg's luminance, BT.601); a 1 px outline derived from the background: a quarter of the
- * way towards the text colour (lighter on dark, darker on light), at least as opaque as the background, half way to
- * opaque. Layers, each "over" the one below (straight alpha): background, outline, text; then the rounded corners.
- * The WalServer reads sprite textures bottom-up (car 2026-11-06, nbt_wal_present; car 2026-11-23: the box came out
- * upside down): rows are written in reverse order. decoder.panelflip: bit 0 rows reversed (default 1), bit 1 columns
- * reversed (2, or 3 for both, if the box is still mirrored left-right). */
-static void spr_rgba(uint8_t* out)
-{
-    const unsigned luma = (299 * g_bg_r + 587 * g_bg_g + 114 * g_bg_b) / 1000;
-    const double fg = luma > 128 ? 0 : 255;                              /* text and icons */
-    const double bg[3] = {g_bg_r, g_bg_g, g_bg_b}, bga = g_bg_a / 255.0;
-    const double ol[3] = {bg[0] + (fg - bg[0]) / 4, bg[1] + (fg - bg[1]) / 4, bg[2] + (fg - bg[2]) / 4};
-    const double ola = (1 + bga) / 2;
-    const int W = g_panel.w, H = g_panel.h;
-    for (int i = 0; i < W * H; ++i) {
-        const int row = i / W, col = i % W;
-        const int src = ((g_spr_flip & 1) ? H - 1 - row : row) * W + ((g_spr_flip & 2) ? W - 1 - col : col);
-        const int d = g_panel.draw[src] - PANEL_BG;
-        const double t = d <= 0 ? 0 : d >= PANEL_FG - PANEL_BG ? 1 : (double)d / (PANEL_FG - PANEL_BG);
-        const double outer = g_corner[src] / 255.0, inner = g_inner[src] / 255.0;
-        const double w = outer > 0 && outer > inner ? (outer - inner) / outer : 0;   /* the outline's share */
-        double c[3] = {bg[0], bg[1], bg[2]}, a = bga;
-        if (w > 0) {   /* outline over the background */
-            const double oa = ola * w, na = oa + a * (1 - oa);
-            for (int k = 0; k < 3; ++k)
-                c[k] = na > 0 ? (ol[k] * oa + c[k] * a * (1 - oa)) / na : 0;
-            a = na;
-        }
-        if (t > 0) {   /* text over both */
-            const double na = t + a * (1 - t);
-            for (int k = 0; k < 3; ++k)
-                c[k] = na > 0 ? (fg * t + c[k] * a * (1 - t)) / na : 0;
-            a = na;
-        }
-        for (int k = 0; k < 3; ++k)
-            out[4 * i + k] = (uint8_t)(c[k] + 0.5);
-        out[4 * i + 3] = (uint8_t)(a * outer * 255 + 0.5);
-    }
-}
-
-/* upload the box if its picture changed (at most once a second); the first upload also places it */
-static void spr_update(void)
-{
-    static uint8_t rgba[PANEL_W * PANEL_H_MAX * 4], last[PANEL_W * PANEL_H_MAX * 4];
-    const long long now = now_ms();
-    if (!g_panel.have || now < g_spr.upload_at)
-        return;
-    spr_rgba(rgba);
-    if (g_spr.created && !memcmp(rgba, last, sizeof(rgba)))
-        return;
-    memcpy(last, rgba, sizeof(rgba));
-    g_spr.upload_at = now + 1000;
-    const long long t0 = now_ms();
-    g_spr.busy_since = t0;
-    g_spr.create(g_spr.app, SPRITE_ID, rgba, g_panel.w, g_panel.h);
-    if (!g_spr.created) {
-        g_spr.assign(g_spr.app, SPRITE_ID, g_spr.window);
-        g_spr.pos(g_spr.app, SPRITE_ID, g_spr.x, g_spr.y);
-        g_spr.size(g_spr.app, SPRITE_ID, g_panel.w, g_panel.h);
-        g_spr.visible(g_spr.app, SPRITE_ID, 0);
-        g_spr.created = 1;
-    }
-    g_spr.busy_since = 0;
-    const long long dt = now_ms() - t0;
-    if (dt > 200)
-        say("panel: sprite upload took %lld ms", dt);
-}
-
-static void spr_visible(int show)
-{
-    if (!g_spr.created)
-        return;
-    g_spr.busy_since = now_ms();
-    g_spr.visible(g_spr.app, SPRITE_ID, show);
-    g_spr.busy_since = 0;
-}
-
-/* main process: the box's process and the pipe that tells it whether Android Auto's window is shown */
+/* main process: the overlay process and the pipe that tells it whether Android Auto's window is shown */
 static struct {
     int fd, last, tried;
     long long sent_at;
 } g_panelc = {-1, -1, 0, 0};
 
 /* Volume pill (user 2026-11-24, as NBT-AAD's volume_osd): iDrive's own volume bar is under Android Auto's window, so
- * the box's process shows the car's volume (nbt_knob writes it to VOLUME_FILE on every step) in a second sprite for
+ * the overlay process shows the car's volume (nbt_knob writes it to VOLUME_FILE on every step) in a second sprite for
  * VOL_SHOW_MS after each change, while Android Auto's window is shown. Off with volume-osd.off in the package. */
 #define VOLUME_FILE "/fs/ram3/nbt-aa-native/volume"
 enum { VOL_ID = 0x7a41, VOL_W = 400, VOL_H = 56, VOL_X = (1280 - VOL_W) / 2, VOL_Y = 24, VOL_RADIUS = 28,
@@ -1227,8 +736,8 @@ static void panel_open(void)
     if (g_opt.panel || g_opt.dummy || g_panelc.tried)   /* no master switch any more (user 2026-11-23): iDrive's page decides */
         return;
     g_panelc.tried = 1;
-    if (g_opt.width < PANEL_X + PANEL_W) {
-        say("panel: window only %d wide (split screen), no box", g_opt.width);
+    if (g_opt.width < 1259) {
+        say("panel: window only %d wide (split screen), no overlay", g_opt.width);
         return;
     }
     int p[2];
@@ -1269,7 +778,7 @@ static void panel_open(void)
     say("panel: process %d started", (int)pid);
 }
 
-/* main process: tell the box's process whether Android Auto's window is shown (on a change, else every second) */
+/* main process: tell the overlay process whether Android Auto's window is shown (on a change, else every second) */
 static void panel_tell(int show, int force)
 {
     if (g_panelc.fd < 0)
@@ -1290,65 +799,15 @@ static void panel_tell(int show, int force)
 
 static void panel_hide(void)
 {
-    if (!g_opt.panel) {
+    if (!g_opt.panel)
         panel_tell(0, 1);
-        return;
-    }
-    if (!g_panel.ok || !g_panel.shown)
-        return;
-    g_panel.shown = 0;
-    spr_visible(0);
-    say("panel: hidden");
 }
 
-/* main process: after the window policy, tell the box's process; force = Android Auto's window was just set.
- * --panel: redraw every second, upload on a change, show / hide with Android Auto's window */
+/* main process: after the window policy, tell the overlay process; force = Android Auto's window was just set */
 static void panel_policy(int force)
 {
-    if (!g_opt.panel) {
+    if (!g_opt.panel)
         panel_tell(g_win.shown == 1, force);
-        return;
-    }
-    if (!g_panel.ok)
-        return;
-    const long long now = now_ms();
-    /* drawn every second (the short-term average speed integrates there), uploaded to the window server only while
-     * the box is to be shown: a hidden box causes no WAL traffic */
-    /* user 2026-11-24: the car data moved to the Car Panel app; the box over Android Auto only with panel.on */
-    static int enabled = -1;
-    if (enabled < 0)
-        enabled = access(RT_DIR "/panel.on", F_OK) == 0;
-    const int want = enabled && g_win.shown == 1 && access(PANEL_OFF_FILE, F_OK) != 0;
-    if (g_panel.pages == 2) {   /* another page (long NAV): drawn and uploaded at once */
-        const int page = access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
-        if (page != g_panel.page) {
-            g_panel.page = page;
-            g_panel.text_at = 0;
-            g_spr.upload_at = 0;
-            say("panel: page %d", page);
-        }
-    }
-    if (now >= g_panel.text_at) {
-        g_panel.text_at = now + 1000;
-        panel_compose();
-        if (want)
-            spr_update();
-    }
-    if (!want) {
-        panel_hide();
-        return;
-    }
-    if (g_panel.shown)
-        return;
-    if (!g_spr.created) {   /* first showing: upload now */
-        g_spr.upload_at = 0;
-        spr_update();
-        if (!g_spr.created)
-            return;
-    }
-    spr_visible(1);
-    g_panel.shown = 1;
-    say("panel: shown");
 }
 
 /* ---- display thread ---- */
@@ -1987,7 +1446,7 @@ static int read_session(int fd)
     return -1;
 }
 
-/* --panel: the box's process; stdin = the main process's pipe */
+/* --panel: the overlay process; stdin = the main process's pipe */
 static int run_panel(void)
 {
     if (spr_open() != 0)
@@ -2007,20 +1466,13 @@ static int run_panel(void)
         }
         if (g_quit)
             break;
-        panel_policy(0);
         vol_policy();
     }
-    say("panel: main process gone, box removed");
-    panel_hide();
+    say("panel: main process gone, overlay removed");
     vol_show(0);
     if (g_vol.created) {
         g_spr.busy_since = now_ms();
         g_spr.destroy(g_spr.app, VOL_ID);
-        g_spr.busy_since = 0;
-    }
-    if (g_spr.created) {
-        g_spr.busy_since = now_ms();
-        g_spr.destroy(g_spr.app, SPRITE_ID);
         g_spr.busy_since = 0;
     }
     usleep(300000);
@@ -2096,18 +1548,6 @@ static int run(void)
             if (!g_quit)
                 say("input: %s: %s", g_opt.input, strerror(errno));
             break;
-        }
-        /* the trip computer box at the start of a session (user 2026-11-23): shown only with "Trip computer: on" in
-         * iDrive's Android Auto page (panel-at-start in the package, default off); long NAV still toggles it */
-        if (!g_opt.bench) {
-            unlink(PANEL_PAGE2_FILE);   /* the paged box starts on its first page */
-            if (access(RT_DIR "/panel-at-start", F_OK) == 0)
-                unlink(PANEL_OFF_FILE);
-            else {
-                const int off = open(PANEL_OFF_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-                if (off >= 0)
-                    close(off);
-            }
         }
         const long long t0 = now_ms();
         const int end = read_session(fd);
@@ -2195,14 +1635,14 @@ int main(int argc, char** argv)
     snprintf(timeout, sizeof(timeout), "%ld", read_number(RT_DIR "/decoder.timeout", 3000));
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
     if (g_opt.panel)
-        say("nbt_decoder --panel: the trip computer box");
+        say("nbt_decoder --panel: the overlay (volume pill)");
     else if (g_opt.dummy)
         say("nbt_decoder --dummy: the placeholder stream");
     else
         say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
-    if (g_opt.bench || g_opt.panel)   /* the box is only a WAL client: no video calls, no NvKdLaunch */
+    if (g_opt.bench || g_opt.panel)   /* the overlay is only a WAL client: no video calls, no NvKdLaunch */
         _exit(run());
     /* the video calls need libKD's thread setup: run inside NvKdLaunch */
     void* kd = dlopen("libKD.so", RTLD_NOW | RTLD_GLOBAL);
