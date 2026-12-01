@@ -734,18 +734,26 @@ void voiceIfNeeded() {
 // only once the table has had no call connection and no other interrupting connection (not a main source, not our b8)
 // for 2 s; the [Source] table lines show what the car did.
 long long g_callGoneMs = 0;                    // under g_voiceMx: the call connection left the table (0 = still there)
+// CarPlay (user 2026-12-01): the iPhone's own calls are left to the iPhone (it pauses and resumes its music itself);
+// only another phone's call on the car's telephone pauses CarPlay's music. Which one it is: the iPhone's call state
+// (/fs/ram3/nbt-aa-phonecall) 1.5 s after the call connection came; then the explicit Pause (127), and Play (126) after.
+long long g_callCpCheckMs = 0;                 // under g_voiceMx: when to decide (0 = nothing to decide)
+bool g_callCpPaused = false;                   // under g_voiceMx: that pause was CarPlay's (Play 126 after, not 85)
 
 // under g_voiceMx: the call is over
 void callOver() {
     g_callActive = false;
     g_callGoneMs = 0;
+    g_callCpCheckMs = 0;
     unlink("/fs/ram3/nbt-aa-call");
     const int st = mediaState();
     if (g_callPaused) {
         g_callPaused = false;
         const bool play = sessionRunning() && g_lastSource == (int)g_auxSource && st != 2;
+        const unsigned key = g_callCpPaused ? 126 : 85;
+        g_callCpPaused = false;
         printf("[Call] call over: phone media state %d%s\n", st, play ? ", play again" : ", nothing to do");
-        if (play) { wheelKeyLine(85, 1, "CALL_RESUME"); wheelKeyLine(85, 0, "CALL_RESUME"); }
+        if (play) { wheelKeyLine(key, 1, "CALL_RESUME"); wheelKeyLine(key, 0, "CALL_RESUME"); }
     } else {
         printf("[Call] call over\n");
     }
@@ -772,7 +780,11 @@ void callState(int call, bool other) {
     // the HMI plugin sends iDrive's call screen back while Android Auto was on screen (aa_entry_plugin, kCall)
     if (FILE* cf = fopen("/fs/ram3/nbt-aa-call", "w")) fclose(cf);
     const int st = mediaState();
-    if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
+    if (carPlaySession()) {   // the iPhone's own call or another phone's: decided in 1.5 s (callIfNeeded)
+        g_callCpCheckMs = nowMs() + 1500;
+        printf("[Call] call (connection %03X): CarPlay: the iPhone's own call or another phone's, decided in 1.5 s\n",
+               call);
+    } else if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
         printf("[Call] call (connection %03X): pause the phone until it is over\n", call);
         wheelKeyLine(85, 1, "CALL_PAUSE");
         wheelKeyLine(85, 0, "CALL_PAUSE");
@@ -787,6 +799,22 @@ void callState(int call, bool other) {
 // main thread: the call connection has stayed gone for 2 s
 void callIfNeeded() {
     pthread_mutex_lock(&g_voiceMx);
+    if (g_callActive && g_callCpCheckMs && nowMs() >= g_callCpCheckMs) {
+        g_callCpCheckMs = 0;
+        const int st = mediaState();
+        if (access("/fs/ram3/nbt-aa-phonecall", F_OK) == 0) {
+            printf("[Call] the iPhone's own call: its music left to the iPhone\n");
+        } else if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
+            printf("[Call] another phone's call: pause CarPlay until it is over\n");
+            wheelKeyLine(127, 1, "CALL_PAUSE");
+            wheelKeyLine(127, 0, "CALL_PAUSE");
+            g_callPaused = true;
+            g_callCpPaused = true;
+        } else {
+            printf("[Call] another phone's call, source %02X, phone media state %d: nothing to pause\n",
+                   g_lastSource < 0 ? 0xFF : g_lastSource, st);
+        }
+    }
     if (g_callActive && g_callGoneMs && nowMs() - g_callGoneMs >= 2000) callOver();
     pthread_mutex_unlock(&g_voiceMx);
 }

@@ -137,6 +137,11 @@ struct stream {
 };
 
 static struct stream g_s[3];   /* types 100, 101, 102 */
+/* A call over CarPlay (a telephony stream open; car 2026-12-01: music started from CarPlay sometimes went on at low
+ * volume under a call made from CarPlay: the iPhone kept sending it, and prompts, the call among them, only duck music to
+ * a quarter). The iPhone pauses and resumes its music for its own calls itself (user 2026-12-01: left to it); while the
+ * call stream is open any music that still comes is not heard (taken from its queue, so none piles up). */
+static volatile int g_calls;
 volatile int audio_playing;
 
 /* After a pause key the queued music would play on (0.2-0.4 s, plus the car's output), and the iPhone still sends a
@@ -426,6 +431,9 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         return -1;
     }
     s->on = 1;
+    if (!strcmp(audio_type, "telephony")) {
+        ++g_calls;
+    }
     *data_port = s->data_port;
     *control_port = s->control_port;
     say("audio %d (%s): %s %u Hz, %u channel(s) -> %s, ports %u / %u", type, audio_type, codec_name(s->codec),
@@ -451,6 +459,8 @@ void audio_stream_close(int type)
         decoder_close(s->dec);
         s->dec = 0;
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
+        if (!strcmp(s->audio_type, "telephony") && g_calls > 0)
+            --g_calls;
         pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
@@ -559,8 +569,8 @@ static void mix_main(short* o, unsigned frames)
             g_duck -= 1.0 / 2400;
         else if (!p && g_duck < 1.0)
             g_duck += 1.0 / 24000;
-        l = (m ? (int)(ml * g_duck) : 0) + pl;
-        r = (m ? (int)(mr * g_duck) : 0) + pr;
+        l = (m && !g_calls ? (int)(ml * g_duck) : 0) + pl;
+        r = (m && !g_calls ? (int)(mr * g_duck) : 0) + pr;
         clamp(&l);
         clamp(&r);
         o[2 * i] = (short)l;
