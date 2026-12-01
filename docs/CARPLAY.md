@@ -42,19 +42,9 @@ head units with the same limitation:
 4. A network link over NCM (IPv6 link-local), then AirPlay on port 7000: pairing and encryption, the screen as H.264,
    the sound streams, the microphone and the controller (CarPlay supports a rotary knob).
 
-### The NBT's own Bluetooth (`car-bt`, test)
-
-After a call over the NBT's Bluetooth the iPhone may keep playing music to that Bluetooth, while the car listens to
-CarPlay (2026-11-27): for the iPhone the CarPlay car and the NBT's Bluetooth are two devices. With the NBT's Bluetooth
-address in `carplay/car-bt` (one line, `aa:bb:cc:dd:ee:ff`) the identification also names it, as a Bluetooth transport
-component without iAP2 (wired: identifier 2, wireless: 3). As far as known here a factory CarPlay car does this and
-the iPhone then treats both as one car; not confirmed on this car. If the iPhone rejects the identification, it is
-sent again without it. Without the file nothing changes. The plain workaround: Bluetooth "Audio" off for the iPhone
-in iDrive.
-
 ### Bluetooth audio off while CarPlay runs
 
-The car-bt test did not help (car 2026-11-27). The iPhone asks for it itself: right after a session starts it sends
+The iPhone asks for it itself: right after a session starts it sends
 the AirPlay command `disableBluetooth {deviceID: its Bluetooth address}`. nbt_carplay writes that address into
 `/fs/ram3/nbt-aa-bt-off`; native_service removes the file when the session ends. nbt_knob then does what iDrive's
 device configuration does when "Audio" is unticked (MOST trace 2026-11-27): FBlock 54 (Bluetooth, address 204C)
