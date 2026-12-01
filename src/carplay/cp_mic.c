@@ -36,6 +36,7 @@ static volatile int g_closing;
 static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames, g_codec;
+static int g_call;   /* the main audio stream is a call's (audioType telephony), not Siri's */
 
 /* the packet maker: samples in (any rate, channels 0 and 1 averaged), RTP packets out */
 struct mic {
@@ -166,6 +167,22 @@ static void* mic_thread(void* arg)
     c.interleaved = in_ch > 1;
     c.cookie = 0x0ABABABA;
     c.timeout_ms = 2000;
+    /* A call: natp first (car 2026-12-01: for calls dialled from CarPlay the iPhone starts the microphone with the
+     * dialling, 0.1 s before or after its call state; natp opened the bus 0.25 s after us, got nothing, and the iPhone
+     * got the raw microphones instead of natp's uplink; answered calls start it after natp has it). So for a call
+     * our capture opens only after up to 1.5 s without natp's capture (a call only over CarPlay: no natp). */
+    if (g_call) {
+        const long long t0 = ms_now();
+        struct micshm* ms = 0;
+        while (!g_closing && !g_stop && ms_now() - t0 < 1500) {
+            if ((ms = mic_shared()) && (uint32_t)ms_now() - ms->stamp_ms < 300)
+                break;
+            ms = 0;
+            sleep_ms(20);
+        }
+        say("mic: a call: %s after %lld ms", ms ? "natp's capture runs" : "no capture by natp, ours opens",
+            ms_now() - t0);
+    }
     r = a.open(&h, &c);
     if (r || !h) {
         say("mic: %s: open failed (%d)", endpoint, r);
@@ -297,7 +314,7 @@ out:
 }
 
 void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
-               int payload_type, int frames_per_packet)
+               int payload_type, int frames_per_packet, int call)
 {
     (void)payload_type;
     mic_stop();
@@ -311,6 +328,7 @@ void mic_start(const struct net_addr* to, const unsigned char key[32], int codec
     g_rate = rate;
     g_channels = channels;
     g_frames = frames_per_packet > 0 && frames_per_packet <= 4096 ? frames_per_packet : 0;
+    g_call = call;
     g_closing = 0;
     g_on = !pthread_create(&g_thread, 0, mic_thread, 0);
 }

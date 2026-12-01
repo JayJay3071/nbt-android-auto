@@ -193,7 +193,7 @@ struct encoder* encoder_open(int rate, int channels);
 int encoder_run(struct encoder* e, const short* pcm, unsigned frames, unsigned char* out, unsigned max);   /* bytes */
 void encoder_close(struct encoder* e);
 void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
-               int payload_type, int frames_per_packet);
+               int payload_type, int frames_per_packet, int call);   /* call: audioType telephony */
 void mic_stop(void);
 
 /* ---- cp_input.c: nbt_knob's key lines ---- */

@@ -239,7 +239,7 @@ struct session {
     pthread_t ntp_rx, ntp_tx;
     int ntp_on;
     /* streams */
-    int screen, audio[3], mic_pending;
+    int screen, audio[3], mic_pending, mic_call;
     struct net_addr mic_to;
     unsigned char mic_key[32];
     int mic_rate, mic_channels, mic_frames, mic_codec;
@@ -1407,6 +1407,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
                 s->mic_rate = rate;
                 s->mic_channels = ch;
                 s->mic_frames = (int)bp_num_or(st, "framesPerPacket", 0);
+                s->mic_call = audio_type && !strcmp(audio_type, "telephony");
                 s->mic_pending = 1;
             }
         } else if (type == 130 && g_wireless && bp_text(st, "clientTypeUUID") &&
@@ -1664,7 +1665,8 @@ static void* session_thread(void* arg)
                 break;
             if (s->mic_pending) {   /* after the SETUP answer, as xcertplay */
                 s->mic_pending = 0;
-                mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels, 100, s->mic_frames);
+                mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels, 100, s->mic_frames,
+                          s->mic_call);
             }
             memmove(plain, plain + used, pn - (unsigned)used);
             pn -= (unsigned)used;

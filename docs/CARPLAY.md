@@ -80,7 +80,9 @@ reduced) to `input_stereo_4` channel 1 and the downlink for the amplifier to cha
 puts the call's sound into the downlink channel of natp's capture (only if its buffers can be written, checked once per
 open), so natp's echo canceller has the far end, and copies natp's uplink to `/dev/shmem/nbt-cp-mic`; cp_mic.c sends that
 to the iPhone while it comes (`NBT_MIC_HF_GAIN`, default 1), the raw microphones otherwise. `/fs/ram3/nbt-cp-mic-raw`
-present: neither (the raw microphones, as before). Not car-tested yet.
+present: neither (the raw microphones, as before). For a call (main audio stream `telephony`) our own capture opens
+only after up to 1.5 s without natp's: the iPhone starts the microphone with the dialling, before natp opens the bus
+(car 2026-12-01: 0.25 s later, then it got nothing). Car-tested 2026-12-01 for answered calls.
 
 natp loads its libraries only at its start, and stopping it resets the head unit (car 2026-12-01). The starter launches
 it once the HMI has started (`/dev/shmem/HmiStarted`), so boot.sh, started when the HMI creates our plugin, links the
