@@ -48,6 +48,11 @@ static void media(unsigned code)
     airplay_hid(HID_MEDIA, &r, 1);
 }
 
+void input_media_key(unsigned code)   /* cp.h: the media HID now, 1 play, 2 pause */
+{
+    media(code);
+}
+
 /* the telephony HID: one byte, the index into the descriptor's usages (1 = hook switch, 3 = drop), then 0 */
 static void phone(unsigned code)
 {

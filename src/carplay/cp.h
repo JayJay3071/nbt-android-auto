@@ -175,6 +175,8 @@ int audio_format(unsigned long long format, int* codec, int* rate, int* channels
 const char* codec_name(int codec);
 extern volatile int audio_playing;   /* the iPhone's playback state (iAP2 NowPlaying): 1 playing */
 void audio_set_playing(int playing); /* cp_iap2.c, from NowPlaying */
+void audio_call_state(int on);        /* cp_iap2.c: the iPhone has a call (1) / none (0) */
+void input_media_key(unsigned code);  /* cp_input.c: the media HID now (1 play, 2 pause) */
 void audio_media_pause(void);        /* a pause key: queued media dropped, arriving media ignored until playing again */
 void audio_media_resume(void);       /* a play key: media taken again at once */
 void audio_media_skip(void);         /* next / previous while playing: queued media dropped, arriving media ignored

@@ -91,7 +91,8 @@ phone if it plays on Android Auto's source; it plays again once the table has ha
 interrupting one) for 2 s, so ringing and picking up count as one call (`NBT_CALL_PAUSE=0` off).
 With CarPlay, the iPhone's own calls are left to the iPhone (it pauses and resumes its music itself); only a call of
 another phone on the car's telephone (no call reported by the iPhone 1.5 s after `090` / `093` came) pauses CarPlay
-(explicit Pause 127, Play 126 afterwards).
+(explicit Pause 127, Play 126 afterwards). If the iPhone does not resume its music 2 s after its own call (the YouTube
+app sometimes does not), `nbt_carplay` sends an explicit Play, once more 2 s later, when the music played as the call began.
 iDrive's call screens: a call (connection `090`, `nbt_knob` marks it with `/fs/ram3/nbt-aa-call`) that starts while
 Android Auto is on screen, or left it less than 3 s before, is over Android Auto until 6 s after it ends. Meanwhile our
 page losing the focus for 1 s is one of iDrive's call screens; iDrive ignores our focus events while it is up, so

@@ -147,6 +147,9 @@ static struct stream g_s[3];   /* types 100, 101, 102 */
  * call stream is open any music that still comes is not heard (taken from its queue, so none piles up). */
 static volatile int g_calls;
 volatile int audio_playing;
+static int g_call_on;                     /* the iPhone has a call (iAP2 call state, cp_iap2.c) */
+static int g_call_played;                 /* ... and its music played when it began */
+static volatile unsigned g_call_gen;      /* +1 at each call's start */
 
 /* After a pause key the queued music would play on (0.2-0.4 s, plus the car's output), and the iPhone still sends a
  * little after it paused (car 2026-11-24: a short burst after the pause). So: the queue is dropped and arriving media
@@ -488,6 +491,46 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
     say("audio %d (%s): %s %u Hz, %u channel(s) -> %s, ports %u / %u", type, audio_type, codec_name(s->codec),
         s->rate, s->channels, s->queue == Q_MEDIA ? "media" : "prompts", s->data_port, s->control_port);
     return 0;
+}
+
+/* Music after the iPhone's call (user 2026-12-01): iOS pauses it for the call and resumes it itself, but the YouTube app
+ * sometimes stays paused. So if the music played when the call began (the iPhone reports the call before its pause for
+ * it, car 2026-12-01; music paused before the call is left paused), an explicit Play (media HID 1, not play / pause:
+ * nothing happens if it plays already) goes 2 s after the call's end (iOS resumed about 1.5 s after it, car 2026-12-01)
+ * unless it plays again by then, once more 2 s later if still not. */
+static void* call_play_thread(void* arg)
+{
+    const unsigned gen = (unsigned)(size_t)arg;
+    int tries;
+    for (tries = 1; tries <= 2; ++tries) {
+        sleep_ms(2000);
+        if (gen != g_call_gen)
+            return 0;   /* another call began */
+        if (audio_playing) {
+            say("audio: after the call: music plays%s", tries == 1 ? " (the iPhone resumed it)" : "");
+            return 0;
+        }
+        input_media_key(1);
+        say("audio: after the call: music did not play again, play sent (%d)", tries);
+    }
+    return 0;
+}
+
+void audio_call_state(int on)
+{
+    pthread_t t;
+    if (on && !g_call_on) {
+        g_call_on = 1;
+        ++g_call_gen;
+        g_call_played = audio_playing;
+        say("audio: a call: %s", g_call_played ? "music was playing (played again after it if the iPhone does not)"
+                                                : "no music was playing");
+    } else if (!on && g_call_on) {
+        g_call_on = 0;
+        if (g_call_played && pthread_create(&t, 0, call_play_thread, (void*)(size_t)g_call_gen) == 0)
+            pthread_detach(t);
+        g_call_played = 0;
+    }
 }
 
 void audio_stream_close(int type)
