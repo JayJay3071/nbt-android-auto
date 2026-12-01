@@ -1280,7 +1280,7 @@ static void box_take(void)
  * 22 px, made bold by drawing it twice, 1 px apart), at the bar's left edge as on the photo.
  * The level comes from /fs/ram3/nbt-aa-volume, one line "<number> <level> <maximum> <muted 0/1> <type>", written by
  * nbt_knob from the audio master's volume status (MOST 20/00 C08) on every step (the number counts up, so the same
- * level again, at the maximum, shows the popup too). Type 1 = "Entertainment", 2 = "Telephone" (the keys during a call,
+ * level again, at the maximum, shows the popup too). Type 1 = "Entertainment", 2 = "Telephone call" (the keys during a call,
  * car 2026-12-01), others "Volume".
  * By hand: echo "1 12 40 0 1" > /fs/ram3/nbt-aa-volume
  * The first line read is only the starting point. Shown for VOL_SHOW_MS after the last change (the stock timing is
@@ -1383,7 +1383,7 @@ static int g_vol_base_muted = -1, g_vol_base_type = -1;
 static void vol_base(int muted, int type)
 {
     const int by = VOL_BAR_Y, iy = VOL_BAR_Y + (VOL_BAR_H - VOL_ICON_H) / 2;
-    vol_text(type == 1 ? "Entertainment" : type == 2 ? "Telephone" : "Volume", VOL_BAR_X, VOL_TEXT_TOP);
+    vol_text(type == 1 ? "Entertainment" : type == 2 ? "Telephone call" : "Volume", VOL_BAR_X, VOL_TEXT_TOP);
     for (int row = 0; row < VOL_H; ++row)
         for (int col = 0; col < VOL_W; ++col) {
             const int cover = vol_cover(col, row, 0), inner = vol_cover(col, row, 1);

@@ -292,7 +292,7 @@ the stock popup names the audio.
   within 1 s after the mute key (15/0C C04). The decoder reads the file every 50 ms; the first line it reads is only
   the starting point.
 - By hand: `echo "1 12 100 0 1" > /fs/ram3/nbt-aa-volume`, then the same with 2, 3, ...
-- Type 1 is shown as "Entertainment", type 2 (kind `19`) as "Telephone", any other as "Volume".
+- Type 1 is shown as "Entertainment", type 2 (kind `19`) as "Telephone call", any other as "Volume".
 - Shown for 3 s after the last change (the stock popup's time is not measured), then faded out in 6 steps over
   300 ms (6 uploads); only while Android Auto's window is shown (on iDrive's own pages iDrive's popup is visible).
 - Corners and outline as the trip box's: radius 16, a 1 px outline a quarter of the way from the panel to white.
