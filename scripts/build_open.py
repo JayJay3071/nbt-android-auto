@@ -15,6 +15,7 @@ Example:
       --pem-dir .local/release-payload/NBT-AndroidAuto-Python-2026.11.10.2/payload/rt
 """
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -123,7 +124,9 @@ def main():
 
     env = ["-e", "PROGRAMS=" + " ".join(selected), "-e", "HMI_MODE=" + requested_mode, *hmi_options]
     rel = work.relative_to(ROOT).as_posix()
-    command = ["docker", "run", "--rm", "--platform", "linux/amd64",
+    # as the calling user: root-owned output (FFmpeg's) could not be removed without sudo
+    user = ["--user", "%d:%d" % (os.getuid(), os.getgid()), "-e", "HOME=/tmp"] if hasattr(os, "getuid") else []
+    command = ["docker", "run", "--rm", "--platform", "linux/amd64", *user,
                "-v", "%s/build/qnx-open:/opt/qnx-open" % ROOT, "-v", "%s:/repo" % ROOT, "-w", "/repo/" + rel,
                "-e", "PATH=/opt/qnx-open/bin:/usr/bin:/bin", *env, "qnx-open-host", "sh", "build-open.sh"]
     print("building in the toolchain container:", rel, flush=True)
