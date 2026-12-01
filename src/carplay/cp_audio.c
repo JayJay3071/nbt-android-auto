@@ -482,8 +482,12 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
     s->on = 1;
     if (!strcmp(audio_type, "telephony")) {
         s->call = 1;
-        if (g_cs)
+        if (g_cs) {
+            /* the shim starts 40 ms behind the newest sample: silence there, not the end of the last call (user
+             * 2026-12-01: heard very shortly when the next call began) */
+            memset(g_cs->ring, 0, sizeof(g_cs->ring));
             g_cs->active = 1;
+        }
         ++g_calls;
     }
     *data_port = s->data_port;
