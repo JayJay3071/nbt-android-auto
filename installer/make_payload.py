@@ -38,6 +38,7 @@ FILES = [
     (REPO / 'scripts' / 'nbt-aa-boot.sh', 'rt/boot.sh', RT + '/boot.sh', '700'),
     (REPO / 'scripts' / 'nbt-aa-restart.sh', 'rt/restart.sh', RT + '/restart.sh', '700'),
     (REPO / 'scripts' / 'nbt-gpu-watch.sh', 'rt/gpu-watch.sh', RT + '/gpu-watch.sh', '700'),
+    (REPO / 'scripts' / 'nbt-a2i-shim.sh', 'rt/a2i-shim.sh', RT + '/a2i-shim.sh', '700'),
     (ENTRY / 'NbtAndroidAuto' / 'libNbtAndroidAuto.so', 'plugin/libNbtAndroidAuto.so', PLUGIN + '/libNbtAndroidAuto.so', '755'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto.xml', 'plugin/NbtAndroidAuto.xml', PLUGIN + '/NbtAndroidAuto.xml', '644'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto_ALL_Texts.zip', 'plugin/NbtAndroidAuto_ALL_Texts.zip',
@@ -101,6 +102,9 @@ def main():
     if carplay and carplay.is_file():
         files = list(files) + [(carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700')]
         print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
+    shim = args.built.resolve() / 'programs' / 'libnbt_a2i_shim.so' if args.built else None
+    if shim and shim.is_file():
+        files = list(files) + [(shim, 'rt/libnbt_a2i_shim.so', RT + '/libnbt_a2i_shim.so', '755')]
     if OUT.exists():
         shutil.rmtree(OUT)
     entries = []

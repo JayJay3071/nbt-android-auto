@@ -11,13 +11,19 @@
  * /fs/ram3/nbt-aa-mic exists while it runs (nbt_knob: the car's own source is muted meanwhile).
  * Nothing for 1.5 s: closed and opened again (car 2026-12-01: during a call over CarPlay the car's own telephone
  * sometimes held the microphone and the capture got nothing, sometimes not; a new open gets it once it is free).
+ * It is the car's hands-free engine natp that holds it, when it opened it first for the call: with libnbt_a2i_shim.so
+ * in natp its capture is copied to shared memory (cp_callshm.h) and taken from there whenever it comes; ours otherwise.
  */
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "cp.h"
 #include "cp_a2i.h"
+#include "cp_callshm.h"
 #include "cp_crypto.h"
 
 #define MIC_FLAG "/fs/ram3/nbt-aa-mic"
@@ -29,32 +35,120 @@ static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames, g_codec;
 
+/* the packet maker: samples in (any rate, channels 0 and 1 averaged), RTP packets out */
+struct mic {
+    int s, gain;
+    unsigned per_packet, n, pos, seq, ts;
+    int prev;
+    short* pkt;
+    unsigned char* wire;
+    unsigned char opus[1500];
+    struct encoder* enc;
+    unsigned long long counter, sent;
+};
+
+static void mic_samples(struct mic* m, const short* sm, size_t count, unsigned ch, unsigned rate)
+{
+    size_t f;
+    for (f = 0; f < count; ++f, sm += ch) {
+        const int cur = ch > 1 ? (sm[0] + sm[1]) / 2 : sm[0];
+        while (m->pos < (unsigned)g_rate) {   /* outputs between prev and cur */
+            int v = (m->prev + (int)((long long)(cur - m->prev) * m->pos / g_rate)) * m->gain, k;
+            if (v > 32767)
+                v = 32767;
+            if (v < -32768)
+                v = -32768;
+            for (k = 0; k < g_channels; ++k)
+                m->pkt[m->n * g_channels + k] = (short)v;
+            if (++m->n == m->per_packet) {
+                unsigned char nonce[12];
+                unsigned i;
+                unsigned bytes = m->per_packet * 2 * (unsigned)g_channels;
+                unsigned char* body = (unsigned char*)m->pkt;
+                if (m->enc) {
+                    const int k = encoder_run(m->enc, m->pkt, m->per_packet, m->opus, sizeof(m->opus));
+                    if (k <= 0) {
+                        m->n = 0;
+                        m->pos += rate;
+                        continue;
+                    }
+                    body = m->opus;
+                    bytes = (unsigned)k;
+                } else
+                    for (i = 0; i + 1 < bytes; i += 2) {   /* to big-endian */
+                        const unsigned char t = body[i];
+                        body[i] = body[i + 1];
+                        body[i + 1] = t;
+                    }
+                m->wire[0] = 0x80;
+                m->wire[1] = 100 & 0x7f;
+                put16(m->wire + 2, m->seq & 0xffff);
+                put32(m->wire + 4, m->ts);
+                memset(m->wire + 8, 0, 4);
+                nonce_counter(nonce, m->counter);
+                aead_seal(g_key, nonce, m->wire + 4, 8, body, bytes, m->wire + 12);
+                put64le(m->wire + 12 + bytes + 16, m->counter);
+                net_sendto(m->s, m->wire, (int)(12 + bytes + 16 + 8), &g_to);
+                ++m->counter;
+                ++m->seq;
+                m->ts += m->per_packet;
+                ++m->sent;
+                m->n = 0;
+            }
+            m->pos += rate;
+        }
+        m->pos -= (unsigned)g_rate;
+        m->prev = cur;
+    }
+}
+
+/* natp's capture, copied by libnbt_a2i_shim.so (cp_callshm.h); 0 if there is none */
+static struct micshm* mic_shared(void)
+{
+    static struct micshm* ms;
+    static long long tried;
+    if (!ms && ms_now() - tried >= 1000) {
+        int fd;
+        tried = ms_now();
+        fd = shm_open(MICSHM_NAME, O_RDONLY, 0);
+        if (fd >= 0) {
+            void* p = mmap(0, sizeof(struct micshm), PROT_READ, MAP_SHARED, fd, 0);
+            close(fd);
+            if (p != MAP_FAILED)
+                ms = (struct micshm*)p;
+        }
+    }
+    return ms && ms->magic == MICSHM_MAGIC ? ms : 0;
+}
+
 static void* mic_thread(void* arg)
 {
     struct a2i a;
     struct a2i_config c;
+    struct mic m;
     void* h = 0;
     const char* endpoint = getenv("NBT_MIC_ENDPOINT") ? getenv("NBT_MIC_ENDPOINT") : "/output_multich_0";
     const unsigned in_rate = getenv("NBT_MIC_RATE") ? (unsigned)atoi(getenv("NBT_MIC_RATE")) : 22050;
     const unsigned in_ch = getenv("NBT_MIC_CHANNELS") ? (unsigned)atoi(getenv("NBT_MIC_CHANNELS")) : 4;
-    const int gain = getenv("NBT_MIC_GAIN") ? atoi(getenv("NBT_MIC_GAIN")) : 4;
-    const unsigned per_packet = g_frames > 0 && g_codec != CODEC_OPUS ? (unsigned)g_frames : (unsigned)g_rate / 50;
-    short* pkt = (short*)malloc(per_packet * 2 * (unsigned)g_channels);
-    unsigned char* wire = (unsigned char*)malloc(12 + per_packet * 2 * (unsigned)g_channels + 16 + 8 + 1500);
-    unsigned char opus[1500];
-    struct encoder* enc = g_codec == CODEC_OPUS ? encoder_open(g_rate, g_channels) : 0;
-    unsigned n = 0, pos = 0, seq = 0, ts = 0;
-    unsigned long long counter = 0, sent = 0;
-    int prev = 0, s = -1, r, reopens = 0;
+    int r, reopens = 0, shared = 0;
     long long last;
-    unsigned long long buffers = 0;
+    unsigned long long buffers = 0, shared_frames = 0;
+    uint32_t rpos = 0;
+    short tmp[512 * MICSHM_CHANNELS];
     (void)arg;
-    if (!pkt || !wire || in_ch < 1 || in_rate < 8000 || (g_codec == CODEC_OPUS && !enc) || a2i_load(&a)) {
+    memset(&m, 0, sizeof(m));
+    m.s = -1;
+    m.gain = getenv("NBT_MIC_GAIN") ? atoi(getenv("NBT_MIC_GAIN")) : 4;
+    m.per_packet = g_frames > 0 && g_codec != CODEC_OPUS ? (unsigned)g_frames : (unsigned)g_rate / 50;
+    m.pkt = (short*)malloc(m.per_packet * 2 * (unsigned)g_channels);
+    m.wire = (unsigned char*)malloc(12 + m.per_packet * 2 * (unsigned)g_channels + 16 + 8 + 1500);
+    m.enc = g_codec == CODEC_OPUS ? encoder_open(g_rate, g_channels) : 0;
+    if (!m.pkt || !m.wire || in_ch < 1 || in_rate < 8000 || (g_codec == CODEC_OPUS && !m.enc) || a2i_load(&a)) {
         say("mic: no microphone (A2I library or memory)");
         goto out;
     }
-    s = net_udp(0, 0);
-    if (s < 0)
+    m.s = net_udp(0, 0);
+    if (m.s < 0)
         goto out;
     memset(&c, 0, sizeof(c));
     c.magic = 0x02000000;
@@ -82,14 +176,43 @@ static void* mic_thread(void* arg)
     }
     flag_set(MIC_FLAG, 0);
     say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", endpoint, in_rate, in_ch,
-        codec_name(g_codec), g_rate, g_channels, per_packet, gain);
+        codec_name(g_codec), g_rate, g_channels, m.per_packet, m.gain);
     last = ms_now();
     while (!g_closing && !g_stop) {
         void* buf = 0;
         size_t size = 0;
-        const short* sm;
-        size_t count, f;
-        if (ms_now() - last > 1500) {   /* nothing: the microphone is held elsewhere; open it again */
+        struct micshm* ms;
+        if ((ms = mic_shared())) {   /* natp's capture, whenever it runs (only one of the two gets the bus) */
+            const uint32_t w = ms->wpos, age = (uint32_t)ms_now() - ms->stamp_ms;
+            const unsigned ch = ms->channels, rate = ms->rate;
+            if (age < 300 && ch >= 1 && ch <= MICSHM_CHANNELS && rate >= 8000) {
+                int lag;
+                if (!shared) {
+                    shared = 1;
+                    rpos = w - 1024;
+                    say("mic: taken from the car's hands-free capture (natp, %u Hz %u ch)", rate, ch);
+                }
+                lag = (int)(w - rpos);
+                if (lag < 0 || lag > (int)MICSHM_FRAMES / 2)
+                    rpos = w - 1024;
+                while ((int)(w - rpos) > 0) {
+                    unsigned k = 0, f;
+                    while (k < 512 && (int)(w - rpos) > 0) {
+                        const int16_t* src = ms->ring + (rpos & (MICSHM_FRAMES - 1)) * MICSHM_CHANNELS;
+                        for (f = 0; f < ch; ++f)
+                            tmp[k * ch + f] = src[f];
+                        ++k;
+                        ++rpos;
+                    }
+                    mic_samples(&m, tmp, k, ch, rate);
+                    shared_frames += k;
+                }
+            } else if (shared) {
+                shared = 0;
+                say("mic: the hands-free capture stopped (%llu frames taken)", shared_frames);
+            }
+        }
+        if (!shared && ms_now() - last > 1500) {   /* nothing: the microphone is held elsewhere; open it again */
             a.stop(h);
             a.close(&h);
             h = 0;
@@ -109,6 +232,10 @@ static void* mic_thread(void* arg)
             last = ms_now();
             continue;
         }
+        if (shared) {   /* ours gets nothing meanwhile; its GetNotification would wait 2 s (car 2026-12-01) */
+            sleep_ms(5);
+            continue;
+        }
         if (a.notification(h)) {
             sleep_ms(1);
             continue;
@@ -120,70 +247,20 @@ static void* mic_thread(void* arg)
                 reopens ? " after opening again" : "");
         reopens = 0;
         last = ms_now();
-        sm = (const short*)buf;
-        count = size / (2 * in_ch);
-        for (f = 0; f < count; ++f, sm += in_ch) {
-            const int cur = in_ch > 1 ? (sm[0] + sm[1]) / 2 : sm[0];
-            while (pos < (unsigned)g_rate) {   /* outputs between prev and cur */
-                int v = (prev + (int)((long long)(cur - prev) * pos / g_rate)) * gain, k;
-                if (v > 32767)
-                    v = 32767;
-                if (v < -32768)
-                    v = -32768;
-                for (k = 0; k < g_channels; ++k)
-                    pkt[n * g_channels + k] = (short)v;
-                if (++n == per_packet) {
-                    unsigned char nonce[12];
-                    unsigned i;
-                    unsigned bytes = per_packet * 2 * (unsigned)g_channels;
-                    unsigned char* body = (unsigned char*)pkt;
-                    if (enc) {
-                        const int k = encoder_run(enc, pkt, per_packet, opus, sizeof(opus));
-                        if (k <= 0) {
-                            n = 0;
-                            pos += in_rate;
-                            continue;
-                        }
-                        body = opus;
-                        bytes = (unsigned)k;
-                    } else
-                        for (i = 0; i + 1 < bytes; i += 2) {   /* to big-endian */
-                            const unsigned char t = body[i];
-                            body[i] = body[i + 1];
-                            body[i + 1] = t;
-                        }
-                    wire[0] = 0x80;
-                    wire[1] = 100 & 0x7f;
-                    put16(wire + 2, seq & 0xffff);
-                    put32(wire + 4, ts);
-                    memset(wire + 8, 0, 4);
-                    nonce_counter(nonce, counter);
-                    aead_seal(g_key, nonce, wire + 4, 8, body, bytes, wire + 12);
-                    put64le(wire + 12 + bytes + 16, counter);
-                    net_sendto(s, wire, (int)(12 + bytes + 16 + 8), &g_to);
-                    ++counter;
-                    ++seq;
-                    ts += per_packet;
-                    ++sent;
-                    n = 0;
-                }
-                pos += in_rate;
-            }
-            pos -= (unsigned)g_rate;
-            prev = cur;
-        }
+        mic_samples(&m, (const short*)buf, size / (2 * in_ch), in_ch, in_rate);
     }
     if (h) {
         a.stop(h);
         a.close(&h);
     }
-    say("mic: closed after %llu packets (%llu buffers)", sent, buffers);
+    say("mic: closed after %llu packets (%llu buffers, %llu frames from the hands-free capture)", m.sent, buffers,
+        shared_frames);
 out:
-    encoder_close(enc);
+    encoder_close(m.enc);
     flag_clear(MIC_FLAG);
-    net_close(s);
-    free(pkt);
-    free(wire);
+    net_close(m.s);
+    free(m.pkt);
+    free(m.wire);
     return 0;
 }
 

@@ -58,6 +58,31 @@ every 5 s. Log lines `[BT]` in knob.log. `NBT_BT_AUDIO=0`
 turns it off; `NBT_BT_SEL_OFF` / `NBT_BT_SEL_ON` (hex) change the two selections. While CarPlay runs, iDrive's menu
 shows Audio unticked for the iPhone.
 
+### CarPlay calls in the car's call audio
+
+When the iPhone is also the car's Bluetooth telephone, a call on CarPlay still makes the NBT build its call connection
+`090`, which mutes our outputs; its sound comes from the hands-free engine natp (`/opt/speech/bin/natp`), which writes
+the io-amp input `input_stereo_4` and reads the microphone `output_multich_0` during the call (car 2026-12-01). With the
+call on CarPlay that sound is silence. nbt_carplay puts the telephony stream, 48 kHz mono, in shared memory
+`/dev/shmem/nbt-cp-call` (`cp_callshm.h`); `libnbt_a2i_shim.so`, loaded into natp in place of `liba2i_client.so`, writes it
+into natp's `input_stereo_4` buffers while it is fresh, so the call plays over `090` with the car's call volume. When natp
+writes nothing there (its own capture gets no microphone buffers because ours holds the bus), a thread in the shim plays
+the call into that input with natp's handle. Everything else natp does passes to the car's library unchanged.
+
+The microphone bus `/output_multich_0` gives its buffers to one reader: when natp opened it first for the call, our
+capture got nothing (car 2026-12-01; the cause of the calls without microphone). The shim copies natp's capture to
+`/dev/shmem/nbt-cp-mic`; cp_mic.c takes it from there whenever it comes, its own capture otherwise (Siri, calls the car
+does not have, a boot without the shim).
+
+natp loads its libraries only at its start, and stopping it resets the head unit (car 2026-12-01). The starter launches
+it once the HMI has started (`/dev/shmem/HmiStarted`), so boot.sh, started when the HMI creates our plugin, links the
+shim as `/opt/speech/lib/liba2i_client.so` first (process manager link, memory only) at every boot, if natp is not running
+yet. Guard: `a2i-shim.trying` is written before the link and removed once natp has run 60 s with the shim; if it is
+still there at a boot, that boot goes without the shim. `a2i-shim.sh off` / `on` turns the link off / on from the next
+boot (`a2i-shim.off`); `a2i-shim.sh status` shows the link, natp's libraries and the logs (`/fs/ram3/nbt-aa-boot.log`,
+`/fs/ram3/nbt-a2i-shim.log`). Car-tested 2026-12-01: call sound over `090` with the radio on, the microphone in every
+call.
+
 ## The car's authentication chip
 
 `dev-i2c` (`/opt/sys/etc/i2c-conf_x86.cfg`) has it on I2C bus 0 as slave `acp`, address 0x20, node

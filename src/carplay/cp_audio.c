@@ -11,17 +11,21 @@
  * output (input_stereo_1, music ducked under them); while another source plays, the prompts go to the prompt output
  * (input_stereo_3) over connection b8, which nbt_knob builds while /fs/ram3/nbt-aa-prompt exists and reports with
  * /fs/ram3/nbt-aa-prompt-ready. --audio-dump DIR: each stream also as a WAV file as it came (before conversion).
+ * The telephony stream also goes, 48 kHz mono, to shared memory for the car's own call audio (cp_callshm.h).
  */
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "cp.h"
 #include "cp_a2i.h"
 #include "cp_bplist.h"
+#include "cp_callshm.h"
 #include "cp_crypto.h"
 
 #define RATE 48000
@@ -112,7 +116,7 @@ static int q_take(struct queue* q, int* l, int* r)
 /* ---- streams ---- */
 
 struct stream {
-    int on, type, queue, rate, channels, codec;
+    int on, type, queue, rate, channels, codec, call;
     struct decoder* dec;
     char audio_type[32];
     unsigned long long format, connection;
@@ -264,6 +268,43 @@ static void wav_header(FILE* f, int rate, int channels, unsigned bytes)
     fseek(f, 0, SEEK_END);
 }
 
+/* The call's sound for natp (cp_callshm.h): opened at the start, kept while nbt_carplay runs. */
+static struct callshm* g_cs;
+
+static void callshm_open(void)
+{
+    int fd;
+    if (g_cs)
+        return;
+    fd = shm_open(CALLSHM_NAME, O_RDWR | O_CREAT, 0666);
+    if (fd < 0) {
+        say("audio: shared memory %s not opened", CALLSHM_NAME);
+        return;
+    }
+    if (ftruncate(fd, sizeof(struct callshm)) == 0) {
+        void* m = mmap(0, sizeof(struct callshm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            g_cs = (struct callshm*)m;
+            g_cs->active = 0;
+            g_cs->rate = CALLSHM_RATE;
+            g_cs->frames = CALLSHM_FRAMES;
+            g_cs->version = 1;
+            g_cs->magic = CALLSHM_MAGIC;
+        }
+    }
+    close(fd);
+    if (!g_cs)
+        say("audio: shared memory %s not mapped", CALLSHM_NAME);
+}
+
+static void callshm_put(int v)
+{
+    const uint32_t w = g_cs->wpos;
+    g_cs->ring[w & (CALLSHM_FRAMES - 1)] = (int16_t)v;
+    __asm__ __volatile__("" ::: "memory");   /* the sample before the position (x86 keeps the store order) */
+    g_cs->wpos = w + 1;
+}
+
 /* one frame at the stream's rate in: 48 kHz frames out (linear interpolation) */
 static void resample(struct stream* s, struct queue* q, int l, int r)
 {
@@ -271,6 +312,8 @@ static void resample(struct stream* s, struct queue* q, int l, int r)
         const int ol = s->prev_l + (int)((long long)(l - s->prev_l) * s->pos / RATE);
         const int orr = s->prev_r + (int)((long long)(r - s->prev_r) * s->pos / RATE);
         q_push(q, ol, orr);
+        if (s->call && g_cs)
+            callshm_put((ol + orr) / 2);
         s->pos += (unsigned)s->rate;
     }
     s->pos -= RATE;
@@ -432,6 +475,9 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
     }
     s->on = 1;
     if (!strcmp(audio_type, "telephony")) {
+        s->call = 1;
+        if (g_cs)
+            g_cs->active = 1;
         ++g_calls;
     }
     *data_port = s->data_port;
@@ -461,6 +507,8 @@ void audio_stream_close(int type)
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
         if (!strcmp(s->audio_type, "telephony") && g_calls > 0)
             --g_calls;
+        if (!g_calls && g_cs)
+            g_cs->active = 0;
         pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
@@ -741,6 +789,7 @@ int audio_start(void)
         return 0;
     q_init(&g_q[Q_MEDIA], "media", RATE * 2, RATE / 10);
     q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE / 20);
+    callshm_open();
     if (a2i_load(&g_a2i)) {
         say("audio: no liba2i_client.so: the streams are taken but not played");
         return -1;

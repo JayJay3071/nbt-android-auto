@@ -63,7 +63,7 @@ PROGRAMS = {"oneplus_native": "rt", "native_service": "rt", "decode_runner": "rt
             "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt",
             "libNbtAndroidAuto.so": "plugin", "nbt_reset": "rt", "nbt_key": "test",
             "nbt_a2i_beep": "test", "nbt_decoder": "rt", "nbt_carplay_probe": "test",
-            "nbt_carplay": "rt"}
+            "nbt_carplay": "rt", "libnbt_a2i_shim.so": "rt"}
 
 
 def git(*args, cwd=None):

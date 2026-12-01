@@ -9,6 +9,33 @@ R=/fs/ram3/nbt-aa-native
 LOG=/fs/ram3/nbt-aa-boot.log
 exec >> $LOG 2>&1
 echo "=== boot.sh `date`"
+# CarPlay calls in the car's call audio (docs/CARPLAY.md): at every boot the shim is linked as natp's liba2i_client.so
+# (process manager link, memory only) before the starter launches natp, which waits for the HMI. Guard: a2i-shim.trying
+# is written before the link and removed once natp has run 60 s with the shim; still there at a boot (that boot did not
+# get so far: a natp failing with the shim may reset the head unit), this boot goes without the shim and removes it, so
+# the next one tries again. a2i-shim.off: never (a2i-shim.sh off / on).
+if test -e $P/a2i-shim.off; then
+  echo "a2i-shim: off (a2i-shim.off)"
+elif pidin -p natp arg 2>/dev/null | grep -q natp; then
+  echo "a2i-shim: natp already running, not linked"
+elif test -e $P/a2i-shim.trying; then
+  rm -f $P/a2i-shim.trying
+  echo "a2i-shim: the last boot with it did not get natp through 60 s: not linked this time"
+elif test -f $P/libnbt_a2i_shim.so; then
+  touch $P/a2i-shim.trying
+  if ln -sP $P/libnbt_a2i_shim.so /opt/speech/lib/liba2i_client.so; then
+    echo "a2i-shim: linked before natp"
+    (sleep 60
+     if pidin -p natp mem 2>/dev/null | grep -q nbt-a2i-real; then
+       rm -f $P/a2i-shim.trying
+       echo "a2i-shim: natp runs with it"
+     else
+       echo "a2i-shim: natp not running with it after 60 s"
+     fi) &
+  else
+    rm -f $P/a2i-shim.trying
+  fi
+fi
 if test -e $P/disabled; then echo 'disabled'; exit 0; fi
 if test -e $R/service.lock; then echo 'service already running (lock)'; exit 0; fi
 mkdir -p $R

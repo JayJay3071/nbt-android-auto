@@ -417,6 +417,11 @@ def compile_all(b, work, out, hmi_libs):
     b.section("nbt_a2i_beep (test: beeps into an io-amp input)")
     b.must(b.cc("-Wall", (a / "audio/nbt_a2i_beep.c").as_posix(), "-o", o("nbt_a2i_beep"), "-lm"), w)
 
+    b.section("libnbt_a2i_shim.so (CarPlay calls in the car's call audio, loaded into natp by a2i-shim.sh)")
+    if not b.run(b.cc("-O2", "-Wall", "-shared", "-fPIC", "nbt_a2i_shim.c", "-o", o("libnbt_a2i_shim.so")),
+                 w / "src/carplay"):
+        b.say("SKIPPED: libnbt_a2i_shim.so did not compile (see above)")
+
     b.section("nbt_decoder (decoder mode: FFmpeg 2.8.22 H.264 decoder + the car's video interface)")
     if not (w / "ffmpeg-config" / "KEY").is_file():
         b.say("SKIPPED: no FFmpeg sources (build_all.py could not get them)")
