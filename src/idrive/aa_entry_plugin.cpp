@@ -395,6 +395,11 @@ const char* const kCall="/fs/ram3/nbt-aa-call";
 // iDrive was still bringing its call screen up, ~0.8 s after the call connection; iDrive put the call screen back over
 // its menu and only the retry 3 s later worked; 2.5 s car-tested)
 const long long kCallMenuAfterMs=2500;
+// The phone button during a call only over CarPlay (2026-12-01; nbt_knob: /fs/ram3/nbt-aa-phone-back): iDrive, without a
+// phone of its own, opens its Bluetooth connections page (user 2026-11-30). 1.2 s later, if our page has lost the
+// focus: MENU, then the show request, as for the call screens.
+const char* const kPhoneBack="/fs/ram3/nbt-aa-phone-back";
+long long g_phoneBackAtMs=0;
 long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
 bool g_callUp=false,g_callOverAa=false;
 bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
@@ -782,6 +787,19 @@ void TargetPoll::run() {
         }
         if(running&&!e->holdFocused()){if(!g_lostSinceMs)g_lostSinceMs=now;}
         else g_lostSinceMs=0;
+        if(unlink(kPhoneBack)==0&&running){g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
+        if(g_phoneBackAtMs&&now>=g_phoneBackAtMs){
+            g_phoneBackAtMs=0;
+            if(running&&!e->holdFocused()&&!g_pdcActive){
+                touch(kHidden);
+                unlink(kLeave);
+                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+                if(fd>=0){write(fd,"01\n",3);close(fd);}
+                g_callShowAtMs=now+900;
+                plog("phone button: iDrive's page over CarPlay -> MENU to iDrive",0);
+            }
+            else plog("phone button: our page still focused, nothing to do",0);
+        }
         if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the MENU",0);}
         if(g_callOverAa){
             if(g_driverLeftMs>g_callStartMs){g_callOverAa=false;g_callShowAtMs=0;plog("call screen: the driver chose iDrive",0);}

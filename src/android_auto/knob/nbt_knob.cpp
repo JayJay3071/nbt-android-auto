@@ -271,6 +271,8 @@ void overlayNextPage(const char* why) {
     }
 }
 bool g_phoneDown = false;
+// the iPhone's call is only over CarPlay: no phone connected to the car's telephone (callSourceIfNeeded keeps it)
+volatile bool g_cpOnly = false;
 void onWheel(const nbt::most::View& m, void*) {
     if (m.fkt == 0x512) { onVoiceButton(m); return; }                    // voice button (PTTButton1)
     // phone button (01 pressed, 00 released; a copy per HMI receiver): KEYCODE_HEADSETHOOK 79 for CarPlay, which
@@ -279,6 +281,18 @@ void onWheel(const nbt::most::View& m, void*) {
     if (m.fkt == 0x400 && m.len >= 1 && (m.data[0] == 1) != g_phoneDown && m.data[0] <= 1) {
         g_phoneDown = m.data[0] == 1;
         wheelKeyLine(79, g_phoneDown ? 1 : 0, "PHONE");
+    }
+    // A call only over CarPlay (2026-12-01: g_cpOnly, the iPhone reports a call and no phone is connected to the car's
+    // telephone, see callSourceIfNeeded): the button answers / ends it over CarPlay (cp_input.c), but iDrive, without a
+    // phone of its own, opens its Bluetooth connections page (user 2026-11-30). The HMI plugin brings CarPlay back
+    // (/fs/ram3/nbt-aa-phone-back: MENU, then the hold, as after iDrive's call screens), and the roller is not kept
+    // for iDrive's phone list.
+    if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && g_cpOnly && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {
+        if (access("/fs/ram3/nbt-aa-phone-back", F_OK) != 0) {
+            if (FILE* f = fopen("/fs/ram3/nbt-aa-phone-back", "w")) fclose(f);
+            printf("[Wheel] phone button, call only over CarPlay: back to CarPlay after iDrive's Bluetooth page\n");
+        }
+        return;
     }
     if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && g_listHoldMs) {   // phone button pressed
         const bool copy = g_listUntil - (nowMs() + g_listHoldMs) > -200;   // the same press, once per HMI receiver
@@ -414,6 +428,7 @@ bool sourceNotification(nbt::most::Client& most, bool set) {
 }
 
 long long g_ourSourceRequestMs = -100000;   // our own switch request: the AUX that follows is not the driver's
+long long g_callBackMs = -100000;          // our switch back after a call only over CarPlay: no "left" pause for it
 int g_sourceBeforeOurSwitch = -1;          // the main source when we last switched to Android Auto's (Restore audio source)
 bool g_auxOpensAa = true;
 // one ConnectionMaster command to 100E (car 2026-11-18): fkt 053 BuildHighSyncConnection / 054 Remove..., op 6
@@ -736,7 +751,7 @@ void voiceIfNeeded() {
 long long g_callGoneMs = 0;                    // under g_voiceMx: the call connection left the table (0 = still there)
 // CarPlay (user 2026-12-01): the iPhone's own calls are left to the iPhone (it pauses and resumes its music itself);
 // only another phone's call on the car's telephone pauses CarPlay's music. Which one it is: the iPhone's call state
-// (/fs/ram3/nbt-aa-phonecall) 1.5 s after the call connection came; then the explicit Pause (127), and Play (126) after.
+// (kPhoneCall) 1.5 s after the call connection came; then the explicit Pause (127, media HID 2), and Play (126) after.
 long long g_callCpCheckMs = 0;                 // under g_voiceMx: when to decide (0 = nothing to decide)
 bool g_callCpPaused = false;                   // under g_voiceMx: that pause was CarPlay's (Play 126 after, not 85)
 
@@ -796,13 +811,102 @@ void callState(int call, bool other) {
     pthread_mutex_unlock(&g_voiceMx);
 }
 
+// The iPhone's call state (nbt_carplay from iAP2: from ringing / dialling to the end, over CarPlay or Bluetooth).
+const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
+
+// --- the car's telephone: is a phone connected to it? (2026-12-01) ---
+// User 2026-12-01: "no 093 / 090 yet" was no test for "only over CarPlay": a call made from CarPlay by an iPhone that is
+// also the car's Bluetooth telephone has none for its first seconds either, and got the CarPlay-only handling. The car's
+// telephone itself says whether a phone is connected: HmiMain3D's CPxyTelephone, FBlock 50 (base constructor 0x50,
+// inst), at 204E (car 2026-12-01, nbt_key: 50/02 answered from 204E, iDrive gets its statuses there), function 700
+// PhoneConnectionStatus, one byte (01 with the iPhone connected over Bluetooth, car 2026-12-01; 00 taken as none, not
+// checked). When the iPhone reports a call, nbt_knob asks (Get) instances 01 and 02: any non-zero = a phone is the car's
+// telephone (its own call path, iDrive's call screen); all zero or no such instance (error) = the call is only over
+// CarPlay; no answer within 1.5 s = not known, nothing done. Another phone as the car's telephone while the iPhone is
+// only on CarPlay counts as "a phone" too: then nothing is done for the iPhone's call (not handled).
+volatile int g_telConn[3] = { -1, -1, -1 };   // per instance 1, 2: -1 no answer yet, -2 error (no such instance), else
+long long g_telAskMs = 0;
+void onTelephone(const nbt::most::View& m, void*) {
+    if (m.src != 0x204E || m.fkt != 0x700 || m.inst < 1 || m.inst > 2) return;
+    if (m.op == 0xC && m.len >= 1) g_telConn[m.inst] = m.data[0];
+    else if (m.op == 0xF || m.op == 0x9) g_telConn[m.inst] = -2;
+    else return;
+    printf("[Tel] 50/%02X PhoneConnectionStatus: %s %02x\n", m.inst, m.op == 0xC ? "status" : "error",
+           m.len >= 1 ? m.data[0] : 0);
+}
+void telAsk(nbt::most::Client& most) {
+    g_telConn[1] = g_telConn[2] = -1;
+    g_telAskMs = nowMs();
+    for (uint8_t inst = 1; inst <= 2; ++inst) {
+        nbt::most::Msg m;
+        m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
+        m.dst = 0x204E; m.src = (uint16_t)most.deviceId(); m.fblock = 0x50; m.inst = inst; m.fkt = 0x700; m.opType = 0x1;
+        const bool ok = most.send(m);
+        printf("[Tel] Get 50/%02X PhoneConnectionStatus -> 204E: %s\n", inst, ok ? "sent" : "FAILED");
+    }
+}
+// 1 only over CarPlay, 0 a phone is connected to the car's telephone, -1 not known (yet)
+int telCpOnly() {
+    const int a = g_telConn[1], b = g_telConn[2];
+    if (a > 0 || b > 0) return 0;
+    const bool late = nowMs() - g_telAskMs >= 1500;
+    if (a == -1 && b == -1) return -1;
+    if ((a == -1 || b == -1) && !late) return -1;   // one still to come
+    return 1;
+}
+
+// --- a call only over CarPlay: the source to CarPlay's for it, back afterwards (user 2026-11-30) ---
+// When no phone is connected to the car's telephone (above), the iPhone's calls come only over CarPlay: the iPhone
+// reports a call (kPhoneCall, from ringing / dialling to the end). Then the source goes to CarPlay's (f6) unless it is
+// already, so the call plays in CarPlay's sound; when the call is over, back to the one before (or f6 removed when there
+// was none), unless the driver chose another source meanwhile. Car sources left for the call (Bluetooth audio, USB, ...)
+// are paused by iDrive itself on the switch, as on any source change (a guess, not checked); the phone is not paused for
+// our switch back (onSource's "left" pause).
+bool g_callSwitched = false;            // we switched to CarPlay's source for the call
+int g_sourceBeforeCall = -1;            // the source then (-2 none)
+bool g_phoneSeen = false;               // kPhoneCall seen at the last check
+long long g_callSourceNext = 0;
+
+void callSourceIfNeeded(nbt::most::Client& most) {
+    const long long now = nowMs();
+    if (now < g_callSourceNext) return;
+    g_callSourceNext = now + 200;
+    const bool phone = access(kPhoneCall, F_OK) == 0 && sessionRunning();
+    if (phone && !g_phoneSeen) telAsk(most);   // a new call: ask the car's telephone
+    g_phoneSeen = phone;
+    const bool cpOnly = phone && telCpOnly() == 1 && access("/fs/ram3/nbt-aa-call", F_OK) != 0;
+    if (cpOnly != g_cpOnly) printf("[Call] call only over CarPlay: %s\n", cpOnly ? "yes" : "no");
+    g_cpOnly = cpOnly;
+    if (cpOnly && !g_callSwitched) {
+        if (g_lastSource == (int)g_auxSource || g_lastSource == -1) return;   // on it already / not known yet
+        g_sourceBeforeCall = g_lastSource;
+        g_callSwitched = true;
+        printf("[Call] call only over CarPlay: source %02X -> %02X\n", g_lastSource < 0 ? 0xFF : g_lastSource, g_auxSource);
+        requestSource(most, g_auxSource);
+    } else if (!phone && g_callSwitched) {
+        g_callSwitched = false;
+        if (g_lastSource != (int)g_auxSource) {
+            printf("[Call] call over, source %02X chosen meanwhile: left as it is\n", g_lastSource < 0 ? 0xFF : g_lastSource);
+            return;
+        }
+        g_callBackMs = now;
+        if (g_sourceBeforeCall == -2) {
+            const unsigned h = connectionCmd(most, 0x054, g_auxSource);
+            printf("[Call] call over: no source before, remove %02X (handle %04X)\n", g_auxSource, h);
+        } else {
+            printf("[Call] call over: back to %02X\n", g_sourceBeforeCall);
+            requestSource(most, (unsigned)g_sourceBeforeCall);
+        }
+    }
+}
+
 // main thread: the call connection has stayed gone for 2 s
 void callIfNeeded() {
     pthread_mutex_lock(&g_voiceMx);
     if (g_callActive && g_callCpCheckMs && nowMs() >= g_callCpCheckMs) {
         g_callCpCheckMs = 0;
         const int st = mediaState();
-        if (access("/fs/ram3/nbt-aa-phonecall", F_OK) == 0) {
+        if (access(kPhoneCall, F_OK) == 0) {
             printf("[Call] the iPhone's own call: its music left to the iPhone\n");
         } else if (g_callPause && !g_voicePaused && sessionRunning() && g_lastSource == (int)g_auxSource && st == 2) {
             printf("[Call] another phone's call: pause CarPlay until it is over\n");
@@ -815,7 +919,8 @@ void callIfNeeded() {
                    g_lastSource < 0 ? 0xFF : g_lastSource, st);
         }
     }
-    if (g_callActive && g_callGoneMs && nowMs() - g_callGoneMs >= 2000) callOver();
+    if (g_callActive && g_callGoneMs && nowMs() - g_callGoneMs >= 2000)
+        callOver();
     pthread_mutex_unlock(&g_voiceMx);
 }
 
@@ -904,6 +1009,7 @@ void onSource(const nbt::most::View& m, void*) {
         printf("[Source] AUX chosen in iDrive: Android Auto to the front (show request)\n");
     }
     if (!g_auxPause || prev == -1) return;                // -1: the first status after start, nothing changed
+    if (nowMs() - g_callBackMs < 3000) return;            // our own switch back after a CarPlay call: no pause
     if (prev == (int)g_auxSource && s != (int)g_auxSource) {
         const int st = mediaState();
         g_wePaused = sessionRunning() && st != 3;          // already paused: nothing to do, nothing to resume
@@ -1529,6 +1635,8 @@ int main(int argc, char** argv) {
     if (const char* v = getenv("NBT_BT_SEL_OFF")) if (*v) g_btSelOff = (unsigned)strtoul(v, 0, 16) & 0xFF;
     g_backLongMs = wheelKey("NBT_BACK_LONG_MS", 700);
     if (const char* v = getenv("NBT_BT_SEL_ON")) if (*v) g_btSelOn = (unsigned)strtoul(v, 0, 16) & 0xFF;
+    if (!trace && !most.addRoute(0x50, nbt::most::kAny, 0x700, nbt::most::kAny, &onTelephone, NULL))
+        printf("[Knob] no room for the telephone route\n");
     if (g_btAudio && !most.addRoute(0x54, 0x00, nbt::most::kAny, nbt::most::kAny, &onBtUnit, NULL)) {
         printf("[Knob] no room for the Bluetooth result route\n");
         g_btAudio = false;
@@ -1614,6 +1722,7 @@ int main(int argc, char** argv) {
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
         voiceIfNeeded();
+        if (!trace) callSourceIfNeeded(most);
         callIfNeeded();
         clock_gettime(CLOCK_MONOTONIC, &t);
         long el = (long)(t.tv_sec - t0.tv_sec);
