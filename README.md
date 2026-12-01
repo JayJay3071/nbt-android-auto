@@ -36,12 +36,11 @@ No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
 - **Car Panel (optional):** a second entry **Multimedia → Car Panel** with the car's live data and a **fault code
   reader** that needs no OBD or ENET adapter for the head unit and the engine computer. Off unless ticked in the
   installer (`--carpanel`). What it can and cannot do: [docs/CARPANEL.md](docs/CARPANEL.md).
-- **Trip computer widget** (decoder mode): a small box over the picture with trip and car data.
 - **Volume indicator** (decoder mode): iDrive's own volume bar is hidden behind Android Auto, so a small bar with the
   car's volume shows at the top for 1.5 s after each change.
 - **CarPlay (experimental, not built by default):** the `nbt_carplay` code is in the repository but not part of the
   installed package. See [docs/CARPLAY.md](docs/CARPLAY.md).
-- **iDrive menu:** **Multimedia → Android Auto** shows status, opens the session, picture, decoder and widget
+- **iDrive menu:** **Multimedia → Android Auto** shows status, opens the session, decoder
   settings, and offers service and system restart. An optional setting brings Android Auto forward at boot.
 - **Recovers by itself:** unplug and replug, ignition off and on, service restarts.
 

@@ -139,15 +139,15 @@ repository, and `scripts/build_all.py` builds the binaries of a release from it.
 - `nbt_carplay` (wired CarPlay): everything in `src/carplay/`, `docs/CARPLAY.md`, `scripts/carplay_deps.py` and
   `scripts/mbedtls_empty_name.py`
 - `nbt_reset` (restart of the head unit): `src/idrive/reboot/nbt_reset.c`
-- from valinet's fork through mbalous' fork (the car line merged in 2026-11-30): the trip computer box of
-  `nbt_decoder` (the icons in `src/android_auto/decoder/nbt_panel_font.h`, whose glyph bitmaps rendered from DejaVu Sans
+- from valinet's fork through mbalous' fork (the car line merged in 2026-11-30): the overlay drawing of
+  `nbt_decoder` (formerly the trip computer box, now only the volume indicator; the icons in `src/android_auto/decoder/nbt_panel_font.h`, whose glyph bitmaps rendered from DejaVu Sans
   stay under the DejaVu / Bitstream Vera font license, see [DejaVu fonts](#dejavu-fonts), and their generator
   `scripts/gen_panel_font.py`), `scripts/carplay_test.py`, `docs/DECODER.md`, `docs/FORK-CHANGES.md`,
   `docs/WORKFLOW.md`, `docs/SSH-ACCESS-SERIAL.md`
 
 Changes made in this project (2026-11-24, by JayJay3071, under the same license, GPL-3.0-only):
 `nbt_decoder.c`: placeholder stream (`--dummy`), the marker file `decoder.picture` (the trip computer box,
-`--panel`, was removed there and is kept in the merged car line); `src/carplay/`: 16-bit NCM format for iOS 27 (`cp_usb.c`), the sound into
+`--panel`, was removed there; the car line removed the box too and keeps `--panel` only for the volume indicator); `src/carplay/`: 16-bit NCM format for iOS 27 (`cp_usb.c`), the sound into
 this project's sound FIFO (`cp_audio.c`), titles, cover and route guidance from iAP2 (`cp_iap2.c`). The list is also
 in [docs/CARPLAY.md](docs/CARPLAY.md) and [docs/DECODER.md](docs/DECODER.md).
 

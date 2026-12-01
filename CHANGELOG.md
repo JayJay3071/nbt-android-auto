@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Trip computer box over Android Auto removed** (it was already off unless `panel.on` was in the package; the Car
+  Panel shows that data now). Gone with it: long NAV (box on / off / page) and long roller push (short-term average
+  speed) in `nbt_knob`, and `decoder.panelsize` / `panelx` / `panely` / `panel-at-start`. NAV and the roller push now
+  always do their short-press action. `nbt_decoder --panel` stays, only for the volume indicator.
 - **Installer: the Car Panel is optional.** A *Car Panel* checkbox (CLI: `--carpanel`), off by default. Without it the
   Car Panel and `nbt_dtc` are not installed and ones installed earlier are removed; uninstall removes it too.
   `make_payload.py` marks its files with `"component": "carpanel"`. Tested against a simulated head unit

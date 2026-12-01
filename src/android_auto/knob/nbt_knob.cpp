@@ -250,9 +250,6 @@ unsigned wheelKey(const char* name, unsigned dflt) {
 }
 unsigned g_wheelUp = 87, g_wheelDown = 88, g_wheelPush = 85;
 bool g_wheelPushDown = false;     // under g_backMx (callback thread and main loop)
-bool g_wheelPushLong = false;     // this press was long (handled), its release does nothing
-long long g_wheelPushDownMs = 0;
-int g_pushLongMs = 700;
 uint16_t g_wheelLastFkt = 0;
 uint8_t g_wheelLastVal = 0;
 long long g_wheelLastMs = 0;
@@ -312,44 +309,20 @@ void onWheel(const nbt::most::View& m, void*) {
         wheelKeyLine(key, 0, v > 0x7f ? "WHEEL_UP" : "WHEEL_DOWN");
     } else {
         // roller push (car 2026-11-23: 01 pressed, 00 released, 3.4 s apart when held; the roller reports 7f once a
-        // second meanwhile). Short: play / pause on the release. Held NBT_PUSH_LONG_MS (700): the short-term average
-        // speed on / off (wheelLongIfNeeded, main thread); its release does nothing then.
+        // second meanwhile). Play / pause on the release.
         pthread_mutex_lock(&g_backMx);
         if (v == 1 && !g_wheelPushDown) {
             g_wheelPushDown = true;
-            g_wheelPushDownMs = t;
-            g_wheelPushLong = false;
             pthread_mutex_unlock(&g_backMx);
             return;
         }
         if (v != 0 || !g_wheelPushDown) { pthread_mutex_unlock(&g_backMx); return; }
         g_wheelPushDown = false;
-        const bool wasLong = g_wheelPushLong;
         pthread_mutex_unlock(&g_backMx);
-        if (wasLong || !g_wheelPush || !wheelAllowed("WHEEL_PUSH")) return;
+        if (!g_wheelPush || !wheelAllowed("WHEEL_PUSH")) return;
         wheelKeyLine(g_wheelPush, 1, "WHEEL_PUSH");
         wheelKeyLine(g_wheelPush, 0, "WHEEL_PUSH");
     }
-}
-
-// --- long roller push: short-term average speed (user 2026-11-23) ---
-// Toggles /fs/ram3/nbt-aa-avgspeed (RAM). On: the file holds the start time (ms, monotonic) and nbt_decoder's trip
-// computer box averages driving.speedActual from then on, shown on its title line; off: the file is removed.
-void wheelLongIfNeeded() {
-    pthread_mutex_lock(&g_backMx);
-    const bool go = g_wheelPushDown && !g_wheelPushLong && nowMs() - g_wheelPushDownMs >= g_pushLongMs;
-    if (go) g_wheelPushLong = true;
-    pthread_mutex_unlock(&g_backMx);
-    if (!go) return;
-    const char* const file = "/fs/ram3/nbt-aa-avgspeed";
-    if (unlink(file) == 0) { printf("[Wheel] long push: average speed off\n"); return; }
-    const int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) return;
-    char buf[32];
-    const int n = snprintf(buf, sizeof(buf), "%lld\n", nowMs());
-    if (write(fd, buf, (size_t)n) != n) printf("[Wheel] average speed file not written\n");
-    close(fd);
-    printf("[Wheel] long push: average speed on\n");
 }
 
 // --- pause / resume Android Auto when the audio source leaves / returns to AUX (see the header) ---
@@ -813,46 +786,9 @@ void tripIfNeeded(nbt::most::Client& most) {
     if (ok) rename("/fs/ram3/nbt-aa-tripkombi.new", kTripKombi);
 }
 
-// --- long NAV in Android Auto: the trip computer box on / off (user 2026-11-23) ---
-// NAV's audio action (navAudioIfNeeded) now comes with the release of a short press; held for NBT_NAV_LONG_MS (default
-// 700) it toggles /fs/ram3/nbt-aa-panel-off instead (nbt_decoder hides the box while it exists; RAM: on after a boot).
-// The show request still goes out on the press.
-bool g_navHeld = false;          // NAV down in Android Auto, not yet released / not yet long; under g_backMx
+// NAV's audio action (navAudioIfNeeded) comes with the release; the show request still goes out on the press.
+bool g_navHeld = false;          // NAV down in Android Auto, not yet released; under g_backMx
 bool g_navHeldAudio = false;     // its release is the audio action
-long long g_navDownMs = 0;
-int g_navLongMs = 700;
-
-void navLongIfNeeded() {
-    pthread_mutex_lock(&g_backMx);
-    const bool go = g_navHeld && nowMs() - g_navDownMs >= g_navLongMs;
-    if (go) g_navHeld = false;                                  // its release does nothing now
-    pthread_mutex_unlock(&g_backMx);
-    if (!go) return;
-    const char* const off = "/fs/ram3/nbt-aa-panel-off";
-    // "Widget size: Small" (user 2026-11-23, the default: decoder.panelsize missing or "small"): page 1, page 2, off;
-    // /fs/ram3/nbt-aa-panel-page2 = page 2. The other sizes ("full", "trip", "car"): on / off.
-    const char* const page2 = "/fs/ram3/nbt-aa-panel-page2";
-    bool paged = true;
-    if (FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.panelsize", "r")) {
-        char size[16] = "";
-        if (fgets(size, sizeof(size), f))
-            paged = !strncmp(size, "small", 5);
-        fclose(f);
-    }
-    if (access(off, F_OK) == 0) {
-        unlink(page2);                                          // back on, on the first page
-        unlink(off);
-        printf("[Knob] long NAV: trip computer box on\n");
-    } else if (paged && access(page2, F_OK) != 0) {
-        const int fd = open(page2, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0) close(fd);
-        printf("[Knob] long NAV: trip computer box, page 2\n");
-    } else {
-        const int fd = open(off, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0) close(fd);
-        printf("[Knob] long NAV: trip computer box off\n");
-    }
-}
 
 // main thread: NAV pressed while Android Auto was on screen -> Android Auto audio / play-pause (see the header)
 void navAudioIfNeeded(nbt::most::Client& most) {
@@ -1033,18 +969,17 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && g_navOpensAa && !strcmp(ev.what, "NAV") && sessionRunning()) {
         const bool own = nowMs() < g_ownNavUntil;
         if (own) printf("[Knob] NAV: our own (HMI plugin), no audio action\n");
-        else if (aaActive()) {               // already in Android Auto: short = its audio (on release), long = the box
+        else if (aaActive()) {               // already in Android Auto: its audio action (on release)
             pthread_mutex_lock(&g_backMx);
             g_navHeld = true;
             g_navHeldAudio = g_navAudio;
-            g_navDownMs = nowMs();
             pthread_mutex_unlock(&g_backMx);
         }
         if (FILE* s = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(s);
         printf("[Knob] NAV: Android Auto to the front (show request)\n");
         return;
     }
-    // NAV released after a short press in Android Auto: its audio action (main thread)
+    // NAV released in Android Auto: its audio action (main thread)
     if (!ev.keycode && ev.kind == 1 && !ev.down && !strcmp(ev.what, "NAV")) {
         pthread_mutex_lock(&g_backMx);
         if (g_navHeld && !ev.cancel && g_navHeldAudio) g_navAudioPending = true;
@@ -1669,8 +1604,6 @@ int main(int argc, char** argv) {
     g_playAux = wheelKey("NBT_PLAY_AUX", 1) != 0 && !trace;
     g_navOpensAa = wheelKey("NBT_NAV_OPENS_AA", 1) != 0 && !trace;
     g_navAudio = wheelKey("NBT_NAV_AUDIO", 1) != 0 && !trace;
-    g_navLongMs = wheelKey("NBT_NAV_LONG_MS", 700);
-    g_pushLongMs = wheelKey("NBT_PUSH_LONG_MS", 700);
     g_trip = wheelKey("NBT_TRIP", 1) != 0 && !trace;
     if (g_trip && !most.addRoute(0xE0, 0x00, nbt::most::kAny, 0xC, &onTripStatus, NULL))
         printf("[Knob] no room for the trip computer route\n");
@@ -1746,7 +1679,7 @@ int main(int argc, char** argv) {
         favouritesIfNeeded(most);
         playSwitchIfNeeded(most);
         navAudioIfNeeded(most);
-        if (!trace) { navLongIfNeeded(); wheelLongIfNeeded(); tripIfNeeded(most); }
+        if (!trace) tripIfNeeded(most);
         if (!trace) promptRouteIfNeeded();
         voiceIfNeeded();
         callIfNeeded();
