@@ -101,7 +101,7 @@ ENGLISH = {
     19: 'Restart service',
     20: 'Service restarting',
     21: 'Restart system',
-    22: 'Restart the head unit now?',
+    22: 'Reboot head unit now?',
     23: 'Restart now',
     24: 'Restarting ...',
     25: 'Not yet: 30 s after boot',

@@ -14,7 +14,7 @@
 //     stay on it (no more re-holds after BACK / tilts, no more nbt_knob guards)
 //   - MENU / MEDIA / NAV / COM / MAP / OPTION leave the page the iDrive way: the picture hides, the session keeps running
 //     in the background; "Use ..." brings it back at once.
-//   - "Reboot" (Advanced; page 33 asks, its button leads to the inert page 34): reboots the head unit with nbt_reset
+//   - "Reboot" (Advanced; page 33 asks, Yes leads to the inert page 34, No back to 42): reboots the head unit with nbt_reset
 //     (UDS 11 01 through the gateway).
 // Hold states 13..20 are nested (see "hold states" below). Loop guard: at most 10 hold events per minute.
 // ABI as in experiments/png-pipeline/dynamic_image_plugin.cpp (vehicle-tested PluginApp ctor, addHandler(state,1,...) focus events, post()).
@@ -119,14 +119,13 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //       is asked for 30 fps), [ ] Show frame rate (decoder.showfps, nbt_decoder's overlay), [x] Display volume changes
 //       (no decoder.novolume), [ ] Use large info overlay (decoder.panelsize "full"), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
 //       so iDrive's behaviour on our pages can be watched; 2026-11-28), Reboot (pages 33 / 34)
-//     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (focus event)
+//     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (BACK)
 // Checkboxes are raActions (PluginApp::addHandler(action, delegate)): the plugin flips the flag file and sets the
 // raBoolModel. Flags are read live by their users (native_service before every connection, nbt_knob on every BACK,
 // nbt_decoder every second); those marked * (in the text) only apply after a reboot.
 const char* const kPkgDir="/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const unsigned kStatusState=14, kSettingsState=40, kAdvancedState=42, kResetState=44;
 const unsigned kUseModel=750, kListenButton=803, kListenButton2=828, kPropEnabled=1;
-const unsigned kEvSettingsFirst=760, kEvSettingsCount=20;   // focus events back to page 40 (each used 10 times)
 // OPTION in Android Auto / CarPlay (user 2026-11-28): the hold state's optionComponents (XML), iDrive's own option
 // panel, titled by model 759, with only Settings (829 -> page 40). Car 2026-11-28: a focus event to page 40 on OPTION
 // was ignored, iDrive's OPTION took the focus.
@@ -162,7 +161,7 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {722,797,kFlag30,true},{723,798,kFlagFps,true},{724,799,kFlagNoVolume,false},
                     {725,789,kFlagDebug,true},{733,786,kFlagRestoreSource,false}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
-const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732;
+const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
 // The real reason iDrive "ignored" 52 / 54 (car 2026-11-18, HmiMain3D CFocusEvent::perform @0x88fd70b): every focus
 // event object counts its performs and refuses from the 12th on ("FocusEvent counter > 10"; never reset, only apps with
@@ -291,19 +290,16 @@ public:
     void start();
     void run();
 };
-// back to page 40 after "Reset" (Yes or No): one of kEvSettingsCount focus events, each used 10 times (iDrive
-// performs a focus event at most 11 times per HMI start, see kEvPoolFirst)
-class BackToSettings : public bmw::Runnable {
+// Back to the page before after a question page: to 40 after "Reset" (Yes or No), to 42 after "Reboot" (No). The
+// BACK key, as the driver would press it (nbt_knob sends it: /fs/ram3/nbt-aa-hmi-key 02). Focus events to the page
+// before were not taken from the question page (car 2026-12-01: ten in a row, none took). 1.2 s later it is logged
+// whether that page has the focus (menuMask).
+class BackTo : public bmw::Runnable {
 public:
-    bmw::PluginApp* app; unsigned idx,uses;
-    BackToSettings():app(0),idx(0),uses(0) {}
-    void run() {
-        if(!app)return;
-        if(uses>=10){idx=(idx+1)%kEvSettingsCount;uses=0;}
-        ++uses;
-        plog("back to the settings page, focus event",(int)(kEvSettingsFirst+idx));
-        app->triggerEvent(kEvSettingsFirst+idx);
-    }
+    bmw::PluginApp* app; Entry* e; unsigned bit; const char* name; bool checking;
+    BackTo(unsigned b,const char* n):app(0),e(0),bit(b),name(n),checking(false) {}
+    void go(unsigned delay) { if(app){checking=false;app->post(this,delay);} }
+    void run();
 };
 // Show request (2026-11-17, to replace favourite 8): a program creates /fs/ram3/nbt-aa-show; the poll below removes it
 // and, while Android Auto runs, sends the hold focus event (52/54, through hold(): rate limit and loop guard apply) to
@@ -481,13 +477,14 @@ public:
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
     Checker checker;
     Verifier verifier;
-    BackToSettings back;
+    BackTo back, backAdvanced;   // to page 40 (after Reset), to page 42 (after Reboot: No)
     TargetPoll target;
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
-    Entry():app(0),stopping(false),polling(false),statusFocused(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
+    Entry():back(2,"back to the settings page (BACK), there"),
+            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),statusFocused(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownUse(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false),openPending(false) {
-        checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this;
+        checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
     }
@@ -660,13 +657,20 @@ public:
         for(size_t i=0;i<sizeof(kOldFlags)/sizeof(kOldFlags[0]);++i){pkgPath(kOldFlags[i],path,sizeof(path));unlink(path);}
         plog("settings reset to their defaults",0);
         e->showModels(true);
-        e->app->post(&e->back,300);
+        e->back.go(300);
         return true;
     }
     static bool resetNo(void* self,const bmw::Parcel&) {
         Entry* e=static_cast<Entry*>(self);
         plog("settings reset: no",0);
-        e->app->post(&e->back,100);
+        e->back.go(300);
+        return true;
+    }
+    // "Reboot": No = back to page 42 (Yes is the XML's hmiAction to page 34)
+    static bool rebootNo(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        plog("reboot: no",0);
+        e->backAdvanced.go(300);
         return true;
     }
     long long showUntilMs;   // a show request was handled: until then, a lost focus is taken back once (Checker)
@@ -877,8 +881,21 @@ void Verifier::run() {
     ++e->ignoredHolds;
     touch(kHidden);
 }
+void BackTo::run() {
+    if(!app)return;
+    if(checking){
+        checking=false;
+        plog(name,e&&(e->menuMask&bit)?1:0);
+        return;
+    }
+    int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd>=0){if(write(fd,"02\n",3)!=3){}close(fd);}
+    checking=true;
+    app->post(this,1200);
+}
+
 // --- "Restart system" (moved from the NbtReboot plugin, 2026-11-12) ---------------------------------------------------
-// Page 33 asks ("Restart the head unit now?"), its only button leads to the inert page 34. When page 34 gets the focus,
+// Page 33 asks ("Reboot head unit now?", grey as page 44's question), Yes leads to the inert page 34, No back to page 42. When page 34 gets the focus,
 // nbt_reset from the package sends UDS 11 01 (hardReset) to the head unit through the gateway's HSFZ port, the same
 // request as Tool32's STEUERGERAETE_RESET (car 2026-11-12: accepted, the head unit rebooted). No HMI process is touched.
 // Guards (the HMI may restore the last page after a reboot, which must never restart the head unit again):
@@ -994,7 +1011,7 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     entry.focusMask=entry.visibleMask=0;
     bmw::ActionDelegate onEntry={&entry,&Entry::entryFocus};
     app->addHandler(kEntryState,kFocus,onEntry);
-    entry.back.app=app;
+    entry.back.app=app;entry.backAdvanced.app=app;
     entry.target.app=app;entry.target.e=&entry;entry.target.active=false;entry.target.target=kStatusState;
     bmw::ActionDelegate onStatus={&entry,&Entry::statusFocus};
     bmw::ActionDelegate onSettings={&entry,&Entry::settingsFocus};
@@ -1018,6 +1035,8 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kTuiAction,onTui);
     app->addHandler(kResetYes,onYes);
     app->addHandler(kResetNo,onNo);
+    bmw::ActionDelegate onRebootNo={&entry,&Entry::rebootNo};
+    app->addHandler(kRebootNo,onRebootNo);
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};
@@ -1047,7 +1066,7 @@ void destroy(bmw::IPluginApp* p) {
     if(!created)return;
     entry.stopping=true;
     touch(kHidden);
-    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;
+    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.backAdvanced.app=0;entry.target.app=0;g_sysApp=0;
     delete reinterpret_cast<bmw::PluginApp*>(p);   // native handler drops the queued runnable (entry is static)
     entry.app=0;
     created=false;

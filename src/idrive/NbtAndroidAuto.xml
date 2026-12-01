@@ -41,9 +41,11 @@
       </combinedAction>
       <raAction id="731"/>
       <raAction id="732"/>
-      <!-- "Reboot": page 33 asks, its button leads to the inert page 34, whose focus runs nbt_reset -->
+      <!-- "Reboot": page 33 asks, Yes leads to the inert page 34, whose focus runs nbt_reset; No: the plugin has nbt_knob
+           press BACK -->
       <hmiAction id="80" target="33"/>
       <hmiAction id="81" target="34"/>
+      <raAction id="734"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -65,7 +67,6 @@
       <textIdModel id="758" textId="50" preinst="false"/>
       <textIdModel id="82" textId="56" preinst="false"/>
       <textIdModel id="83" textId="22" preinst="false"/>
-      <textIdModel id="84" textId="23" preinst="false"/>
       <textIdModel id="85" textId="24" preinst="false"/>
       <raBoolModel id="789"/>
       <raBoolModel id="786"/>
@@ -586,27 +587,6 @@
       <focusEvent id="697" target="13"/>
       <focusEvent id="698" target="13"/>
       <focusEvent id="699" target="13"/>
-      <!-- 760..779: back to the settings page after "Reset values" (Yes / No), the same way -->
-      <focusEvent id="760" target="40"/>
-      <focusEvent id="761" target="40"/>
-      <focusEvent id="762" target="40"/>
-      <focusEvent id="763" target="40"/>
-      <focusEvent id="764" target="40"/>
-      <focusEvent id="765" target="40"/>
-      <focusEvent id="766" target="40"/>
-      <focusEvent id="767" target="40"/>
-      <focusEvent id="768" target="40"/>
-      <focusEvent id="769" target="40"/>
-      <focusEvent id="770" target="40"/>
-      <focusEvent id="771" target="40"/>
-      <focusEvent id="772" target="40"/>
-      <focusEvent id="773" target="40"/>
-      <focusEvent id="774" target="40"/>
-      <focusEvent id="775" target="40"/>
-      <focusEvent id="776" target="40"/>
-      <focusEvent id="777" target="40"/>
-      <focusEvent id="778" target="40"/>
-      <focusEvent id="779" target="40"/>
     </events>
     <hmiStates>
       <hmiState id="10" textModel="759" text="CarPlay / Android Auto">
@@ -661,8 +641,10 @@
       </hmiState>
       <hmiState id="33" parentId="42" textModel="82" text="Reboot">
         <components>
-          <label id="87" model="83" text="Restart the head unit now?"><properties><property id="2" value="false"/></properties></label>
-          <button id="88" action="81" model="84" text="Restart now"/>
+          <!-- grey, as page 44's question -->
+          <label id="87" model="83" text="Reboot head unit now?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="88" action="81" model="755" text="Yes"/>
+          <button id="844" action="734" model="756" text="No"/>
         </components>
       </hmiState>
       <!-- nothing selectable: reaching it starts the restart; model 85 shows the result -->
