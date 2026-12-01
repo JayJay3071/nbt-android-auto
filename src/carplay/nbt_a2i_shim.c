@@ -296,7 +296,11 @@ static void inject(struct out* o, void* buf, size_t size)
             lag = LEAD_FRAMES;
             ++o->resyncs;
         }
-        if (lag > 0)
+        if (lag > 1) {   /* between two samples: linear (car 2026-12-01: taking the nearest one hissed) */
+            const int a0 = cs->ring[o->rpos & (CALLSHM_FRAMES - 1)];
+            const int a1 = cs->ring[(o->rpos + 1) & (CALLSHM_FRAMES - 1)];
+            v = (short)(a0 + (int)((long long)(a1 - a0) * o->acc / o->rate));
+        } else if (lag > 0)
             v = cs->ring[o->rpos & (CALLSHM_FRAMES - 1)];
         else
             ++o->underruns;

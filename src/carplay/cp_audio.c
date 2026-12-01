@@ -459,9 +459,12 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         s->dec = 0;
         return -1;
     }
-    if (g_opt.audio_dump) {
+    /* the call's stream as it came, while /fs/ram3/nbt-cp-dump-call exists (a WAV in /fs/ram3: to tell the iPhone's
+     * sound from ours) */
+    if (g_opt.audio_dump || (!strcmp(audio_type, "telephony") && access("/fs/ram3/nbt-cp-dump-call", F_OK) == 0)) {
         char path[300];
-        snprintf(path, sizeof(path), "%s/carplay-%d-%s-%lld.wav", g_opt.audio_dump, type, audio_type, ms_now());
+        snprintf(path, sizeof(path), "%s/carplay-%d-%s-%lld.wav", g_opt.audio_dump ? g_opt.audio_dump : "/fs/ram3", type,
+                 audio_type, ms_now());
         s->wav = fopen(path, "wb");
         if (s->wav)
             wav_header(s->wav, s->rate, s->channels, 0);
