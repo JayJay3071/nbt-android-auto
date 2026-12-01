@@ -13,7 +13,11 @@
  *   likewise for the iPhone's audio lead
  *   voice (84, the long press of the steering wheel button) -> Siri
  *   phone button (79, HEADSETHOOK; Android Auto drops it) -> the telephony HID (then 0): hook switch while a call
- *   rings or is held (answer / resume), drop while one is dialled or active (end); without a call nothing
+ *   rings or is held (answer / resume), drop while one is dialled or active (end); without a call nothing.
+ *   Not while the car's own telephone has the call (nbt_knob: /fs/ram3/nbt-aa-call while its call connection is up):
+ *   then iDrive answers / ends it over Bluetooth on the same button (car 2026-12-01: a call answered or made over
+ *   CarPlay went to CarPlay, whose microphone the car's telephone holds during its call: no sound after ~4 s, no
+ *   microphone; answered or made in iDrive, the call stays on Bluetooth and works)
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -133,7 +137,9 @@ static void line(const char* l)
             airplay_siri();
         break;
     case 79:
-        if (value) {
+        if (value && access("/fs/ram3/nbt-aa-call", F_OK) == 0)
+            say("input: phone button, call %d: the car's telephone has it, iDrive answers / ends it", g_call_status);
+        else if (value) {
             const int st = g_call_status;
             /* car 2026-11-27: the hook switch answers a ringing call and resumes a held one, but on an active call
              * it sometimes ended it and sometimes put it on hold; Drop ends it (and cancels a call being dialled) */
