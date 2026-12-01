@@ -1330,6 +1330,12 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         printf("[Knob] NAV: our own (HMI plugin): Android Auto to the front (show request)\n");
         return;
     }
+    // our own hard key (sendHmiKey: MENU after the parking assistant / iDrive's call screen) comes back here too: not
+    // the driver's, so no leave (car 2026-12-01: the plugin took it for "the driver chose iDrive" and dropped its show)
+    if (!ev.keycode && ev.kind == 1 && nowMs() < g_ownC20Until) {
+        printf("[Knob] %s %s: our own (HMI plugin), not the driver's\n", ev.what, ev.down ? "down" : "up");
+        return;
+    }
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
     // screen: tell the HMI page (aa_entry_plugin) that the driver wants iDrive, so it does not pull the page back
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {

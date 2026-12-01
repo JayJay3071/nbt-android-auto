@@ -382,14 +382,19 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
 // iDrive's call screens (user 2026-11-20: during calls iDrive takes the screen from Android Auto; NAV brought it back).
 // A call that starts (connection 090 in the 100E table; nbt_knob: /fs/ram3/nbt-aa-call while it is up) with Android
 // Auto on screen, or left less than 3 s before (the call screen can come first), is "over Android Auto" until 6 s after
-// it ends. Meanwhile our page losing the focus for 1 s without an iDrive key is one of iDrive's call screens (car
+// it ends. Meanwhile our page losing the focus for 2.5 s without an iDrive key is one of iDrive's call screens (car
 // 2026-11-20: one when the call is made, another ~8 s after the other party answered, which the Checker's hold did not
-// get back). iDrive ignores our focus events while its call screen is up, but the driver's NAV gets Android Auto back
-// (the key leaves the call screen for iDrive's navigation, which the Checker takes back after the show request). So the
-// same: nbt_knob sends one NAV to iDrive (/fs/ram3/nbt-aa-hmi-nav, as after the parking assistant), the show request
-// follows 250 ms later; at most every 3 s. An iDrive key (the driver chose iDrive) ends it for this call.
+// get back). iDrive ignores our focus events while its call screen is up, but a hard key gets it off. NAV brought
+// iDrive's navigation up first (user 2026-11-30: not wanted), so as after the parking assistant (2026-12-01): nbt_knob
+// sends MENU (/fs/ram3/nbt-aa-hmi-key 01: iDrive's home screen), the show request follows 900 ms later; at most every
+// 3 s. An iDrive key (the driver chose iDrive) ends it until the driver comes back to CarPlay / Android Auto (menu entry,
+// long BACK: then it holds again, also for a call that began in iDrive); our own MENU does not count (nbt_knob).
 // communication.currentCallInfo (CDS) is only logged (/fs/ram3/nbt-aa-callinfo): it did not change during a call.
 const char* const kCall="/fs/ram3/nbt-aa-call";
+// how long our page must have been off screen before the MENU (car 2026-12-01: after 1 s the first MENU came while
+// iDrive was still bringing its call screen up, ~0.8 s after the call connection; iDrive put the call screen back over
+// its menu and only the retry 3 s later worked; 2.5 s car-tested)
+const long long kCallMenuAfterMs=2500;
 long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
 bool g_callUp=false,g_callOverAa=false;
 bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
@@ -682,6 +687,13 @@ public:
         e->target.start();
         if(focused){
             e->opened=true;e->openPending=false;
+            // back on CarPlay / Android Auto during a call (user 2026-12-01: the driver's own way back, the menu entry or a
+            // long BACK, after an iDrive key had ended it for this call, or a call that began in iDrive): iDrive's call
+            // screens are sent back again from now on, as for a call that began over CarPlay / Android Auto
+            if(g_callUp&&!g_callOverAa){
+                g_callStartMs=now_ms();g_callOverAa=true;
+                plog("call: CarPlay / Android Auto on screen again: iDrive's call screens are sent back again",0);
+            }
             unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
             static bmw::Parcel* on=new bmw::Parcel(true);
             e->app->setProperty(kHoldState,kTuiFullscreenProperty,*on);
@@ -770,17 +782,18 @@ void TargetPoll::run() {
         }
         if(running&&!e->holdFocused()){if(!g_lostSinceMs)g_lostSinceMs=now;}
         else g_lostSinceMs=0;
-        if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the NAV",0);}
+        if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the MENU",0);}
         if(g_callOverAa){
             if(g_driverLeftMs>g_callStartMs){g_callOverAa=false;g_callShowAtMs=0;plog("call screen: the driver chose iDrive",0);}
             else if(!g_callUp&&now-g_callEndMs>6000){g_callOverAa=false;plog("call screens: over",0);}
-            else if(running&&!g_pdcActive&&g_lostSinceMs&&now-g_lostSinceMs>=1000&&now-g_callShowMs>=3000){
+            else if(running&&!g_pdcActive&&g_lostSinceMs&&now-g_lostSinceMs>=kCallMenuAfterMs&&now-g_callShowMs>=3000){
                 g_callShowMs=now;
-                touch(kHidden);   // the call screen is on screen; and nbt_knob must not take our NAV for NAV in Android Auto
+                touch(kHidden);   // the call screen is on screen
                 unlink(kLeave);
-                touch("/fs/ram3/nbt-aa-hmi-nav");
-                g_callShowAtMs=now+250;
-                plog("call screen over Android Auto -> NAV to iDrive",0);
+                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+                if(fd>=0){write(fd,"01\n",3);close(fd);}
+                g_callShowAtMs=now+900;
+                plog("call screen over Android Auto -> MENU to iDrive",0);
             }
         }
     }
