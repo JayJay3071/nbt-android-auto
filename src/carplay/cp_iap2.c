@@ -429,6 +429,10 @@ static void call_state(struct link* l, const unsigned char* p, unsigned n)
     g_call_status = st;
     say("%s: call %s%s", l->name, st < 7 ? names[st] : "?",
         !d ? "" : d[0] == 1 ? " (incoming)" : d[0] == 2 ? " (outgoing)" : "");
+    if (st >= 1 && st <= 5)   /* nbt_knob: the iPhone has a call (over CarPlay or Bluetooth) */
+        flag_set("/fs/ram3/nbt-aa-phonecall", 0);
+    else
+        flag_clear("/fs/ram3/nbt-aa-phonecall");
 }
 
 static void on_message(struct link* l, unsigned id, const unsigned char* p, unsigned n)

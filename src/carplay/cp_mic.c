@@ -9,6 +9,8 @@
  * microphone bus); channels 0 and 1 averaged, resampled to the iPhone's rate, amplified (NBT_MIC_GAIN, default 4).
  * Wireless: the iPhone asks for Opus (mono, 16 / 24 / 48 kHz): each packet is one 20 ms Opus frame (cp_codec.c).
  * /fs/ram3/nbt-aa-mic exists while it runs (nbt_knob: the car's own source is muted meanwhile).
+ * Nothing for 1.5 s: closed and opened again (car 2026-12-01: during a call over CarPlay the car's own telephone
+ * sometimes held the microphone and the capture got nothing, sometimes not; a new open gets it once it is free).
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -43,7 +45,9 @@ static void* mic_thread(void* arg)
     struct encoder* enc = g_codec == CODEC_OPUS ? encoder_open(g_rate, g_channels) : 0;
     unsigned n = 0, pos = 0, seq = 0, ts = 0;
     unsigned long long counter = 0, sent = 0;
-    int prev = 0, s = -1, r;
+    int prev = 0, s = -1, r, reopens = 0;
+    long long last;
+    unsigned long long buffers = 0;
     (void)arg;
     if (!pkt || !wire || in_ch < 1 || in_rate < 8000 || (g_codec == CODEC_OPUS && !enc) || a2i_load(&a)) {
         say("mic: no microphone (A2I library or memory)");
@@ -79,17 +83,43 @@ static void* mic_thread(void* arg)
     flag_set(MIC_FLAG, 0);
     say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", endpoint, in_rate, in_ch,
         codec_name(g_codec), g_rate, g_channels, per_packet, gain);
+    last = ms_now();
     while (!g_closing && !g_stop) {
         void* buf = 0;
         size_t size = 0;
         const short* sm;
         size_t count, f;
+        if (ms_now() - last > 1500) {   /* nothing: the microphone is held elsewhere; open it again */
+            a.stop(h);
+            a.close(&h);
+            h = 0;
+            sleep_ms(300);
+            if (g_closing || g_stop)
+                break;
+            ++reopens;
+            if (a.open(&h, &c) || !h || a.start(h)) {
+                say("mic: open again failed");
+                if (h)
+                    a.close(&h);
+                h = 0;
+                break;
+            }
+            if (reopens <= 3 || reopens % 20 == 0)
+                say("mic: nothing for 1.5 s, opened again (%d)", reopens);
+            last = ms_now();
+            continue;
+        }
         if (a.notification(h)) {
             sleep_ms(1);
             continue;
         }
         if (a.buffer(h, &buf, &size) || !buf || !size)
             continue;
+        if (!buffers++ || reopens)
+            say("mic: %s buffer (%u bytes)%s", buffers == 1 ? "first" : "a", (unsigned)size,
+                reopens ? " after opening again" : "");
+        reopens = 0;
+        last = ms_now();
         sm = (const short*)buf;
         count = size / (2 * in_ch);
         for (f = 0; f < count; ++f, sm += in_ch) {
@@ -143,9 +173,11 @@ static void* mic_thread(void* arg)
             prev = cur;
         }
     }
-    a.stop(h);
-    a.close(&h);
-    say("mic: closed after %llu packets", sent);
+    if (h) {
+        a.stop(h);
+        a.close(&h);
+    }
+    say("mic: closed after %llu packets (%llu buffers)", sent, buffers);
 out:
     encoder_close(enc);
     flag_clear(MIC_FLAG);
