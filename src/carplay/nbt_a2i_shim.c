@@ -10,7 +10,9 @@
  * connection's sound) carry that stream instead of natp's own (silent: the iPhone's call audio goes over CarPlay, not
  * Bluetooth); when natp writes nothing there, a feeder thread plays it with natp's handle. Everything else, the car's
  * own calls and voice dialogs, passes untouched. natp's microphone capture (/output_multich_0) is also copied to shared
- * memory for nbt_carplay (cp_callshm.h). Log: /fs/ram3/nbt-a2i-shim.log.
+ * memory for nbt_carplay (cp_callshm.h); during the CarPlay call its sound also goes into the capture's Bluetooth
+ * downlink channel (natp's echo canceller), and natp's Bluetooth uplink is copied for nbt_carplay (cp_callshm.h).
+ * Log: /fs/ram3/nbt-a2i-shim.log.
  * NBT_A2I_SHIM_TARGET: another endpoint than input_stereo_4.
  */
 #include <dlfcn.h>
@@ -237,22 +239,71 @@ static struct callshm* callshm(void)
     return g_cs && g_cs->magic == CALLSHM_MAGIC && g_cs->frames == CALLSHM_FRAMES ? g_cs : 0;
 }
 
-/* with g_m held: a CarPlay telephony stream is open and its sound came within 300 ms */
-static int fresh(struct out* o, long long now)
+/* with g_m held: a CarPlay telephony stream is open and its sound came within 300 ms (per reader: its last look) */
+static int fresh_at(uint32_t* last_w, long long* changed_ms, long long now)
 {
     struct callshm* cs = callshm();
     uint32_t w;
     if (!cs)
         return 0;
     w = cs->wpos;
-    if (w != o->last_w) {
-        o->last_w = w;
-        o->changed_ms = now;
+    if (w != *last_w) {
+        *last_w = w;
+        *changed_ms = now;
     }
-    return cs->active && now - o->changed_ms <= 300;
+    return cs->active && now - *changed_ms <= 300;
 }
 
-static void inject(struct out* o, void* buf, size_t size)
+static int fresh(struct out* o, long long now)
+{
+    return fresh_at(&o->last_w, &o->changed_ms, now);
+}
+
+/* the next sample of the call's ring at another rate: between two samples, linear (car 2026-12-01: taking the nearest
+ * one hissed); LEAD_FRAMES behind the newest, caught up when further than MAX_LAG */
+static short ring_next(const struct callshm* cs, uint32_t w, uint32_t* rpos, unsigned* acc, unsigned rate,
+                       unsigned long long* underruns, unsigned long long* resyncs)
+{
+    int lag = (int)(w - *rpos);
+    short v = 0;
+    if (lag > MAX_LAG || lag < 0) {
+        *rpos = w - LEAD_FRAMES;
+        lag = LEAD_FRAMES;
+        ++*resyncs;
+    }
+    if (lag > 1) {
+        const int a0 = cs->ring[*rpos & (CALLSHM_FRAMES - 1)];
+        const int a1 = cs->ring[(*rpos + 1) & (CALLSHM_FRAMES - 1)];
+        v = (short)(a0 + (int)((long long)(a1 - a0) * *acc / rate));
+    } else if (lag > 0)
+        v = cs->ring[*rpos & (CALLSHM_FRAMES - 1)];
+    else
+        ++*underruns;
+    *acc += CALLSHM_RATE;
+    while (*acc >= rate) {
+        *acc -= rate;
+        if ((int)(w - *rpos) > 0)
+            ++*rpos;
+    }
+    return v;
+}
+
+/* MIC_RAW_FLAG (cp_callshm.h), looked at once a second */
+static int mic_raw(long long now)
+{
+    static long long next;
+    static int raw;
+    if (now >= next) {
+        next = now + 1000;
+        raw = access(MIC_RAW_FLAG, F_OK) == 0;
+    }
+    return raw;
+}
+
+static void up_copy(const short* s, unsigned frames, unsigned channels, unsigned rate, long long now);
+
+/* natp: the buffer is natp's (written by it), not the feeder's */
+static void inject(struct out* o, void* buf, size_t size, int natp)
 {
     struct callshm* cs = callshm();
     const long long now = now_ms();
@@ -288,30 +339,12 @@ static void inject(struct out* o, void* buf, size_t size)
            (unsigned)size);
     }
     frames = (unsigned)(size / (2u * o->channels));
+    if (natp && o->channels >= 2 && !mic_raw(now))   /* natp's uplink (channel 1) before it is overwritten */
+        up_copy(s, frames, o->channels, o->rate, now);
     for (i = 0; i < frames; ++i) {
-        int lag = (int)(w - o->rpos);
-        short v = 0;
-        if (lag > MAX_LAG || lag < 0) {
-            o->rpos = w - LEAD_FRAMES;
-            lag = LEAD_FRAMES;
-            ++o->resyncs;
-        }
-        if (lag > 1) {   /* between two samples: linear (car 2026-12-01: taking the nearest one hissed) */
-            const int a0 = cs->ring[o->rpos & (CALLSHM_FRAMES - 1)];
-            const int a1 = cs->ring[(o->rpos + 1) & (CALLSHM_FRAMES - 1)];
-            v = (short)(a0 + (int)((long long)(a1 - a0) * o->acc / o->rate));
-        } else if (lag > 0)
-            v = cs->ring[o->rpos & (CALLSHM_FRAMES - 1)];
-        else
-            ++o->underruns;
+        const short v = ring_next(cs, w, &o->rpos, &o->acc, o->rate, &o->underruns, &o->resyncs);
         for (c = 0; c < o->channels; ++c)
             s[i * o->channels + c] = v;
-        o->acc += CALLSHM_RATE;
-        while (o->acc >= o->rate) {
-            o->acc -= o->rate;
-            if ((int)(w - o->rpos) > 0)
-                ++o->rpos;
-        }
     }
     o->injected += frames;
 }
@@ -332,7 +365,7 @@ static struct micshm* micshm(void)
                 void* m = mmap(0, sizeof(struct micshm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
                 if (m != MAP_FAILED) {
                     g_ms = (struct micshm*)m;
-                    g_ms->version = 1;
+                    g_ms->version = 2;
                     g_ms->magic = MICSHM_MAGIC;
                     lg("microphone memory %s mapped", MICSHM_NAME);
                 }
@@ -370,6 +403,111 @@ static void mic_copy(const void* buf, size_t size)
     ms->stamp_ms = (uint32_t)now_ms();
 }
 
+/* with g_m held: natp's uplink (channel 1 of what it writes to input_stereo_4) for nbt_carplay */
+static void up_copy(const short* s, unsigned frames, unsigned channels, unsigned rate, long long now)
+{
+    static long long next_log, sound_ms;
+    static int peak, zero_logged;
+    static unsigned long long copied;
+    struct micshm* ms = micshm();
+    uint32_t w;
+    unsigned f;
+    if (!ms)
+        return;
+    if (!copied)
+        lg("uplink: natp's Bluetooth uplink copied for nbt_carplay (%u Hz)", rate);
+    ms->up_rate = rate;
+    w = ms->up_wpos;
+    for (f = 0; f < frames; ++f, s += channels, ++w) {
+        const int v = s[0];
+        ms->up_ring[w & (UPSHM_FRAMES - 1)] = (int16_t)v;
+        if (v)
+            sound_ms = now;
+        if (v > peak)
+            peak = v;
+        else if (-v > peak)
+            peak = -v;
+    }
+    __asm__ __volatile__("" ::: "memory");
+    ms->up_wpos = w;
+    /* only while it carries something: an uplink of exact zeros (natp muting it without Bluetooth audio, not seen yet)
+     * is not taken; nbt_carplay keeps the raw microphones then */
+    if (now - sound_ms < 1000) {
+        ms->up_stamp_ms = (uint32_t)now;
+        zero_logged = 0;
+    } else if (!zero_logged) {
+        zero_logged = 1;
+        lg("uplink: zeros for 1 s, not taken (nbt_carplay keeps the raw microphones)");
+    }
+    copied += frames;
+    if (now >= next_log) {
+        next_log = now + 10000;
+        lg("uplink: %llu frames copied, peak %d in the last 10 s", copied, peak);
+        peak = 0;
+    }
+}
+
+/* The CarPlay call's sound into the Bluetooth downlink channel of natp's capture (natp.cfg: device channel 4, Rec_1),
+ * as the Bluetooth call's would be there: natp's echo canceller takes the far end from it. Only into a buffer that
+ * can be written (checked once per open: a pipe's byte read back into it fails with EFAULT, not a fault, if not). */
+static struct {
+    uint32_t rpos, last_w;
+    unsigned acc;
+    long long changed_ms;
+    int on, writable;   /* writable: -1 not known yet, 0 no, 1 yes */
+    unsigned long long frames, underruns, resyncs;
+} g_ref = {0, 0, 0, 0, 0, -1, 0, 0, 0};
+
+static int writable(void* p)
+{
+    int fd[2], ok = 0;
+    if (pipe(fd))
+        return 0;
+    if (write(fd[1], p, 1) == 1 && read(fd[0], p, 1) == 1)
+        ok = 1;
+    close(fd[0]);
+    close(fd[1]);
+    return ok;
+}
+
+/* with g_m held: a buffer natp's capture returned */
+static void ref_put(void* buf, size_t size)
+{
+    struct callshm* cs = callshm();
+    const long long now = now_ms();
+    short* sm = (short*)buf;
+    size_t frames, f;
+    uint32_t w;
+    if (!cs || g_mic_bps != 2 || g_mic_ch < 4 || !g_mic_rate || mic_raw(now))
+        return;
+    if (!fresh_at(&g_ref.last_w, &g_ref.changed_ms, now)) {
+        if (g_ref.on) {
+            g_ref.on = 0;
+            lg("downlink into natp's capture: off (%llu frames, %llu underruns, %llu catch-ups)", g_ref.frames,
+               g_ref.underruns, g_ref.resyncs);
+        }
+        return;
+    }
+    if (g_ref.writable < 0) {
+        g_ref.writable = writable(buf);
+        lg("downlink into natp's capture: its buffers %s", g_ref.writable ? "can be written" : "are READ-ONLY: not done");
+    }
+    if (!g_ref.writable)
+        return;
+    w = cs->wpos;
+    if (!g_ref.on) {
+        g_ref.on = 1;
+        g_ref.rpos = w - LEAD_FRAMES;
+        g_ref.acc = 0;
+        g_ref.frames = g_ref.underruns = g_ref.resyncs = 0;
+        lg("downlink into natp's capture: on (channel 4, %u Hz)", g_mic_rate);
+    }
+    frames = size / (2u * g_mic_ch);
+    for (f = 0; f < frames; ++f)
+        sm[f * g_mic_ch + 3] = ring_next(cs, w, &g_ref.rpos, &g_ref.acc, g_mic_rate, &g_ref.underruns, &g_ref.resyncs);
+    g_ref.frames += frames;
+}
+
 static struct out* find(void* h)
 {
     int i;
@@ -383,7 +521,7 @@ static struct out* find(void* h)
 static void flush_pending(struct out* o)
 {
     if (o->pending) {
-        inject(o, o->pending, o->pending_size);
+        inject(o, o->pending, o->pending_size, 1);
         o->pending = 0;
     }
 }
@@ -408,7 +546,8 @@ int A2I_Client_GetBuffer(void* h, void** b, size_t* n)
     r = r_buffer ? r_buffer(h, b, n) : -1;
     if (h && h == g_mic_h && !r && b && *b && n && *n) {
         pthread_mutex_lock(&g_m);
-        mic_copy(*b, *n);
+        mic_copy(*b, *n);   /* as captured */
+        ref_put(*b, *n);
         pthread_mutex_unlock(&g_m);
     }
     if (o && !r && b && *b && n && *n) {
@@ -502,7 +641,7 @@ static int feed(struct out* o)
         r = r_buffer(h, &b, &n);
         pthread_mutex_lock(&g_m);
         if (!r && b && n) {
-            inject(o, b, n);
+            inject(o, b, n, 0);
             pthread_mutex_unlock(&g_m);
             r = r_write(h, b, n, 0);
             pthread_mutex_lock(&g_m);
@@ -562,6 +701,8 @@ int A2I_Client_Open(void** h, const struct a2i_config* c)
         g_mic_rate = c->rate;
         g_mic_bps = c->bytes_per_sample;
         g_mic_buffers = 0;
+        g_ref.writable = -1;
+        g_ref.on = 0;
         pthread_mutex_unlock(&g_m);
     }
     if (!r && h && *h && c->endpoint && strstr(c->endpoint, g_target)) {
@@ -623,7 +764,7 @@ int A2I_Client_Out_Write(void* h, const void* b, size_t n, uint32_t flags)
             o->natp_ms = now_ms();
             if (o->pending == b)
                 o->pending = 0;
-            inject(o, (void*)b, n);
+            inject(o, (void*)b, n, 1);
         }
         pthread_mutex_unlock(&g_m);
     }

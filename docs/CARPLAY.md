@@ -74,6 +74,14 @@ capture got nothing (car 2026-12-01; the cause of the calls without microphone).
 `/dev/shmem/nbt-cp-mic`; cp_mic.c takes it from there whenever it comes, its own capture otherwise (Siri, calls the car
 does not have, a boot without the shim).
 
+natp's channels (`natp.cfg`): `output_multich_0` carries microphone 2, microphone 1, a reference (unused on the NBT) and
+the Bluetooth downlink; natp writes the Bluetooth uplink (both microphones, echo cancelled against that downlink, noise
+reduced) to `input_stereo_4` channel 1 and the downlink for the amplifier to channel 2. During a CarPlay call the shim
+puts the call's sound into the downlink channel of natp's capture (only if its buffers can be written, checked once per
+open), so natp's echo canceller has the far end, and copies natp's uplink to `/dev/shmem/nbt-cp-mic`; cp_mic.c sends that
+to the iPhone while it comes (`NBT_MIC_HF_GAIN`, default 1), the raw microphones otherwise. `/fs/ram3/nbt-cp-mic-raw`
+present: neither (the raw microphones, as before). Not car-tested yet.
+
 natp loads its libraries only at its start, and stopping it resets the head unit (car 2026-12-01). The starter launches
 it once the HMI has started (`/dev/shmem/HmiStarted`), so boot.sh, started when the HMI creates our plugin, links the
 shim as `/opt/speech/lib/liba2i_client.so` first (process manager link, memory only) at every boot, if natp is not running

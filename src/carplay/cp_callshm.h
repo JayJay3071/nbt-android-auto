@@ -33,6 +33,8 @@ struct callshm {
 #define MICSHM_MAGIC 0x4e42544du       /* "NBTM" */
 #define MICSHM_FRAMES 8192u            /* ~370 ms at 22050 Hz, a power of two */
 #define MICSHM_CHANNELS 4u             /* at most this many channels kept per frame */
+#define UPSHM_FRAMES 16384u            /* natp's uplink: ~370 ms at 44100 Hz, a power of two */
+#define MIC_RAW_FLAG "/fs/ram3/nbt-cp-mic-raw"   /* exists: the raw microphone, no downlink into natp's capture */
 
 struct micshm {
     uint32_t magic, version;
@@ -41,6 +43,14 @@ struct micshm {
     volatile uint32_t stamp_ms;         /* CLOCK_MONOTONIC ms (low 32 bits) of the last write */
     uint32_t reserved[10];
     int16_t ring[MICSHM_FRAMES * MICSHM_CHANNELS];
+    /* version 2: natp's own uplink during a CarPlay call (user 2026-12-01: the raw microphone sounded worse than over
+     * Bluetooth). natp.cfg: output_multich_0 carries microphone 2, microphone 1, a reference (unused on the NBT) and
+     * the Bluetooth downlink; natp writes the Bluetooth uplink (both microphones, echo cancelled against that
+     * downlink, noise reduced) to input_stereo_4 channel 1, and the downlink for the amplifier to channel 2. The shim
+     * puts the CarPlay call's sound into the downlink channel of natp's capture and copies channel 1 of what natp
+     * writes here; cp_mic.c sends it to the iPhone while it comes. */
+    volatile uint32_t up_rate, up_wpos, up_stamp_ms, up_reserved;
+    int16_t up_ring[UPSHM_FRAMES];
 };
 
 #endif

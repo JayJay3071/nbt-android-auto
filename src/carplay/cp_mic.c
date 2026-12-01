@@ -13,6 +13,8 @@
  * sometimes held the microphone and the capture got nothing, sometimes not; a new open gets it once it is free).
  * It is the car's hands-free engine natp that holds it, when it opened it first for the call: with libnbt_a2i_shim.so
  * in natp its capture is copied to shared memory (cp_callshm.h) and taken from there whenever it comes; ours otherwise.
+ * During a CarPlay call natp's own uplink comes first (cp_callshm.h: echo cancelled against the call's sound, noise
+ * reduced, as over Bluetooth; NBT_MIC_HF_GAIN, default 1); MIC_RAW_FLAG: not taken (the shim does not copy it).
  */
 #include <fcntl.h>
 #include <pthread.h>
@@ -130,10 +132,11 @@ static void* mic_thread(void* arg)
     const char* endpoint = getenv("NBT_MIC_ENDPOINT") ? getenv("NBT_MIC_ENDPOINT") : "/output_multich_0";
     const unsigned in_rate = getenv("NBT_MIC_RATE") ? (unsigned)atoi(getenv("NBT_MIC_RATE")) : 22050;
     const unsigned in_ch = getenv("NBT_MIC_CHANNELS") ? (unsigned)atoi(getenv("NBT_MIC_CHANNELS")) : 4;
-    int r, reopens = 0, shared = 0;
+    int r, reopens = 0, shared = 0, up = 0;
     long long last;
-    unsigned long long buffers = 0, shared_frames = 0;
-    uint32_t rpos = 0;
+    unsigned long long buffers = 0, shared_frames = 0, up_frames = 0;
+    uint32_t rpos = 0, upos = 0;
+    const int hf_gain = getenv("NBT_MIC_HF_GAIN") ? atoi(getenv("NBT_MIC_HF_GAIN")) : 1;
     short tmp[512 * MICSHM_CHANNELS];
     (void)arg;
     memset(&m, 0, sizeof(m));
@@ -182,7 +185,36 @@ static void* mic_thread(void* arg)
         void* buf = 0;
         size_t size = 0;
         struct micshm* ms;
-        if ((ms = mic_shared())) {   /* natp's capture, whenever it runs (only one of the two gets the bus) */
+        if ((ms = mic_shared()) && ms->version >= 2 && ms->up_rate >= 8000 &&
+            (uint32_t)ms_now() - ms->up_stamp_ms < 300) {   /* natp's uplink during a CarPlay call: preferred */
+            const uint32_t w = ms->up_wpos;
+            const unsigned rate = ms->up_rate;
+            const int gain = m.gain;
+            if (!up) {
+                up = 1;
+                shared = 1;
+                upos = w - 2048;
+                say("mic: natp's uplink (echo cancelled, noise reduced, %u Hz), gain %d", rate, hf_gain);
+            }
+            if ((int)(w - upos) < 0 || (int)(w - upos) > (int)UPSHM_FRAMES / 2)
+                upos = w - 2048;
+            m.gain = hf_gain;
+            while ((int)(w - upos) > 0) {
+                unsigned k = 0;
+                while (k < 512 && (int)(w - upos) > 0)
+                    tmp[k++] = ms->up_ring[upos++ & (UPSHM_FRAMES - 1)];
+                mic_samples(&m, tmp, k, 1, rate);
+                up_frames += k;
+            }
+            m.gain = gain;
+            sleep_ms(5);
+            continue;
+        }
+        if (up) {
+            up = 0;
+            say("mic: natp's uplink stopped (%llu frames taken)", up_frames);
+        }
+        if (ms) {   /* natp's capture, whenever it runs (only one of the two gets the bus) */
             const uint32_t w = ms->wpos, age = (uint32_t)ms_now() - ms->stamp_ms;
             const unsigned ch = ms->channels, rate = ms->rate;
             if (age < 300 && ch >= 1 && ch <= MICSHM_CHANNELS && rate >= 8000) {
@@ -253,8 +285,8 @@ static void* mic_thread(void* arg)
         a.stop(h);
         a.close(&h);
     }
-    say("mic: closed after %llu packets (%llu buffers, %llu frames from the hands-free capture)", m.sent, buffers,
-        shared_frames);
+    say("mic: closed after %llu packets (%llu buffers, %llu frames from the hands-free capture, %llu from its uplink)",
+        m.sent, buffers, shared_frames, up_frames);
 out:
     encoder_close(m.enc);
     flag_clear(MIC_FLAG);
