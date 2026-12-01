@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Show logs ... is a rolling log now:** a status line (version, state, phone, decoder, flags), then the newest
+  lines of the main logs (`boot`, `hmi`, `aa` session, `dec` decoder, `snd`, `knob`, `hud`), newest first, 40 lines
+  you can scroll with the controller; long lines go on in the next. Updated every 2 s while the page is open, nothing
+  runs while it is closed (buffer `/fs/ram3/nbt-aa-logroll.txt`, RAM).
 - **Trip computer box over Android Auto removed** (it was already off unless `panel.on` was in the package; the Car
   Panel shows that data now). Gone with it: long NAV (box on / off / page) and long roller push (short-term average
   speed) in `nbt_knob`, and `decoder.panelsize` / `panelx` / `panely` / `panel-at-start`. NAV and the roller push now

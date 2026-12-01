@@ -78,8 +78,10 @@ const unsigned kDecoderState=37, kDecoderModel=103;
 // "Open Android Auto", "Restart service" or the next boot
 const unsigned kStopState=39;
 const char* const kStopped="/fs/ram3/nbt-aa-stopped";
-// "Show logs ..." (user 2026-11-24) -> page 40: logs.sh writes a short summary, its lines go into models 131..146
-const unsigned kLogsState=40, kLogsFirstModel=131, kLogsLines=16;
+// "Show logs ..." (user 2026-11-24) -> page 40: a rolling log (logs.sh, every 2 s while the page has the focus), newest
+// first, in models 131..146 and 800..823
+const unsigned kLogsState=40, kLogsLines=40, kLogsWrap=48;
+unsigned logsModel(unsigned i) { return i<16?131+i:800+(i-16); }
 const char* const kLogsScript="/var/opt/hmi/data/rw/NbtAndroidAutoRT/logs.sh";
 const char* const kLogsFile="/fs/ram3/nbt-aa-logview.txt";
 const char* const kDecoderHw="/var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.hw";
@@ -927,13 +929,15 @@ public:
 SysPoll g_sysPoll;
 
 // --- "Show logs ..." (page 40) ------------------------------------------------------------------------------------------
-// HMI thread: waits up to 5 s for logs.sh's output and shows its first kLogsLines lines
+// HMI thread: runs logs.sh, waits up to 5 s for its output, shows it wrapped into kLogsLines lines; again every 2 s
+// while the page has the focus
+void logsSpawn();
 class LogsView : public bmw::Runnable {
 public:
-    bmw::PluginApp* app; long started; bool active;
-    LogsView():app(0),started(0),active(false) {}
+    bmw::PluginApp* app; long started; bool active, focused;
+    LogsView():app(0),started(0),active(false),focused(false) {}
     void show(const char* const* lines,unsigned n) {
-        for(unsigned i=0;i<kLogsLines;++i)app->updateModel(kLogsFirstModel+i,i<n?lines[i]:"");
+        for(unsigned i=0;i<kLogsLines;++i)app->updateModel(logsModel(i),i<n?lines[i]:"");
     }
     void run() {
         active=false;
@@ -941,30 +945,34 @@ public:
         int fd=open(kLogsFile,O_RDONLY);
         if(fd<0){
             if(mono_s()-started<5){active=true;app->post(this,300);return;}
-            const char* none[]={"No logs: logs.sh did not answer"};show(none,1);return;
+            const char* none[]={"No logs: logs.sh did not answer"};show(none,1);
+        } else {
+            static char buf[8192];
+            static char text[kLogsLines][kLogsWrap+1];
+            ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd);
+            buf[n>0?n:0]=0;
+            const char* lines[kLogsLines]; unsigned count=0;
+            for(char* p=buf;*p&&count<kLogsLines;){
+                char* nl=strchr(p,'\n');
+                const size_t len=nl?(size_t)(nl-p):strlen(p);
+                for(size_t at=0;(at<len||at==0)&&count<kLogsLines;at+=kLogsWrap){   // long lines go on in the next
+                    const size_t k=len-at<kLogsWrap?len-at:kLogsWrap;
+                    snprintf(text[count],sizeof(text[count]),"%.*s",(int)k,p+at);
+                    lines[count]=text[count];++count;
+                }
+                if(!nl)break;
+                p=nl+1;
+            }
+            show(lines,count);
         }
-        static char buf[2048];
-        ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd);
-        buf[n>0?n:0]=0;
-        const char* lines[kLogsLines]; unsigned count=0;
-        for(char* p=buf;*p&&count<kLogsLines;){
-            lines[count++]=p;
-            char* nl=strchr(p,'\n');
-            if(!nl)break;
-            *nl=0;p=nl+1;
-        }
-        show(lines,count);
-        plog("logs shown, lines",(int)count);
+        if(focused){logsSpawn();active=true;app->post(this,2000);}
     }
 };
 LogsView g_logs;
-bool logsFocus(void*,const bmw::Parcel& p) {
-    bool focused=false;p.readBool(focused);
-    if(!focused||!g_logs.app)return true;
-    const char* wait[]={"Collecting logs ..."};g_logs.show(wait,1);
+void logsSpawn() {
     unlink(kLogsFile);
     int nul=open("/dev/null",O_RDWR);
-    if(nul<0)return true;
+    if(nul<0)return;
     int fdmap[3]={nul,nul,nul};
     struct inheritance inh;
     memset(&inh,0,sizeof(inh));
@@ -977,7 +985,16 @@ bool logsFocus(void*,const bmw::Parcel& p) {
     spawn("/bin/sh",3,fdmap,&inh,argv,envp);
     close(nul);
     g_logs.started=mono_s();
-    if(!g_logs.active){g_logs.active=true;g_logs.app->post(&g_logs,500);}
+}
+bool logsFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    g_logs.focused=focused;
+    if(!focused||!g_logs.app)return true;
+    plog("logs page open",0);
+    if(g_logs.active)return true;   // its loop goes on
+    const char* wait[]={"Collecting logs ..."};g_logs.show(wait,1);
+    logsSpawn();
+    g_logs.active=true;g_logs.app->post(&g_logs,500);
     return true;
 }
 

@@ -88,6 +88,30 @@
       <raDataModel id="144"/>
       <raDataModel id="145"/>
       <raDataModel id="146"/>
+      <raDataModel id="800"/>
+      <raDataModel id="801"/>
+      <raDataModel id="802"/>
+      <raDataModel id="803"/>
+      <raDataModel id="804"/>
+      <raDataModel id="805"/>
+      <raDataModel id="806"/>
+      <raDataModel id="807"/>
+      <raDataModel id="808"/>
+      <raDataModel id="809"/>
+      <raDataModel id="810"/>
+      <raDataModel id="811"/>
+      <raDataModel id="812"/>
+      <raDataModel id="813"/>
+      <raDataModel id="814"/>
+      <raDataModel id="815"/>
+      <raDataModel id="816"/>
+      <raDataModel id="817"/>
+      <raDataModel id="818"/>
+      <raDataModel id="819"/>
+      <raDataModel id="820"/>
+      <raDataModel id="821"/>
+      <raDataModel id="822"/>
+      <raDataModel id="823"/>
     </models>
     <events>
       <focusEvent id="52" target="13"/>
@@ -637,7 +661,7 @@
           <button id="147" action="130" model="148" text="Show logs ..."/>
         </components>
       </hmiState>
-      <!-- logs page: the plugin runs logs.sh and puts its lines into the text models 131..146 -->
+      <!-- logs page: a rolling log, the plugin runs logs.sh every 2 s and puts its lines into 131..146, 800..823 -->
       <hmiState id="40" parentId="10" textModel="149" text="Logs">
         <components>
           <label id="150" model="131" text=""/>
@@ -656,6 +680,30 @@
           <label id="163" model="144" text=""/>
           <label id="164" model="145" text=""/>
           <label id="165" model="146" text=""/>
+          <label id="850" model="800" text=""/>
+          <label id="851" model="801" text=""/>
+          <label id="852" model="802" text=""/>
+          <label id="853" model="803" text=""/>
+          <label id="854" model="804" text=""/>
+          <label id="855" model="805" text=""/>
+          <label id="856" model="806" text=""/>
+          <label id="857" model="807" text=""/>
+          <label id="858" model="808" text=""/>
+          <label id="859" model="809" text=""/>
+          <label id="860" model="810" text=""/>
+          <label id="861" model="811" text=""/>
+          <label id="862" model="812" text=""/>
+          <label id="863" model="813" text=""/>
+          <label id="864" model="814" text=""/>
+          <label id="865" model="815" text=""/>
+          <label id="866" model="816" text=""/>
+          <label id="867" model="817" text=""/>
+          <label id="868" model="818" text=""/>
+          <label id="869" model="819" text=""/>
+          <label id="870" model="820" text=""/>
+          <label id="871" model="821" text=""/>
+          <label id="872" model="822" text=""/>
+          <label id="873" model="823" text=""/>
         </components>
       </hmiState>
       <hmiState id="39" parentId="10" textModel="3" text="Android Auto">
