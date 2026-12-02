@@ -741,6 +741,90 @@ void btAudioIfNeeded(nbt::most::Client& most) {
     if (g_btOn) btSend(most, g_btOnAddr, g_btOnSel ? g_btOnSel : g_btSelOn, false);
 }
 
+// --- Siri over CarPlay: natp's noise-reduced microphone (2026-12-02, not car-tested) ---
+// From a reader's notes on the decompiled NBT (not ours): handsfreed's DSI interface DSCPSpeechHandsfreeAudio
+// (Nuance_ATP_Audio_Service 1.0) request 3 AddAmxAudioScenario(string) / 4 RemoveAmxAudioScenario(string), answers
+// 0x80000003 / 0x80000004 {u32 result, 0 = OK}; with "AmxServerRecognition" natp captures the microphones and puts
+// them out noise reduced (no echo cancelling) on /output_mono_MIC_Prepro, 44.1 kHz mono. Through the official
+// interface, nothing replaced. nbt_carplay writes kSiriMicWant while Siri's microphone (not a call's) is open; we add
+// the scenario and write kSiriMicOk when handsfreed accepts it; nbt_carplay then captures MIC_Prepro instead of the
+// raw microphones. Never while a BMW call or telematics connection is in 100E's table (090, 093, 160, 048, 065): the
+// capture bus serves one reader, natp's call would lose its microphone; one appearing removes it at once.
+// NBT_SIRI_PREPRO=0 off.
+const char* const kSiriMicWant = "/fs/ram3/nbt-cp-siri-mic-want";
+const char* const kSiriMicOk = "/fs/ram3/nbt-cp-siri-mic-ok";
+const char* const kSiriScenario = "AmxServerRecognition";
+bool g_siriPrepro = true;
+volatile bool g_bmwMicBusy = false;   // MOST thread writes: a BMW call / telematics connection in the table
+bool isBmwMicConnection(unsigned id) {
+    return id == 0x090 || id == 0x093 || id == 0x160 || id == 0x048 || id == 0x065;
+}
+nbt::DsiClient g_hf;
+pthread_mutex_t g_hfMx = PTHREAD_MUTEX_INITIALIZER;
+volatile int g_hfAdd = -2;            // the add's answer: -2 none asked, -1 waiting, else handsfreed's result
+bool g_hfActive = false;              // main thread: we added the scenario (or asked to)
+long long g_hfSentMs = 0, g_hfNextMs = 0;
+
+void onHfAttached(nbt::DsiClient*, void*) { printf("[Siri] handsfreed (DSCPSpeechHandsfreeAudio) attached\n"); }
+void onHfData(nbt::DsiClient*, uint32_t, uint32_t id, uint32_t, const uint8_t* p, uint32_t len, void*) {
+    if (id != 0x80000003u && id != 0x80000004u) return;
+    const bool has = p && len >= 4;
+    const int r = has ? (int)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24) : 1;
+    printf("[Siri] %s('%s'): result %d%s\n", id == 0x80000003u ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario",
+           kSiriScenario, r, !has ? " (no result in the answer)" : r == 0 ? " (OK)" : "");
+    if (id == 0x80000003u) g_hfAdd = r == -1 || r == -2 ? 1 : r;   // -1 / -2 are ours: a refusal
+}
+
+// from the main loop (handsfreed's connection thread only receives the answers); every send under g_hfMx
+bool hfSend(uint32_t req, const char* why) {
+    std::vector<uint8_t> p;
+    nbt::DsiClient::putString(p, kSiriScenario);
+    pthread_mutex_lock(&g_hfMx);
+    const bool ok = g_hf.attached() && g_hf.sendRequest(req, p);
+    pthread_mutex_unlock(&g_hfMx);
+    printf("[Siri] %s('%s') (%s): %s\n", req == 3 ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario", kSiriScenario,
+           why, ok ? "sent" : "FAILED");
+    return ok;
+}
+
+void hfRemove(const char* why) {
+    unlink(kSiriMicOk);
+    if (g_hfActive) hfSend(4, why);
+    g_hfActive = false;
+    g_hfAdd = -2;
+}
+
+// main thread, every loop
+void siriMicIfNeeded() {
+    if (!g_siriPrepro) return;
+    const bool want = access(kSiriMicWant, F_OK) == 0, busy = g_bmwMicBusy;
+    const long long now = nowMs();
+    if (g_hfActive) {
+        if (busy) { hfRemove("a BMW call / telematics connection"); g_hfNextMs = now + 2000; return; }
+        if (!want) { hfRemove("Siri's microphone closed"); return; }
+        const int r = g_hfAdd;
+        if (r == -1 && now - g_hfSentMs > 2000) {
+            printf("[Siri] no answer from handsfreed in 2 s: raw microphones (again in 60 s)\n");
+            hfRemove("no answer");
+            g_hfNextMs = now + 60000;
+        } else if (r != -1 && r != 0) {
+            printf("[Siri] the scenario was refused: raw microphones (again in 60 s)\n");
+            g_hfActive = false;
+            g_hfAdd = -2;
+            g_hfNextMs = now + 60000;
+        } else if (r == 0 && access(kSiriMicOk, F_OK) != 0) {
+            if (FILE* f = fopen(kSiriMicOk, "w")) fclose(f);
+            printf("[Siri] natp's noise-reduced microphone ready (/output_mono_MIC_Prepro)\n");
+        }
+        return;
+    }
+    if (!want || busy || now < g_hfNextMs || !g_hf.attached()) return;
+    g_hfAdd = -1;
+    g_hfSentMs = now;
+    g_hfActive = true;
+    if (!hfSend(3, "Siri's microphone opened")) { g_hfActive = false; g_hfAdd = -2; g_hfNextMs = now + 60000; }
+}
+
 // --- BMW's voice control over Android Auto music (2026-11-20) ---
 // A short press of the steering-wheel voice button starts the car's own voice dialog, which mutes the music; the phone
 // would keep playing into the mute. While Android Auto's source plays and the phone plays, the short press pauses the
@@ -1028,13 +1112,14 @@ void onSource(const nbt::most::View& m, void*) {
     if (m.fkt != 0xC03 || m.len < 2) return;
     // {00 00} then per connection {id hi, id lo, state}: state 00 playing, 04 muted by an interrupting connection
     int s = -2, aux = -1, other = -1, call = -1;
-    bool interrupting = false;
+    bool interrupting = false, micBusy = false;
     for (size_t i = 2; i + 2 < (size_t)m.len && i < 2 + 3 * 8; i += 3) {
         const unsigned id = (unsigned)m.data[i] << 8 | m.data[i + 1];
         if (id == g_auxSource && aux < 0) aux = m.data[i + 2];
         if (s == -2 && isMainSource(id)) s = (int)id;
         if (other < 0 && !isMainSource(id)) other = (int)id;
         if (call < 0 && isCallConnection(id)) call = (int)id;
+        if (isBmwMicConnection(id)) micBusy = true;
         if (!isMainSource(id) && id != 0xb8 && id != g_auxSource) interrupting = true;
     }
     static uint8_t lastTable[24];
@@ -1047,6 +1132,7 @@ void onSource(const nbt::most::View& m, void*) {
         for (size_t i = 0; i < n; ++i) printf(" %02x", lastTable[i]);
         printf("\n");
     }
+    g_bmwMicBusy = micBusy;
     voiceSourceState(aux, other, m);
     callState(call, interrupting);
     if (s == g_lastSource) return;                        // the same status once per receiver
@@ -1720,6 +1806,16 @@ int main(int argc, char** argv) {
         g_promptConn = trace ? 0 : (v && *v ? (unsigned)strtoul(v, 0, 16) : 0xB8u);
     }
     unlink(kPromptReady);
+    unlink(kSiriMicOk);
+    g_siriPrepro = wheelKey("NBT_SIRI_PREPRO", 1) != 0 && !trace;
+    if (g_siriPrepro) {
+        g_hf.setQuiet(true);
+        g_hf.setCallbacks(&onHfAttached, &onHfData, NULL);
+        if (!g_hf.open("DSCPSpeechHandsfreeAudio", "Nuance_ATP_Audio_Service", 1, 0)) {
+            printf("[Siri] no DSI client for handsfreed: Siri keeps the raw microphones\n");
+            g_siriPrepro = false;
+        }
+    }
     unlink(kSourceFile);
     if (!trace) if (FILE* f = fopen(kAuxSourceFile, "w")) { fprintf(f, "%04x\n", g_auxSource); fclose(f); }
     if (!trace) unlink("/fs/ram3/nbt-aa-call");
@@ -1790,6 +1886,7 @@ int main(int argc, char** argv) {
         if (!trace) { wheelLongIfNeeded(); tripIfNeeded(most); }
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
+        siriMicIfNeeded();
         voiceIfNeeded();
         if (!trace) callSourceIfNeeded(most);
         callIfNeeded();

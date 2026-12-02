@@ -37,6 +37,9 @@ static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames, g_codec;
 static int g_call;   /* the main audio stream is a call's (audioType telephony), not Siri's */
+#define SIRI_MIC_WANT "/fs/ram3/nbt-cp-siri-mic-want"   /* to nbt_knob: Siri's microphone is open */
+#define SIRI_MIC_OK "/fs/ram3/nbt-cp-siri-mic-ok"       /* from nbt_knob: the scenario runs */
+#define SIRI_MIC_ENDPOINT "/output_mono_MIC_Prepro"      /* natp's noise-reduced microphone, 44.1 kHz mono */
 
 /* the packet maker: samples in (any rate, channels 0 and 1 averaged), RTP packets out */
 struct mic {
@@ -138,11 +141,18 @@ static void* mic_thread(void* arg)
     unsigned long long buffers = 0, shared_frames = 0, up_frames = 0;
     uint32_t rpos = 0, upos = 0;
     const int hf_gain = getenv("NBT_MIC_HF_GAIN") ? atoi(getenv("NBT_MIC_HF_GAIN")) : 1;
+    const int prepro_on = !getenv("NBT_MIC_PREPRO") || atoi(getenv("NBT_MIC_PREPRO")) != 0;
+    const int prepro_gain = getenv("NBT_MIC_PREPRO_GAIN") ? atoi(getenv("NBT_MIC_PREPRO_GAIN")) : 1;
+    const unsigned prepro_rate = getenv("NBT_MIC_PREPRO_RATE") ? (unsigned)atoi(getenv("NBT_MIC_PREPRO_RATE")) : 44100;
+    int prepro = 0, base_gain;
+    unsigned cur_rate = in_rate, cur_ch = in_ch;
+    long long next_check = 0;
     short tmp[512 * MICSHM_CHANNELS];
     (void)arg;
     memset(&m, 0, sizeof(m));
     m.s = -1;
     m.gain = getenv("NBT_MIC_GAIN") ? atoi(getenv("NBT_MIC_GAIN")) : 4;
+    base_gain = m.gain;
     m.per_packet = g_frames > 0 && g_codec != CODEC_OPUS ? (unsigned)g_frames : (unsigned)g_rate / 50;
     m.pkt = (short*)malloc(m.per_packet * 2 * (unsigned)g_channels);
     m.wire = (unsigned char*)malloc(12 + m.per_packet * 2 * (unsigned)g_channels + 16 + 8 + 1500);
@@ -183,9 +193,43 @@ static void* mic_thread(void* arg)
         say("mic: a call: %s after %lld ms", ms ? "natp's capture runs" : "no capture by natp, ours opens",
             ms_now() - t0);
     }
+    /* Siri (not a call): natp's noise-reduced microphone if nbt_knob gets handsfreed's AmxServerRecognition scenario
+     * for it (nbt_knob.cpp, "Siri over CarPlay"; not car-tested). We ask with SIRI_MIC_WANT and wait up to 0.8 s for
+     * SIRI_MIC_OK; our raw capture must not open first (one reader per bus: natp's scenario would get nothing). */
+    if (!g_call && prepro_on) {
+        const long long t0 = ms_now();
+        flag_set(SIRI_MIC_WANT, 0);
+        while (!g_closing && !g_stop && ms_now() - t0 < 800 && access(SIRI_MIC_OK, F_OK))
+            sleep_ms(20);
+        if (!access(SIRI_MIC_OK, F_OK)) {
+            prepro = 1;
+            cur_rate = prepro_rate;
+            cur_ch = 1;
+            c.endpoint = SIRI_MIC_ENDPOINT;
+            c.channels = 1;
+            c.rate = prepro_rate;
+            c.interleaved = 0;
+            m.gain = prepro_gain;
+        }
+        say("mic: Siri: %s after %lld ms", prepro ? "natp's noise-reduced microphone" : "none from natp, raw microphones",
+            ms_now() - t0);
+    }
     r = a.open(&h, &c);
+    if ((r || !h) && prepro) {
+        say("mic: %s: open failed (%d), raw microphones", SIRI_MIC_ENDPOINT, r);
+        prepro = 0;
+        cur_rate = in_rate;
+        cur_ch = in_ch;
+        c.endpoint = endpoint;
+        c.channels = in_ch;
+        c.rate = in_rate;
+        c.interleaved = in_ch > 1;
+        m.gain = base_gain;
+        h = 0;
+        r = a.open(&h, &c);
+    }
     if (r || !h) {
-        say("mic: %s: open failed (%d)", endpoint, r);
+        say("mic: %s: open failed (%d)", c.endpoint, r);
         goto out;
     }
     r = a.start(h);
@@ -195,14 +239,41 @@ static void* mic_thread(void* arg)
         goto out;
     }
     flag_set(MIC_FLAG, 0);
-    say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", endpoint, in_rate, in_ch,
+    say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", c.endpoint, cur_rate, cur_ch,
         codec_name(g_codec), g_rate, g_channels, m.per_packet, m.gain);
     last = ms_now();
     while (!g_closing && !g_stop) {
         void* buf = 0;
         size_t size = 0;
         struct micshm* ms;
-        if ((ms = mic_shared()) && ms->version >= 2 && ms->up_rate >= 8000 &&
+        if (prepro && ms_now() >= next_check) {   /* nbt_knob took the scenario back (a BMW call): raw microphones */
+            next_check = ms_now() + 200;
+            if (access(SIRI_MIC_OK, F_OK)) {
+                say("mic: Siri: natp's noise-reduced microphone taken back, raw microphones");
+                a.stop(h);
+                a.close(&h);
+                h = 0;
+                prepro = 0;
+                cur_rate = in_rate;
+                cur_ch = in_ch;
+                c.endpoint = endpoint;
+                c.channels = in_ch;
+                c.rate = in_rate;
+                c.interleaved = in_ch > 1;
+                m.gain = base_gain;
+                if (a.open(&h, &c) || !h || a.start(h)) {
+                    say("mic: open again failed");
+                    if (h)
+                        a.close(&h);
+                    h = 0;
+                    break;
+                }
+                last = ms_now();
+                continue;
+            }
+        }
+        ms = prepro ? 0 : mic_shared();   /* natp's capture during the scenario is the raw one: not taken */
+        if (ms && ms->version >= 2 && ms->up_rate >= 8000 &&
             (uint32_t)ms_now() - ms->up_stamp_ms < 300) {   /* natp's uplink during a CarPlay call: preferred */
             const uint32_t w = ms->up_wpos;
             const unsigned rate = ms->up_rate;
@@ -296,7 +367,7 @@ static void* mic_thread(void* arg)
                 reopens ? " after opening again" : "");
         reopens = 0;
         last = ms_now();
-        mic_samples(&m, (const short*)buf, size / (2 * in_ch), in_ch, in_rate);
+        mic_samples(&m, (const short*)buf, size / (2 * cur_ch), cur_ch, cur_rate);
     }
     if (h) {
         a.stop(h);
@@ -307,6 +378,7 @@ static void* mic_thread(void* arg)
 out:
     encoder_close(m.enc);
     flag_clear(MIC_FLAG);
+    flag_clear(SIRI_MIC_WANT);
     net_close(m.s);
     free(m.pkt);
     free(m.wire);
