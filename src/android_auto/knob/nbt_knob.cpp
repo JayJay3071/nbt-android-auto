@@ -532,6 +532,12 @@ void onSourceResult(const nbt::most::View& m, void*) {
 // removed when it is on again. Left over at a start (the NBT went down during a session): Audio on at once; a CarPlay
 // session that comes later turns it off again.
 // NBT_BT_AUDIO=0 off; NBT_BT_SEL_OFF / NBT_BT_SEL_ON (hex) the two selections.
+// The selection to go back to (2026-12-02, not car-tested; from a reader's notes on the decompiled Connectivity, not
+// ours): the phone's own, not always 03. 204C's device list (54/00 fkt C10) carries each device's FunctionalSupport,
+// a word at its address + 10, big-endian (their car logs), whose bits are the selection's: 01 telephone, 02 audio,
+// 04 data services, 10 additional telephone. The last list 204C sent (to anyone) is kept; when Audio goes off, the
+// phone's bits from it (if it is there and they make sense) are kept with the address in kBtRestore and set again
+// afterwards; else NBT_BT_SEL_ON, as before. Every list is logged (length, the phone's record) to check the offset.
 const char* const kBtOff = "/fs/ram3/nbt-aa-bt-off";
 const char* const kBtRestore = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-audio-restore";
 bool g_btAudio = true;
@@ -547,6 +553,9 @@ bool g_btOn = false;                  // Audio on is still to be done for g_btOn
 uint8_t g_btOnAddr[6];
 uint8_t g_btReqAddr[6];
 unsigned g_btReqSel = 0;
+bool g_btReqOff = false;              // the request turns Audio off (not on)
+unsigned g_btOffSel = 0, g_btOnSel = 0;   // the phone's own selection, to go back to (0 = not known: g_btSelOn)
+std::vector<uint8_t> g_btList;        // under g_btMx: 204C's last device list (C10)
 int g_btFails = 0;
 long long g_btSentMs = 0, g_btNextMs = 0;
 
@@ -556,17 +565,47 @@ bool parseBtAddr(const char* t, uint8_t a[6]) {
     for (int i = 0; i < 6; ++i) { if (v[i] > 0xFF) return false; a[i] = (uint8_t)v[i]; }
     return true;
 }
-bool readBtAddr(const char* path, uint8_t a[6]) {
+// a selection that makes sense for a phone: something ticked, only the known bits, not both telephones
+unsigned btSaneSel(unsigned sel) {
+    sel &= 0xFF;
+    if (!sel || (sel & ~0x17u) || ((sel & 0x01) && (sel & 0x10))) return 0;
+    return sel;
+}
+// `sel`: the selection after the address, if the file has one ("aa:bb:cc:dd:ee:ff 03"), else 0
+bool readBtAddr(const char* path, uint8_t a[6], unsigned* sel = 0) {
     char t[64] = {0};
     FILE* f = fopen(path, "r");
     if (!f) return false;
     const size_t n = fread(t, 1, sizeof(t) - 1, f);
     fclose(f);
     t[n] = 0;
+    if (sel) {
+        unsigned v = 0;
+        *sel = n > 17 && sscanf(t + 17, " %x", &v) == 1 ? btSaneSel(v) : 0;
+    }
     return parseBtAddr(t, a);
 }
+// the phone's selection from 204C's last device list (0: no list, not in it, or not sensible)
+unsigned btListSel(const uint8_t a[6]) {
+    unsigned sel = 0;
+    pthread_mutex_lock(&g_btMx);
+    const std::vector<uint8_t> l = g_btList;
+    pthread_mutex_unlock(&g_btMx);
+    for (size_t i = 0; i + 12 <= l.size(); ++i)
+        if (!memcmp(&l[i], a, 6)) {
+            const unsigned word = (unsigned)l[i + 10] << 8 | l[i + 11];
+            sel = btSaneSel(word);
+            printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x in the device list (offset %u): FunctionalSupport %04X -> %s %02X\n",
+                   a[0], a[1], a[2], a[3], a[4], a[5], (unsigned)i, word, sel ? "selection" : "NOT taken, back to",
+                   sel ? sel : g_btSelOn);
+            return sel;
+        }
+    printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x: %s, back to %02X afterwards\n", a[0], a[1], a[2], a[3], a[4], a[5],
+           l.empty() ? "no device list (C10) seen yet" : "not in the device list", g_btSelOn);
+    return 0;
+}
 
-void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel) {
+void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel, bool off) {
     static unsigned handle = 0x0100;
     handle = (handle + 1) & 0xFFFF;
     if (handle < 0x0100) handle = 0x0100;                         // keep clear of the HMI's small handles
@@ -576,14 +615,14 @@ void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel) {
     m.hdrTag = 0xFFFFu;
     const uint8_t d[9] = { (uint8_t)(handle >> 8), (uint8_t)handle, a[0], a[1], a[2], a[3], a[4], a[5], (uint8_t)sel };
     m.data.assign(d, d + 9);
-    if (sel != g_btReqSel || memcmp(a, g_btReqAddr, 6)) g_btFails = 0;   // a new request, not a retry
-    memcpy(g_btReqAddr, a, 6); g_btReqSel = sel; g_btSentMs = nowMs();
+    if (sel != g_btReqSel || off != g_btReqOff || memcmp(a, g_btReqAddr, 6)) g_btFails = 0;   // new, not a retry
+    memcpy(g_btReqAddr, a, 6); g_btReqSel = sel; g_btReqOff = off; g_btSentMs = nowMs();
     pthread_mutex_lock(&g_btMx);
     g_btHandle = handle; g_btResult = 0;
     pthread_mutex_unlock(&g_btMx);
     const bool ok = most.send(m);
     printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x Audio %s (selection %02X, handle %04X): %s\n", a[0], a[1], a[2], a[3], a[4],
-           a[5], sel == g_btSelOff ? "off" : "on", sel, handle, ok ? "sent" : "FAILED");
+           a[5], off ? "off" : "on", sel, handle, ok ? "sent" : "FAILED");
 }
 
 // everything from FBlock 54 inst 00: 204C's answer to our request (ResultAck D {handle}, or an error 9 / F), any
@@ -594,6 +633,14 @@ void onBtUnit(const nbt::most::View& m, void*) {
     bool ours = false;
     pthread_mutex_lock(&g_btMx);
     g_btUnitSeen = true;
+    if (m.fkt == 0xC10 && (m.op == 0xC || m.op == 0xD) && m.len >= 8) {   // the device list, to whoever asked
+        if (g_btList.size() != m.len || memcmp(&g_btList[0], m.data, m.len)) {
+            g_btList.assign(m.data, m.data + m.len);
+            printf("[BT] device list (C10 op %X): %u bytes:", m.op, (unsigned)m.len);
+            for (size_t i = 0; i < m.len && i < 48; ++i) printf(" %02x", m.data[i]);
+            printf("%s\n", m.len > 48 ? " ..." : "");
+        }
+    }
     if (m.fkt == 0xC13 && m.len >= 2 && (m.op == 0xD || m.op == 0x9 || m.op == 0xF)) {
         handle = (unsigned)m.data[0] << 8 | m.data[1];
         ours = g_btHandle && handle == g_btHandle && g_btResult == 0;
@@ -606,18 +653,20 @@ void onBtUnit(const nbt::most::View& m, void*) {
     printf("\n");
 }
 
-void btWriteMarker(const uint8_t a[6]) {
+void btWriteMarker(const uint8_t a[6], unsigned sel) {
     uint8_t kept[6];
-    if (readBtAddr(kBtRestore, kept) && !memcmp(kept, a, 6)) return;   // holds it already: no flash write
+    unsigned keptSel = 0;
+    if (readBtAddr(kBtRestore, kept, &keptSel) && !memcmp(kept, a, 6) && keptSel == sel) return;   // no flash write
     if (FILE* f = fopen(kBtRestore, "w")) {
-        fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5]);
+        if (sel) fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x %02x\n", a[0], a[1], a[2], a[3], a[4], a[5], sel);
+        else fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x\n", a[0], a[1], a[2], a[3], a[4], a[5]);
         fclose(f);
     }
 }
 
 // the request is over (done, or taken as already so)
 void btDone() {
-    if (g_btReqSel == g_btSelOff) {
+    if (g_btReqOff) {
         g_btOff = true;
         memcpy(g_btOffAddr, g_btReqAddr, 6);
         if (g_btOn && !memcmp(g_btOnAddr, g_btReqAddr, 6)) g_btOn = false;
@@ -643,7 +692,7 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         if (result == 1) { g_btFails = 0; btDone(); }
         else {
             ++g_btFails;
-            const bool off = g_btReqSel == g_btSelOff;
+            const bool off = g_btReqOff;
             if ((seen && g_btFails >= 3) || (off && g_btFails >= 12)) {
                 printf("[BT] selection %02X: %s %d times, taken as already so\n", g_btReqSel,
                        result ? "refused" : "no answer", g_btFails);
@@ -664,20 +713,32 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         if (g_btOff) {                                                      // another phone first: its Audio back on
             g_btOn = true;
             memcpy(g_btOnAddr, g_btOffAddr, 6);
+            g_btOnSel = g_btOffSel;
             g_btOff = false;
         }
-        if (g_btOn && memcmp(g_btOnAddr, want, 6)) { btSend(most, g_btOnAddr, g_btSelOn); return; }
+        if (g_btOn && memcmp(g_btOnAddr, want, 6)) {
+            btSend(most, g_btOnAddr, g_btOnSel ? g_btOnSel : g_btSelOn, false);
+            return;
+        }
+        if (!g_btOn) {                                                      // its own selection, once per session
+            unsigned keptSel = 0;
+            uint8_t kept[6];
+            g_btOffSel = readBtAddr(kBtRestore, kept, &keptSel) && !memcmp(kept, want, 6) && keptSel ? keptSel
+                                                                                                   : btListSel(want);
+        } else
+            g_btOffSel = g_btOnSel;                                         // the same phone, still to go back
         g_btOn = false;                                                     // the same phone: off instead of on
-        btWriteMarker(want);
-        btSend(most, want, g_btSelOff);
+        btWriteMarker(want, g_btOffSel);
+        btSend(most, want, g_btSelOff, true);
         return;
     }
     if (g_btOff) {                                                          // the session is over
         g_btOn = true;
         memcpy(g_btOnAddr, g_btOffAddr, 6);
+        g_btOnSel = g_btOffSel;
         g_btOff = false;
     }
-    if (g_btOn) btSend(most, g_btOnAddr, g_btSelOn);
+    if (g_btOn) btSend(most, g_btOnAddr, g_btOnSel ? g_btOnSel : g_btSelOn, false);
 }
 
 // --- BMW's voice control over Android Auto music (2026-11-20) ---
@@ -1648,10 +1709,11 @@ int main(int argc, char** argv) {
         printf("[Knob] no room for the Bluetooth result route\n");
         g_btAudio = false;
     }
-    if (g_btAudio && readBtAddr(kBtRestore, g_btOnAddr)) {   // Audio may still be off from an earlier session
+    if (g_btAudio && readBtAddr(kBtRestore, g_btOnAddr, &g_btOnSel)) {   // Audio may still be off from before
         g_btOn = true;
-        printf("[BT] Audio may have been left off for %02x:%02x:%02x:%02x:%02x:%02x: on again\n", g_btOnAddr[0],
-               g_btOnAddr[1], g_btOnAddr[2], g_btOnAddr[3], g_btOnAddr[4], g_btOnAddr[5]);
+        printf("[BT] Audio may have been left off for %02x:%02x:%02x:%02x:%02x:%02x: on again (selection %02X)\n",
+               g_btOnAddr[0], g_btOnAddr[1], g_btOnAddr[2], g_btOnAddr[3], g_btOnAddr[4], g_btOnAddr[5],
+               g_btOnSel ? g_btOnSel : g_btSelOn);
     }
     {
         const char* v = getenv("NBT_PROMPT_CONN");             // hex, 0 = no prompts over another source

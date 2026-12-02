@@ -58,6 +58,13 @@ every 5 s. Log lines `[BT]` in knob.log. `NBT_BT_AUDIO=0`
 turns it off; `NBT_BT_SEL_OFF` / `NBT_BT_SEL_ON` (hex) change the two selections. While CarPlay runs, iDrive's menu
 shows Audio unticked for the iPhone.
 
+Afterwards the phone gets its own selection back, not always 03 (2026-12-02, not car-tested; from a reader's notes on
+the decompiled Connectivity): 204C's device list (fkt C10) carries each device's FunctionalSupport, a word at its
+address + 10, big-endian, with the selection's bits (01 telephone, 02 audio, 04 data services, 10 additional
+telephone). nbt_knob keeps the last list 204C sent (iDrive asks for it, e.g. in its device list) and, when Audio goes
+off, saves the phone's bits with the address in `bt-audio-restore` (`aa:bb:cc:dd:ee:ff 07`). No list, not in it, or
+bits that make no sense: `NBT_BT_SEL_ON`, as before. Each list and what was taken from it are logged (`[BT]`).
+
 ### CarPlay calls in the car's call audio
 
 When the iPhone is also the car's Bluetooth telephone, a call on CarPlay still makes the NBT build its call connection
