@@ -30,6 +30,7 @@
 #include "cp_bplist.h"
 #include "cp_clock.h"
 #include "cp_crypto.h"
+#include "cp_tel.h"
 #include "mbedtls/platform_util.h"
 
 #define MAIN_UUID "e5f7a68d-7b0f-4305-984b-974f677a150b"
@@ -502,6 +503,8 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
 #define F_PHONE 0x54ULL
 #define F_MEDIA 0x8800ULL
 #define F_MIC 0x14ULL
+#define F_8K_MONO 0x04ULL    /* the CarPlay-only call mode: telephony at the NAD links' rate (cp_tel.c) */
+#define F_16K_MONO 0x10ULL
 #define F_W_ASSISTANT 0x60000000ULL
 #define F_W_NAVIGATION 0x40000000ULL
 #define F_W_PHONE 0x70000000ULL
@@ -557,8 +560,14 @@ static struct bp* info_plist(void)
     struct bp *modes, *list, *disp, *area, *safe;
     const int w = g_opt.wireless;
     const unsigned long long mic = !g_opt.mic ? 0 : w ? F_W_MIC : F_MIC;
-    const unsigned long long assistant = w ? F_W_ASSISTANT : F_ASSISTANT, navigation = w ? F_W_NAVIGATION : F_NAVIGATION,
-                             phone = w ? F_W_PHONE : F_PHONE;
+    const unsigned long long assistant = w ? F_W_ASSISTANT : F_ASSISTANT, navigation = w ? F_W_NAVIGATION : F_NAVIGATION;
+    /* "Maintain Bluetooth" unticked (wired): telephony and its microphone only at the car's NAD rate, 8 kHz mono (16 kHz
+     * with nad-16k), so the voice needs no resampling on its way to and from natp (2026-12-03, not car-tested; as the
+     * knowledge base shared with us). Ticked: 8 / 16 / 24 kHz as before. Wireless keeps its Opus formats. */
+    const int nad = !w && tel_mode();
+    const unsigned long long nad_fmt = tel_nad_rate() == 16000 ? F_16K_MONO : F_8K_MONO;
+    const unsigned long long phone = w ? F_W_PHONE : nad ? nad_fmt : F_PHONE;
+    const unsigned long long phone_mic = !g_opt.mic ? 0 : nad ? nad_fmt : mic;
     bp_set(d, "sourceVersion", bp_str(SOURCE_VERSION));
     bp_set(d, "features", bp_uint(FEATURES));
     bp_set(d, "statusFlags", bp_int(4));
@@ -597,7 +606,7 @@ static struct bp* info_plist(void)
         format(list, 100, "default", assistant, mic);
         format(list, 100, "alert", navigation, 0);
         format(list, 100, "media", F_MEDIA, 0);
-        format(list, 100, "telephony", phone, mic);
+        format(list, 100, "telephony", phone, phone_mic);
         format(list, 100, "speechRecognition", assistant, mic);
         format(list, 101, "default", navigation, 0);
         if (w)

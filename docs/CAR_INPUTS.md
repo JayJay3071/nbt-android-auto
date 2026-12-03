@@ -162,6 +162,31 @@ device list (54/00 fkt C10) at the phone's address + 10 (`btListSel`), from a re
 **Send back:** the output of step 1 and the ticks. The log line names the offset it found the address at and the word
 taken at + 10; if the bits do not match the ticks, the bytes of the list line give the right place.
 
+## nad-16k
+
+**Unknown:** whether the car's NAD links (`/input_mono_3`, `/output_mono_3`, natp's `AmxHandsfree_NAD`) also run at
+16000 Hz (NOT PROVEN in the knowledge base shared with us; 8000 Hz is). With "Maintain Bluetooth" unticked the iPhone
+is offered telephony at the NAD rate: 8 kHz by default (`cp_tel.c`); the package file `nad-16k` makes it 16 kHz (better
+voice, if the links take it).
+
+**In the car** (Maintain Bluetooth unticked, after the reboot):
+
+1. A call at 8 kHz first, as a reference; then the switch (applies at the next CarPlay connection):
+```
+%CAR% "touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/nad-16k"
+```
+2. Unplug and plug in the iPhone, make a call, both sides talk. Then the call lines of the CarPlay log:
+```
+%CAR% "grep -h -e 'tel:' -e telephony /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+3. Back to 8 kHz:
+```
+%CAR% "rm /var/opt/hmi/data/rw/NbtAndroidAutoRT/nad-16k"
+```
+
+**Send back:** the output of step 2, and how both sides sounded at 8 and at 16 kHz (or that the call path failed at 16
+kHz: the log says so).
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

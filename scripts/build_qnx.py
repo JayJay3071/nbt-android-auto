@@ -311,7 +311,8 @@ LWIP = ["core/init.c", "core/def.c", "core/inet_chksum.c", "core/ip.c", "core/me
         "core/ipv6/ip6_frag.c", "core/ipv6/mld6.c", "core/ipv6/nd6.c", "api/api_lib.c", "api/api_msg.c", "api/err.c",
         "api/netbuf.c", "api/sockets.c", "api/tcpip.c", "netif/ethernet.c"]
 CARPLAY = ["nbt_carplay", "cp_util", "cp_acp", "cp_usb", "cp_lockdown", "cp_iap2", "cp_ncm", "cp_net_lwip", "cp_bplist",
-           "cp_crypto", "cp_airplay", "cp_screen", "cp_audio", "cp_codec", "cp_mic", "cp_input", "lwip_port/sys_arch"]
+           "cp_crypto", "cp_airplay", "cp_screen", "cp_audio", "cp_codec", "cp_mic", "cp_input", "cp_tel",
+           "lwip_port/sys_arch"]
 
 
 def carplay(b, tlsinc, tlslibs):

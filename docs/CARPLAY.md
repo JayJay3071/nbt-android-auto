@@ -135,6 +135,10 @@ the keys, the safety rules.
   instead of `01`, so the car builds no Bluetooth call for it; afterwards the phone's own selection comes back as above
   (`[BT] ... Audio off, telephone off (selection 00 ...)` in knob.log). Whether the iPhone stays off the car's
   hands-free profile with `00`: [CAR_INPUTS.md](CAR_INPUTS.md#bt-sel-00-reconnect).
+- Telephony rate: the iPhone is offered telephony and its microphone at 8 kHz mono only (wired; before and with
+  Maintain Bluetooth ticked: 8, 16 or 24 kHz), the rate of the car's NAD links the call runs through, so the voice is
+  not resampled. `NBT_NAD_16K=1` or the package file `nad-16k` tries 16 kHz on the NAD links and offers 16 kHz instead
+  ([CAR_INPUTS.md](CAR_INPUTS.md#nad-16k)). The CarPlay log's first line of the mode: `tel: Maintain Bluetooth off`.
 
 ## The car's authentication chip
 

@@ -45,6 +45,7 @@
 #include "psa/crypto.h"
 #include "cp.h"
 #include "cp_lockdown.h"
+#include "cp_tel.h"
 #include "cp_usb.h"
 
 struct cp_options g_opt;
@@ -394,6 +395,7 @@ int main(int argc, char** argv)
     /* "Prefer rounded corners" (iDrive's Advanced page, 2026-12-03): read once per run, so it applies at the next
      * connection (cp_airplay.c, info_plist) */
     g_opt.rounded = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded", F_OK) == 0;
+    tel_init();   /* "Maintain Bluetooth" unticked: the CarPlay-only call mode (cp_tel.c) */
     for (i = 1; i < argc; ++i) {
         const char* a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : 0;
