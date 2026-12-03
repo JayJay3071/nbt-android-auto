@@ -177,6 +177,7 @@ enum { CODEC_NONE, CODEC_LPCM, CODEC_AAC_LC, CODEC_OPUS };
 int audio_format(unsigned long long format, int* codec, int* rate, int* channels);   /* 0 = taken */
 const char* codec_name(int codec);
 extern volatile int audio_playing;   /* the iPhone's playback state (iAP2 NowPlaying): 1 playing */
+extern volatile long long audio_key_ms;   /* the last media key from nbt_knob (cp_input.c): play after a call stops */
 void audio_set_playing(int playing); /* cp_iap2.c, from NowPlaying */
 void audio_call_state(int on);        /* cp_iap2.c: the iPhone has a call (1) / none (0) */
 void input_media_key(unsigned code);  /* cp_input.c: the media HID now (1 play, 2 pause) */

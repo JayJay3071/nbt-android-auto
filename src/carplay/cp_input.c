@@ -79,6 +79,8 @@ static void line(const char* l)
     }
     if (sscanf(l, "K %u %d", &code, &value) != 2)
         return;
+    if (value && (code == 85 || code == 126 || code == 127 || code == 87 || code == 88))
+        audio_key_ms = ms_now();   /* the driver's media key: no more play after a call (cp_audio.c) */
     switch (code) {
     case 19:
     case 20:

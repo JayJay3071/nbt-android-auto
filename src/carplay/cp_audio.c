@@ -512,24 +512,39 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
 
 /* Music after the iPhone's call (user 2026-12-01): iOS pauses it for the call and resumes it itself, but the YouTube app
  * sometimes stays paused. So if the music played when the call began (the iPhone reports the call before its pause for
- * it, car 2026-12-01; music paused before the call is left paused), an explicit Play (media HID 1, not play / pause:
- * nothing happens if it plays already) goes 2 s after the call's end (iOS resumed about 1.5 s after it, car 2026-12-01)
- * unless it plays again by then, once more 2 s later if still not. */
+ * it, car 2026-12-01; music paused before the call is left paused), an explicit Play (media HID 1: nothing happens if
+ * it plays already) goes 2 s after the call's end (iOS resumed about 1.5 s after it, car 2026-12-01) unless it plays
+ * again by then.
+ * Car 2026-12-03, five calls: after outgoing ones that Play worked; after incoming ones it was ignored twice (2 s and
+ * 4 s), and once the iPhone resumed the music and paused it again 0.6 s later; the driver's play / pause (the HID's
+ * play and pause together) 20 s later worked. So the tries go on longer, 2, 4, 7, 10 and 15 s after the end, the
+ * first a Play, the later ones the driver's play / pause (sent only while the iPhone reports paused, so it plays),
+ * each only while not playing, and none after a media key of the driver's (audio_key_ms) since the call's end. */
+volatile long long audio_key_ms;
+
 static void* call_play_thread(void* arg)
 {
+    static const unsigned waits[] = {2000, 2000, 3000, 3000, 5000};
     const unsigned gen = (unsigned)(size_t)arg;
-    int tries;
-    for (tries = 1; tries <= 2; ++tries) {
-        sleep_ms(2000);
+    const long long end = ms_now();
+    unsigned tries;
+    for (tries = 1; tries <= sizeof(waits) / sizeof(waits[0]); ++tries) {
+        sleep_ms(waits[tries - 1]);
         if (gen != g_call_gen)
             return 0;   /* another call began */
+        if (audio_key_ms > end) {
+            say("audio: after the call: a media key of the driver's, no more play from us");
+            return 0;
+        }
         if (audio_playing) {
             say("audio: after the call: music plays%s", tries == 1 ? " (the iPhone resumed it)" : "");
             return 0;
         }
-        input_media_key(1);
-        say("audio: after the call: music did not play again, play sent (%d)", tries);
+        input_media_key(tries == 1 ? 1 : 3);
+        say("audio: after the call: music did not play again, %s sent (%u)", tries == 1 ? "play" : "play / pause",
+            tries);
     }
+    say("audio: after the call: music still paused, left so");
     return 0;
 }
 
