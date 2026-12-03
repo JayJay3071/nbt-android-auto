@@ -299,11 +299,10 @@ reader's notes and the knowledge base, not from this car.
 
 **Unknown:** iDrive jumps to its Telephone menu on the steering wheel's PHONE key (the knowledge base: HMI state
 0x0cca, not offered to the active screen, cannot be blocked; car 2026-12-03: it does, also with CarPlay hidden). This
-project cannot see that state. With "Maintain Bluetooth" unticked the plugin now uses iDrive's own BACK to undo the
-jump (`aa_entry_plugin.cpp`, `g_phoneJumpFromMs`, `g_phoneStayAtMs`, `g_telBack`): CarPlay on screen, BACK when our page
-loses the focus within 2 s of a PHONE press during the iPhone's call (MENU and the show request if CarPlay is not back
-1.5 s later); CarPlay hidden, BACK 1.2 s after the press; and BACK when a call that brought CarPlay to the front is
-over. Not known: whether BACK leaves the Telephone menu to the screen before it (car 2026-11-17: BACK goes back in
+project cannot see that state. With "Maintain Bluetooth" unticked the plugin's call screen state
+(`aa_entry_plugin.cpp`, `CallScreen`) uses iDrive's own BACK to undo the jump, and BACK / the show request to end a call
+on the screen it started on (see CARPLAY.md). Car 2026-12-03: without a Bluetooth phone the key may also open iDrive's
+Bluetooth page. Not known: whether BACK leaves the Telephone menu to the screen before it (car 2026-11-17: BACK goes back in
 iDrive's history, from other screens), whether the jump comes within 1.2 s, and whether a press that does not jump
 then gets a needless BACK.
 
@@ -314,7 +313,7 @@ then gets a needless BACK.
    after the call. Then once more with the radio on screen, but press RADIO during the ring (you chose a screen): after
    the call it should stay on the radio. Then the plugin's lines:
 ```
-%CAR% "grep -e 'phone button' -e 'call' -e 'show request' -e 'BACK' /fs/ram3/nbt-aa-plugin.log"
+%CAR% "grep -e 'call screen' -e 'BACK' -e 'show request' /fs/ram3/nbt-aa-plugin.log"
 ```
 2. nbt_knob's lines for the key:
 ```

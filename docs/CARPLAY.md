@@ -198,15 +198,21 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   path failed (the call in the media mix), our own capture opens again; Siri asks for its scenario again at its next
   microphone. Log lines `mic: the call plan` / `mic: natp's uplink from the call path`.
 - Screen and keys (user 2026-12-03 after the first car test; not car-tested):
-  - On "ringing" CarPlay comes to the front if it was hidden (the plugin's show request, marked "call"; no key sent to
-    iDrive), so the iPhone's call screen is in front. When the call is over (no `/fs/ram3/nbt-aa-phonecall` for 1.5 s)
-    and CarPlay is still on screen, the plugin sends BACK: iDrive goes back to the screen it was on before the ring.
-    Not when the driver chose another screen meanwhile (an iDrive key), nor after a MENU of ours.
+  - One state per call in the HMI plugin (`CallScreen` in `aa_entry_plugin.cpp`; car 2026-12-03, user: the separate
+    hooks before it clashed with each other and with iDrive's own reactions). Decided once when the call starts
+    (`/fs/ram3/nbt-aa-phonecall` appears): where the driver was, CarPlay or iDrive.
+  - On "ringing" CarPlay comes to the front if it was hidden (nbt_carplay's show request, marked "call"), so the
+    iPhone's call screen is in front. During the call the call screen is CarPlay's: when our page loses the focus
+    without an iDrive key of the driver's, the plugin takes it back, with BACK when a PHONE press caused it (iDrive jumps
+    to its Telephone menu / Bluetooth page on that key, which cannot be blocked; BACK keeps iDrive's history as it was)
+    and the show request otherwise. An iDrive key of the driver's during the call is their choice: nothing more for that
+    call except taking a PHONE jump off again (BACK 1.2 s after the press).
+  - After the call (no flag for 1 s): started in CarPlay, CarPlay stays (iDrive takes the screen when our 090 ends: the
+    show request, for 4 s). Started in iDrive: back to that screen; iDrive's own return is left alone, a PHONE hang-up's
+    jump page is taken off (BACK), and if CarPlay is still in front then, BACK once more. Every step is in the plugin
+    log as `call screen: ...`.
   - The steering wheel's PHONE key answers / ends the call over CarPlay's telephony HID as before (our own 093 / 090 no
-    longer count as the car's call). iDrive also gets the key and jumps to its Telephone menu (it cannot be blocked).
-    With CarPlay on screen, the plugin sends BACK when our page loses the focus within 2 s of the press (back to
-    CarPlay), and MENU plus the show request if CarPlay is not back 1.5 s later; with CarPlay hidden, BACK 1.2 s after
-    the press (back to the screen the driver was on).
+    longer count as the car's call); nbt_knob tells the plugin of the press ("6" in `/fs/ram3/nbt-aa-phone-back`).
   - The controller's TEL key (bit 40, "MAP" in `ccs_decoder.hpp`'s names; on this car's controller the key after NAV is
     TEL and "COM" is RADIO) with "TEL to CarPlay when BT off" ticked (Advanced, `tel-to-carplay`, off by default), and
     the steering wheel's PHONE key without a call with "CALL to CarPlay when BT off" ticked (`call-to-carplay`, off by
