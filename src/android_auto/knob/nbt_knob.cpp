@@ -532,6 +532,11 @@ void onSourceResult(const nbt::most::View& m, void*) {
 // removed when it is on again. Left over at a start (the NBT went down during a session): Audio on at once; a CarPlay
 // session that comes later turns it off again.
 // NBT_BT_AUDIO=0 off; NBT_BT_SEL_OFF / NBT_BT_SEL_ON (hex) the two selections.
+// "Maintain Bluetooth" unticked (the CarPlay-only call mode, g_telMode, 2026-12-03, not car-tested): the selection
+// during the session is 00 (telephone and audio unticked) instead of 01, so the car builds no Bluetooth call for the
+// iPhone and its calls come only over CarPlay (the ring and call paths). Afterwards the phone's own selection comes
+// back as above. CAR-INPUT(bt-sel-00-reconnect): whether 204C takes 00 and the iPhone then stays off the car's
+// hands-free profile (or reconnects it by itself) is not known; the [BT] lines and 204C's device list will tell.
 // The selection to go back to (2026-12-02, not car-tested; from a reader's notes on the decompiled Connectivity, not
 // ours): the phone's own, not always 03. 204C's device list (54/00 fkt C10) carries each device's FunctionalSupport,
 // a word at its address + 10, big-endian (their car logs), whose bits are the selection's: 01 telephone, 02 audio,
@@ -542,6 +547,17 @@ const char* const kBtOff = "/fs/ram3/nbt-aa-bt-off";
 const char* const kBtRestore = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-audio-restore";
 bool g_btAudio = true;
 unsigned g_btSelOff = 0x01, g_btSelOn = 0x03;
+// the CarPlay-only call mode for this boot: /fs/ram3/nbt-cp-bt-mode "off" (boot.sh, from "Maintain Bluetooth")
+bool g_telMode = false;
+const char* const kBtMode = "/fs/ram3/nbt-cp-bt-mode";
+bool telModeOff() {
+    char b[8] = "";
+    FILE* f = fopen(kBtMode, "r");
+    if (!f) return false;
+    if (!fgets(b, sizeof(b), f)) b[0] = 0;
+    fclose(f);
+    return !strncmp(b, "off", 3);
+}
 pthread_mutex_t g_btMx = PTHREAD_MUTEX_INITIALIZER;
 unsigned g_btHandle = 0;              // under g_btMx: our pending request (0 = none)
 int g_btResult = 0;                   // under g_btMx: 1 done, -1 refused, 0 waiting
@@ -621,8 +637,8 @@ void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel, bool off)
     g_btHandle = handle; g_btResult = 0;
     pthread_mutex_unlock(&g_btMx);
     const bool ok = most.send(m);
-    printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x Audio %s (selection %02X, handle %04X): %s\n", a[0], a[1], a[2], a[3], a[4],
-           a[5], off ? "off" : "on", sel, handle, ok ? "sent" : "FAILED");
+    printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x Audio %s%s (selection %02X, handle %04X): %s\n", a[0], a[1], a[2], a[3],
+           a[4], a[5], off ? "off" : "on", off && !sel ? ", telephone off" : "", sel, handle, ok ? "sent" : "FAILED");
 }
 
 // everything from FBlock 54 inst 00: 204C's answer to our request (ResultAck D {handle}, or an error 9 / F), any
@@ -1801,6 +1817,11 @@ int main(int argc, char** argv) {
     if (!most.addRoute(0x03, 0x00, 0x053, nbt::most::kAny, &onSourceResult, NULL)) printf("[Knob] no room for the switch result route\n");
     if (!most.addRoute(0x03, 0x00, 0x054, nbt::most::kAny, &onSourceResult, NULL)) printf("[Knob] no room for the remove result route\n");
     g_btAudio = wheelKey("NBT_BT_AUDIO", 1) != 0 && !trace;
+    g_telMode = !trace && telModeOff();
+    if (g_telMode) {
+        g_btSelOff = 0x00;   // telephone and audio unticked while CarPlay runs (see kBtOff)
+        printf("[Tel] Maintain Bluetooth off: CarPlay-only calls, Bluetooth selection 00 during CarPlay\n");
+    }
     if (const char* v = getenv("NBT_BT_SEL_OFF")) if (*v) g_btSelOff = (unsigned)strtoul(v, 0, 16) & 0xFF;
     g_backLongMs = wheelKey("NBT_BACK_LONG_MS", 700);
     if (const char* v = getenv("NBT_BT_SEL_ON")) if (*v) g_btSelOn = (unsigned)strtoul(v, 0, 16) & 0xFF;

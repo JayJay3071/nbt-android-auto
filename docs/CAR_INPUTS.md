@@ -123,6 +123,45 @@ the display's description (`cp_airplay.c`, `ROUNDED_KEY`). `carplay.rounded-key`
 that did not start (`%CAR% "cat /fs/ram3/nbt-aa-native/carplay-<n>.log" > carplay.log`). A key known from elsewhere
 (an Apple document, another receiver's code) is the better answer.
 
+## bt-sel-00-reconnect
+
+**Unknown:** with "Maintain Bluetooth" unticked, nbt_knob sets the iPhone's Bluetooth selection to `00` (telephone and
+audio unticked) while CarPlay runs, instead of `01` (`nbt_knob.cpp`, `g_btSelOff`). Not known: whether 204C takes `00`
+(it answers a selection the phone already has with nothing), and whether the iPhone then stays off the car's
+hands-free profile or connects it again by itself. If it connects again, the car builds its own Bluetooth call next to
+ours.
+
+**In the car** (iDrive: Settings > Advanced: untick "Maintain Bluetooth *", reboot, plug in the iPhone):
+
+1. The mode of this boot:
+```
+%CAR% "cat /fs/ram3/nbt-cp-bt-mode"
+```
+2. What nbt_knob sent and what 204C answered:
+```
+%CAR% "grep -e '\[BT\]' -e '\[Tel\]' /fs/ram3/nbt-aa-native/knob.log"
+```
+3. In iDrive's device list (Settings > Mobile devices): the iPhone's ticks (telephone, audio), a photo is enough.
+4. Wait two minutes with CarPlay running and do step 2 again.
+
+**Send back:** the outputs of steps 1, 2 and 4, and the ticks of step 3 (and whether iDrive's phone menu says no phone).
+
+## bt-device-list-offset
+
+**Unknown:** the existing restore code (patch 0018, "the phone's own selection back") takes the phone's bits from 204C's
+device list (54/00 fkt C10) at the phone's address + 10 (`btListSel`), from a reader's notes, not checked in this car.
+
+**In the car:**
+
+1. Open iDrive's device list (Settings > Mobile devices) once, so 204C sends it; then:
+```
+%CAR% "grep -e 'device list' -e FunctionalSupport -e 'NOT taken' /fs/ram3/nbt-aa-native/knob.log"
+```
+2. The phone's address and its ticks in iDrive's list (telephone, audio, and others), from the screen.
+
+**Send back:** the output of step 1 and the ticks. The log line names the offset it found the address at and the word
+taken at + 10; if the bits do not match the ticks, the bytes of the list line give the right place.
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

@@ -131,6 +131,11 @@ after the next reboot. The mode is decided once per boot by boot.sh, like the sh
 the Bluetooth selection, the telephony rate, the ring and call paths, the call plan, the microphone, the screen and
 the keys, the safety rules.
 
+- Bluetooth selection: while CarPlay runs, nbt_knob sets the iPhone's selection to `00` (telephone and audio unticked)
+  instead of `01`, so the car builds no Bluetooth call for it; afterwards the phone's own selection comes back as above
+  (`[BT] ... Audio off, telephone off (selection 00 ...)` in knob.log). Whether the iPhone stays off the car's
+  hands-free profile with `00`: [CAR_INPUTS.md](CAR_INPUTS.md#bt-sel-00-reconnect).
+
 ## The car's authentication chip
 
 `dev-i2c` (`/opt/sys/etc/i2c-conf_x86.cfg`) has it on I2C bus 0 as slave `acp`, address 0x20, node
