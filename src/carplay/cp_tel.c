@@ -413,10 +413,10 @@ static void ring_down(void)
  *     in, trimmed back to that above CALL_JB_TRIM_MS (clock drift), silence for gaps (then it fills up again).
  *     CAR-INPUT(jitter-values): the values are the knowledge base's, provisional here; NBT_CALL_JITTER="start,trim"
  *     (ms) overrides them. 50 failed writes in a row: dead.
- *   /output_mono_3, capture, after the priming: natp's uplink, echo cancelled and noise reduced, for the iPhone's
+ *   /output_mono_3, capture, once 090 is up (below; car 2026-12-03, before that natp gives nothing): natp's uplink, echo cancelled and noise reduced, for the iPhone's
  *     microphone (tel_uplink_read). A GetNotification that fails means the handle is dead: it is never called again on
  *     that handle (a stale buffer would be freed otherwise).
- * then nbt_knob takes the focus (0x15, 0x01) (want "call"): the car builds 090, mutes the radio, shows its phone call
+ * After the priming nbt_knob takes the focus (0x15, 0x01) (want "call"): the car builds 090, mutes the radio, shows its phone call
  * volume. Either handle dead, or a step not done in time: the call path goes down and the voice plays in the media mix
  * until the call ends. Down: /output_mono_3 Stop + Close FIRST (an eCall / telematics call needs that bus, served to
  * its first reader), the writer stopped, /input_mono_3 Stop + Close; then nbt_knob releases the focus and removes the
@@ -447,6 +447,10 @@ static struct {
     int wt_on, ct_on, primed;
     volatile int stop, dead;
     unsigned long long written, fails, captured;
+    volatile long long focus_at; /* when the call focus came (090 built); 0 before. A link counts as dead only from
+                                 CALL_DEAD_AFTER_UP_MS after it (car 2026-12-03, an outgoing call: natp takes neither
+                                 /input_mono_3 nor /output_mono_3 until 090 is built and its scenario runs, and 50 failed
+                                 writes before that took the path down; whether that happened was a matter of 100 ms) */
     short uplink[UPLINK_N];
     volatile uint32_t up_w;   /* uplink samples written so far */
     volatile long long up_at; /* when the last ones came */
@@ -539,6 +543,8 @@ static int call_write_one(void)   /* 0 written, -1 failed */
     return 0;
 }
 
+static int call_may_die(void);
+
 static void* call_writer(void* arg)
 {
     const long long frame_us = (long long)CALL_FRAME * 1000000 / g_nad_rate;
@@ -582,7 +588,7 @@ static void* call_writer(void* arg)
         }
         if (g_a2i.notification(g_call.out) != 0 || call_write_one()) {
             ++g_call.fails;
-            if (++fails >= 50) {
+            if (++fails >= 50 && call_may_die()) {
                 say("tel: call: 50 writes failed in a row: /input_mono_3 is dead");
                 g_call.dead = 1;
                 break;
@@ -604,6 +610,12 @@ static int nad_open(void** h, const char* endpoint, int capture);
  * one opened 200 ms later; only after that is the link dead. The capture thread owns g_call.in until call_close joins
  * it. Not car-tested. */
 #define CALL_UP_START_MS 3000
+#define CALL_DEAD_AFTER_UP_MS 2000
+static int call_may_die(void)   /* the focus has been up long enough for a failing link to mean a dead one */
+{
+    const long long up = g_call.focus_at;
+    return up && ms_now() - up >= CALL_DEAD_AFTER_UP_MS;
+}
 static void* call_capture(void* arg)
 {
     const long long t0 = ms_now();
@@ -735,6 +747,7 @@ static int call_up(void)
     g_call.gaps = g_call.trims = g_call.dropped = 0;
     pthread_mutex_unlock(&g_call.m);
     g_call.stop = g_call.dead = g_call.primed = 0;
+    g_call.focus_at = 0;
     g_call.written = g_call.fails = g_call.captured = 0;
     say("tel: call: asking nbt_knob for natp's scenario AmxHandsfree_NAD");
     r = wait_have("scenario", 6000, CPA_CALL_DOWN);
@@ -755,16 +768,20 @@ static int call_up(void)
         sleep_ms(5);
     if (!g_call.primed)
         return -1;
+    say("tel: call: /input_mono_3 runs (%u Hz), asking nbt_knob for the focus (0x15, 0x01)", g_nad_rate);
+    r = wait_have("call", 7000, CPA_CALL_DOWN);
+    if (r <= 0)
+        return r;
+    g_call.focus_at = ms_now();
+    say("tel: call: up (connection 090) %lld ms after the telephony stream (%llu writes failed before)", ms_now() - t0,
+        g_call.fails);
+    /* the uplink only now: natp gives it once 090 is built (car 2026-12-03) */
     if (nad_open(&g_call.in, "/output_mono_3", 1) || g_a2i.start(g_call.in))
         return -1;
     g_call.ct_on = !pthread_create(&g_call.ct, 0, call_capture, 0);
     if (!g_call.ct_on)
         return -1;
-    say("tel: call: the NAD links run (%u Hz), asking nbt_knob for the focus (0x15, 0x01)", g_nad_rate);
-    r = wait_have("call", 7000, CPA_CALL_DOWN);
-    if (r > 0)
-        say("tel: call: up (connection 090) %lld ms after the telephony stream", ms_now() - t0);
-    return r;
+    return 1;
 }
 
 static void call_down(void)
