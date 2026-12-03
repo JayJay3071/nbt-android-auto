@@ -478,6 +478,8 @@ int main(int argc, char** argv)
         return 1;
     if (g_opt.audio)
         audio_start();
+    if (g_opt.audio)
+        tel_start();   /* the CarPlay-only call mode's call runtime (cp_tel.c) */
     input_start();
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", g_usb.mac[0], g_usb.mac[1], g_usb.mac[2],
              g_usb.mac[3], g_usb.mac[4], g_usb.mac[5]);
@@ -500,6 +502,7 @@ int main(int argc, char** argv)
     }
     g_stop = 1;
     carkit_close();
+    tel_stop();
     audio_stop();
     usb_close(&g_usb);
     say("nbt_carplay: over");

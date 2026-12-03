@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cp.h"
+#include "cp_tel.h"
 
 enum { CONTROL = 10, QUEUE = 64 };
 
@@ -423,9 +424,10 @@ static void call_state(struct link* l, const unsigned char* p, unsigned n)
 {
     static const char* const names[] = {"disconnected", "sending", "ringing", "connecting", "active", "held",
                                         "disconnecting"};
-    unsigned vn = 0, dn = 0;
+    unsigned vn = 0, dn = 0, un = 0;
     const unsigned char* v = prm_find(p, n, 2, &vn);
     const unsigned char* d = prm_find(p, n, 3, &dn);
+    const unsigned char* u = prm_find(p, n, 4, &un);   /* CallUUID: one call from another (cp_tel.c) */
     const int dir = d && dn >= 1 ? d[0] : 0;
     int st;
     if (!v || vn < 1 || v[0] > 6) {
@@ -444,6 +446,7 @@ static void call_state(struct link* l, const unsigned char* p, unsigned n)
         audio_call_state(1);
     else if (st == 0)
         audio_call_state(0);
+    tel_call_state(st, dir, u, u ? un : 0);   /* the CarPlay-only call mode's call plan */
 }
 
 static void on_message(struct link* l, unsigned id, const unsigned char* p, unsigned n)

@@ -148,6 +148,23 @@ the keys, the safety rules.
   ringing and end leave the first alone; when it becomes the call, the paths stay. A path that fails goes down and is
   not tried again until the call is over; its sound then plays in the media mix as before (never silent). A telephone
   connection of someone else: everything down, nothing up while it lasts. Not car-tested.
+- The runtime (`cp_tel.c`, wired only): the plan gets the iPhone's call state (with its CallUUID) and the telephony
+  stream's opening and end; the ringtone (`alert`) and the voice (`telephony`) go to their paths while those are up,
+  nowhere while they come up, and to the media mix as before otherwise. One worker thread carries the plan's actions
+  out, downs before ups. With nbt_knob, which holds the audio manager's DSI client: `/fs/ram3/nbt-cp-tel-want`
+  (`ring` / `scenario` / `call` and a counter, rewritten every second; nbt_knob lets go when it stops) and
+  `/fs/ram3/nbt-cp-tel-have` (`<what> waiting / ok / failed`, or `none`). Log lines `tel:` in the CarPlay log, `[Tel]` in
+  knob.log.
+- Ring path (connection 093): `/input_stereo_4` (44100 Hz, 2 channels) opened first (the focus wakes the car's ring
+  player, which opens the same input, and the router serves its first writer only), then nbt_knob takes the audio
+  manager's focus for the pair (0x80, 0x01) over DSI (`DMMAudioManagement` / `AudioManagement` 1.0: the info ids
+  0x80000000..7 registered with a fresh registration id, RegisterResponses, RequestFocus, StartAudio, MakeAudible,
+  SetAudible; ErrorAudio = failed; down: ReleaseFocus, StopAudio, UnregisterResponses). The ringtone, resampled to
+  44100, goes into channel 2; channel 1, the Bluetooth chip's uplink, stays silent. The car builds 093, mutes the
+  radio and shows its ringtone volume. Not up within 7 s, or 50 failed writes in a row: down, and the ringtone plays in
+  the media mix. How the registration id goes with the DSI messages is not known:
+  [CAR_INPUTS.md](CAR_INPUTS.md#am-registration). Our own 093 / 090 are no call of the car's own for nbt_knob (no
+  `/fs/ram3/nbt-aa-call`, not "interrupting").
 
 ## The car's authentication chip
 

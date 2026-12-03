@@ -187,6 +187,37 @@ voice, if the links take it).
 **Send back:** the output of step 2, and how both sides sounded at 8 and at 16 kHz (or that the call path failed at 16
 kHz: the log says so).
 
+## am-registration
+
+**Unknown:** how a DSI client of the audio manager (`DMMAudioManagement` / `AudioManagement`) passes the "registration
+id" with which the knowledge base registers the info ids 0x80000000..7 and asks for RegisterResponses /
+UnregisterResponses. nbt_knob takes it to be the DSI stream's last argument (`DsiClient::sendStream`; 0 in every other
+request of this project): `NBT_AM_REG=header` (the default). `NBT_AM_REG=payload` appends it to the pair instead,
+`NBT_AM_REG=none` leaves it out. Without the right one, StartAudio / SetAudible may never come: the ring and call
+paths then fail after 3 s and the call plays in CarPlay's sound, as before.
+
+**In the car** (Maintain Bluetooth unticked, after the reboot; a call to the iPhone, not answered):
+
+1. What nbt_knob sent and every answer of the audio manager:
+```
+%CAR% "grep -e '\[Tel\]' -e 'update id' -e 'RX type' /fs/ram3/nbt-aa-native/knob.log"
+```
+2. What nbt_carplay saw:
+```
+%CAR% "grep -h tel: /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+3. Only if step 1 shows no StartAudio: the other way, for the service's next run (restart from iDrive's page or
+   reboot), by adding `export NBT_AM_REG=payload` as the second line of boot.sh:
+```
+%CAR% "cat /var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh" > boot.sh
+```
+   (edit the copy, then)
+```
+%CAR% "cat > /var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh" < boot.sh
+```
+
+**Send back:** the outputs of steps 1 and 2 (for each way tried), and whether the ring was heard and the radio muted.
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

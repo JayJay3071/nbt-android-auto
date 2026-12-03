@@ -109,6 +109,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <string>
 #include <vector>
 
 namespace {
@@ -858,6 +859,195 @@ void siriMicIfNeeded() {
     if (!hfSend(3, "Siri's microphone opened")) { g_hfActive = false; g_hfAdd = -2; g_hfNextMs = now + 60000; }
 }
 
+// --- the CarPlay-only call mode: the car's own ring / call connections (2026-12-03, not car-tested) ---
+// "Maintain Bluetooth" unticked (g_telMode): nbt_carplay plays the iPhone's calls the car's own way (docs/CARPLAY.md),
+// after the knowledge base shared with us (its sections 3, 4 and 7, car-proven there). nbt_carplay opens the streams;
+// the audio manager's focus (and, for the call, natp's scenario) is ours to ask for, over DSI:
+//   DMMAudioManagement / AudioManagement 1.0; every request's payload the pair {u32 source, u32 sink} (little endian):
+//   ring (0x80, 0x01) -> connection 093, call (0x15, 0x01) -> 090. Up: the info ids 0x80000000..0x80000007 registered
+//   with a fresh registration id, request 5 RegisterResponses, 2 RequestFocus, wait info 0x80000003 StartAudio (3 s),
+//   4 MakeAudible, wait 0x80000004 SetAudible (3 s); 0x80000007 ErrorAudio = failed. Down: 3 ReleaseFocus, wait
+//   0x80000006 StopAudio (1.5 s, logged only), 8 UnregisterResponses.
+// CAR-INPUT(am-registration): how the registration id goes with a message is not in the knowledge base. Taken here
+// as the DSI stream's last argument (DsiClient::sendStream; 0 everywhere else); NBT_AM_REG=payload appends it to the
+// pair instead, NBT_AM_REG=none leaves it out (plain setNotification, pair only). Every answer is logged (the client
+// is not quiet).
+// nbt_carplay -> us: kTelWant, one line "<ring | scenario | call> <counter>", rewritten every second while it wants it
+// (the counter not moving for 3 s = nbt_carplay is gone: released as for no line). Us -> nbt_carplay: kTelHave, one
+// line "<what> <waiting | ok | failed>" or "none". After a failure nothing is asked again until the line changes.
+// Our own 093 / 090 (from our focus request until the connection leaves the table after our release) are no call of
+// the car's own: not in callState (/fs/ram3/nbt-aa-call), not "interrupting".
+const char* const kTelWant = "/fs/ram3/nbt-cp-tel-want";
+const char* const kTelHave = "/fs/ram3/nbt-cp-tel-have";
+nbt::DsiClient g_am;
+pthread_mutex_t g_amMx = PTHREAD_MUTEX_INITIALIZER;
+enum { AM_REG_HEADER, AM_REG_PAYLOAD, AM_REG_NONE };
+int g_amReg = AM_REG_HEADER;
+uint32_t g_amRegNext = 0x4e42;          // registration ids, each up a fresh one
+struct TelFocus {
+    const char* name;
+    uint32_t source, sink;
+    int step;                           // 0 down, 1 waiting for StartAudio, 2 for SetAudible, 3 up, 4 releasing
+    long long at;                       // when the step began
+    uint32_t regId;
+    volatile bool ours;                 // its connection counts as ours (see above)
+    volatile bool inTable;              // MOST thread: its connection is in 100E's table
+    volatile int startAudio, setAudible, stopAudio, error;   // DSI thread: infos for this pair since the request
+};
+TelFocus g_telRing = { "ring", 0x80, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0 };
+TelFocus g_telCall = { "call", 0x15, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0 };
+
+uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+void onAmAttached(nbt::DsiClient*, void*) { printf("[Tel] audio manager (DMMAudioManagement) attached\n"); }
+void onAmData(nbt::DsiClient*, uint32_t type, uint32_t id, uint32_t seq, const uint8_t* p, uint32_t len, void*) {
+    if (id < 0x80000000u || id > 0x80000007u) return;
+    const bool pair = p && len >= 4;
+    const uint32_t src = pair ? le32(p) : 0;
+    TelFocus* f = src == g_telRing.source ? &g_telRing : src == g_telCall.source ? &g_telCall : 0;
+    if (!pair) f = g_telRing.step == 1 || g_telRing.step == 2 || g_telRing.step == 4 ? &g_telRing
+                 : g_telCall.step == 1 || g_telCall.step == 2 || g_telCall.step == 4 ? &g_telCall : 0;
+    const char* const what = id == 0x80000003u ? "StartAudio" : id == 0x80000004u ? "SetAudible"
+                           : id == 0x80000006u ? "StopAudio" : id == 0x80000007u ? "ErrorAudio" : "info";
+    printf("[Tel] %s (0x%08x, type 0x%x, seq %u) for %s%s\n", what, id, type, seq, f ? f->name : "nothing of ours",
+           pair ? "" : " (no pair in it: taken for the one waiting)");
+    if (!f) return;
+    if (id == 0x80000003u) f->startAudio = 1;
+    else if (id == 0x80000004u) f->setAudible = 1;
+    else if (id == 0x80000006u) f->stopAudio = 1;
+    else if (id == 0x80000007u) f->error = 1;
+}
+
+// one AudioManagement request with the pair (main thread, as the Siri requests; every send under g_amMx)
+bool amSend(uint32_t req, const TelFocus& f, bool withReg, const char* what) {
+    std::vector<uint8_t> p;
+    nbt::DsiClient::putU32(p, f.source);
+    nbt::DsiClient::putU32(p, f.sink);
+    if (withReg && g_amReg == AM_REG_PAYLOAD) nbt::DsiClient::putU32(p, f.regId);
+    pthread_mutex_lock(&g_amMx);
+    const bool ok = g_am.attached() &&
+                    g_am.sendStream(0x100u, req, p, withReg && g_amReg == AM_REG_HEADER ? f.regId : 0);
+    pthread_mutex_unlock(&g_amMx);
+    printf("[Tel] %s %s (%02X, %02X)%s: %s\n", what, f.name, f.source, f.sink,
+           withReg && g_amReg != AM_REG_NONE ? " with the registration id" : "", ok ? "sent" : "FAILED");
+    return ok;
+}
+
+void telHave(const char* line) {
+    static char last[32] = "";
+    if (!strcmp(last, line)) return;
+    snprintf(last, sizeof(last), "%s", line);
+    if (FILE* f = fopen(kTelHave, "w")) { fprintf(f, "%s\n", line); fclose(f); }
+    printf("[Tel] -> nbt_carplay: %s\n", line);
+}
+
+// up: registrations, RegisterResponses, RequestFocus (the rest in telFocusStep). False: not even sent.
+bool telFocusUp(TelFocus& f) {
+    f.regId = ++g_amRegNext;
+    f.startAudio = f.setAudible = f.stopAudio = f.error = 0;
+    pthread_mutex_lock(&g_amMx);
+    bool ok = g_am.attached();
+    for (uint32_t k = 0; ok && k < 8; ++k) {
+        std::vector<uint8_t> none;
+        ok = g_amReg == AM_REG_HEADER ? g_am.sendStream(0x101u, 0x80000000u + k, none, f.regId)
+                                      : g_am.setNotification(0x80000000u + k);
+    }
+    pthread_mutex_unlock(&g_amMx);
+    printf("[Tel] %s: info ids 0x80000000..7 registered (id %u): %s\n", f.name, f.regId, ok ? "sent" : "FAILED");
+    if (!ok || !amSend(5, f, true, "RegisterResponses")) return false;
+    f.ours = true;
+    if (!amSend(2, f, false, "RequestFocus")) { amSend(8, f, true, "UnregisterResponses"); return false; }
+    f.step = 1;
+    f.at = nowMs();
+    return true;
+}
+
+void telFocusDown(TelFocus& f, const char* why) {
+    if (f.step == 0 || f.step == 4) return;
+    printf("[Tel] %s down (%s)\n", f.name, why);
+    amSend(3, f, false, "ReleaseFocus");
+    f.step = 4;
+    f.at = nowMs();
+}
+
+// main thread: one focus's progress; returns 1 when it came up now, -1 when it failed now, 0 otherwise
+int telFocusStep(TelFocus& f) {
+    const long long now = nowMs();
+    if (f.step == 4) {   // releasing: StopAudio or 1.5 s (logged only), then UnregisterResponses
+        if (f.stopAudio || now - f.at >= 1500) {
+            printf("[Tel] %s released (%s)\n", f.name, f.stopAudio ? "StopAudio" : "no StopAudio in 1.5 s");
+            amSend(8, f, true, "UnregisterResponses");
+            f.step = 0;
+        }
+        return 0;
+    }
+    if (f.step == 0) {
+        if (f.ours && !f.inTable) f.ours = false;   // our connection has left the table
+        return 0;
+    }
+    if (f.error) { telFocusDown(f, "ErrorAudio"); return -1; }
+    if (f.step == 1) {
+        if (f.startAudio) {
+            if (!amSend(4, f, false, "MakeAudible")) { telFocusDown(f, "MakeAudible not sent"); return -1; }
+            f.step = 2;
+            f.at = now;
+        } else if (now - f.at >= 3000) { telFocusDown(f, "no StartAudio in 3 s"); return -1; }
+    } else if (f.step == 2) {
+        if (f.setAudible) {
+            f.step = 3;
+            printf("[Tel] %s up (connection %03X)\n", f.name, f.source == 0x80 ? 0x093 : 0x090);
+            return 1;
+        }
+        if (now - f.at >= 3000) { telFocusDown(f, "no SetAudible in 3 s"); return -1; }
+    }
+    return 0;
+}
+
+// what nbt_carplay wants now: "ring", "scenario", "call" or "" (none, or it stopped refreshing it)
+std::string telWant() {
+    static std::string last;
+    static unsigned long counter = ~0ul;
+    static long long movedMs = 0;
+    char b[48] = "", what[16] = "";
+    unsigned long n = 0;
+    if (FILE* f = fopen(kTelWant, "r")) {
+        if (!fgets(b, sizeof(b), f)) b[0] = 0;
+        fclose(f);
+    }
+    if (sscanf(b, "%15s %lu", what, &n) != 2) what[0] = 0;
+    const long long now = nowMs();
+    if (n != counter || what != last) { counter = n; last = what; movedMs = now; }
+    if (what[0] && now - movedMs >= 3000) {
+        static bool told = false;
+        if (!told) { told = true; printf("[Tel] %s: nbt_carplay stopped asking (3 s): as none\n", what); }
+        return std::string();
+    }
+    return what;
+}
+
+bool g_telFailed = false;               // the last want failed: nothing again until it changes
+std::string g_telLast;
+
+// main thread, every loop (only in the CarPlay-only call mode)
+void telIfNeeded() {
+    const std::string want = telWant();
+    if (want != g_telLast) { g_telLast = want; g_telFailed = false; }
+    if (want != "ring") telFocusDown(g_telRing, want.empty() ? "nbt_carplay wants nothing" : "the call instead");
+    const int r = telFocusStep(g_telRing);
+    if (r < 0) g_telFailed = true;
+    telFocusStep(g_telCall);
+    if (want == "ring") {
+        if (g_telRing.step == 0 && !g_telFailed) {
+            if (!telFocusUp(g_telRing)) { printf("[Tel] ring: the audio manager is not there\n"); g_telFailed = true; }
+        }
+        telHave(g_telFailed ? "ring failed" : g_telRing.step == 3 ? "ring ok" : "ring waiting");
+    } else if (want == "scenario" || want == "call") {
+        telHave(want == "call" ? "call failed" : "scenario failed");   // the call path is not built yet
+    } else if (g_telRing.step == 0 && g_telCall.step == 0) {
+        telHave("none");
+    }
+}
+
 // --- BMW's voice control over Android Auto music (2026-11-20) ---
 // A short press of the steering-wheel voice button starts the car's own voice dialog, which mutes the music; the phone
 // would keep playing into the mute. While Android Auto's source plays and the phone plays, the short press pauses the
@@ -1143,16 +1333,22 @@ void onSource(const nbt::most::View& m, void*) {
     if (m.fkt != 0xC03 || m.len < 2) return;
     // {00 00} then per connection {id hi, id lo, state}: state 00 playing, 04 muted by an interrupting connection
     int s = -2, aux = -1, other = -1, call = -1;
-    bool interrupting = false, micBusy = false;
+    bool interrupting = false, micBusy = false, ring093 = false, call090 = false;
     for (size_t i = 2; i + 2 < (size_t)m.len && i < 2 + 3 * 8; i += 3) {
         const unsigned id = (unsigned)m.data[i] << 8 | m.data[i + 1];
+        // our own ring / call connection (the CarPlay-only call mode): no call of the car's own, not interrupting
+        const bool ours = (id == 0x093 && g_telRing.ours) || (id == 0x090 && g_telCall.ours);
+        if (id == 0x093) ring093 = true;
+        if (id == 0x090) call090 = true;
         if (id == g_auxSource && aux < 0) aux = m.data[i + 2];
         if (s == -2 && isMainSource(id)) s = (int)id;
         if (other < 0 && !isMainSource(id)) other = (int)id;
-        if (call < 0 && isCallConnection(id)) call = (int)id;
+        if (call < 0 && isCallConnection(id) && !ours) call = (int)id;
         if (isBmwMicConnection(id)) micBusy = true;
-        if (!isMainSource(id) && id != 0xb8 && id != g_auxSource) interrupting = true;
+        if (!isMainSource(id) && id != 0xb8 && id != g_auxSource && !ours) interrupting = true;
     }
+    g_telRing.inTable = ring093;
+    g_telCall.inTable = call090;
     static uint8_t lastTable[24];
     static size_t lastLen = 0;
     const size_t n = m.len - 2 < sizeof(lastTable) ? m.len - 2 : sizeof(lastTable);
@@ -1852,6 +2048,14 @@ int main(int argc, char** argv) {
             g_siriPrepro = false;
         }
     }
+    if (g_telMode) {   // the CarPlay-only call mode: the audio manager for the ring / call focus
+        unlink(kTelHave);
+        const char* reg = getenv("NBT_AM_REG");
+        g_amReg = reg && !strcmp(reg, "payload") ? AM_REG_PAYLOAD : reg && !strcmp(reg, "none") ? AM_REG_NONE : AM_REG_HEADER;
+        g_am.setCallbacks(&onAmAttached, &onAmData, NULL);
+        if (!g_am.open("DMMAudioManagement", "AudioManagement", 1, 0))
+            printf("[Tel] no DSI client for the audio manager: the calls play in CarPlay's sound\n");
+    }
     unlink(kSourceFile);
     if (!trace) if (FILE* f = fopen(kAuxSourceFile, "w")) { fprintf(f, "%04x\n", g_auxSource); fclose(f); }
     if (!trace) unlink("/fs/ram3/nbt-aa-call");
@@ -1923,6 +2127,7 @@ int main(int argc, char** argv) {
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
         siriMicIfNeeded();
+        if (g_telMode) telIfNeeded();
         voiceIfNeeded();
         if (!trace) callSourceIfNeeded(most);
         callIfNeeded();

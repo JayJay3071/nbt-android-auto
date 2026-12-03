@@ -25,8 +25,10 @@
 #include "cp.h"
 #include "cp_a2i.h"
 #include "cp_bplist.h"
+#include "cp_callplan.h"
 #include "cp_callshm.h"
 #include "cp_crypto.h"
+#include "cp_tel.h"
 
 #define RATE 48000
 #define SOURCE_FILE "/fs/ram3/nbt-aa-source"
@@ -408,6 +410,14 @@ static void* stream_thread(void* arg)
             fwrite(s->dec ? (const void*)dec : (const void*)pcm, 1, m & ~1u, s->wav);
             s->wav_bytes += m & ~1u;
         }
+        if (s->type == 100) {   /* the CarPlay-only call mode: the ringtone / the voice to their paths (cp_tel.c) */
+            const int route = tel_route(s->audio_type);
+            const short* in = s->dec ? dec : (const short*)pcm;
+            if (route == CP_ROUTE_RING)
+                tel_ring_pcm(in, frames, (unsigned)s->channels, (unsigned)s->rate);
+            if (route != CP_ROUTE_MIX)
+                frames = 0;   /* on its path, or dropped while the path comes up: never in the media mix */
+        }
         pthread_mutex_lock(&g_m);
         if (s->queue == Q_MEDIA && media_quiet())
             frames = 0;   /* sent around and after the pause */
@@ -480,6 +490,7 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         return -1;
     }
     s->on = 1;
+    tel_stream(audio_type, 1);
     if (!strcmp(audio_type, "telephony")) {
         s->call = 1;
         if (g_cs) {
@@ -555,6 +566,7 @@ void audio_stream_close(int type)
         decoder_close(s->dec);
         s->dec = 0;
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
+        tel_stream(s->audio_type, 0);
         if (!strcmp(s->audio_type, "telephony") && g_calls > 0)
             --g_calls;
         if (!g_calls && g_cs)
