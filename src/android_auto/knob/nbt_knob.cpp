@@ -1131,6 +1131,9 @@ bool amSend(uint32_t req, const TelFocus& f, bool withReg, const char* what) {
 }
 
 bool g_nadHeld = false;                 // natp's call scenario: added, or asked and not answered (removed on the way down)
+// main thread: a ring / call path is asked for or held (telIfNeeded), and when that was last so
+bool g_telBusy = false;
+long long g_telBusyMs = 0;
 
 void telHeldWrite() {
     const bool ring = g_telRing.step != 0, call = g_telCall.step != 0;
@@ -1321,6 +1324,8 @@ void telIfNeeded() {
     }
     const bool cleaning = telCleanupStep();
     const std::string want = foreign || cleaning ? std::string() : telWant();
+    g_telBusy = !want.empty() || g_telRing.step || g_telCall.step || g_nadHeld;   // callSourceIfNeeded
+    if (g_telBusy) g_telBusyMs = nowMs();
     const bool wantCall = want == "call", wantScenario = wantCall || want == "scenario";
     if (want != g_telLast) { g_telLast = want; g_telFailed = false; }
     if (want != "ring") telFocusDown(g_telRing, want.empty() ? "nbt_carplay wants nothing" : "the call instead");
@@ -1566,19 +1571,35 @@ bool g_callSwitched = false;            // we switched to CarPlay's source for t
 int g_sourceBeforeCall = -1;            // the source then (-2 none)
 bool g_phoneSeen = false;               // kPhoneCall seen at the last check
 long long g_callSourceNext = 0;
+long long g_phoneSinceMs = 0;           // when kPhoneCall came
+// The CarPlay-only call mode (car 2026-12-03, user: an outgoing call showed the telephone volume briefly, then the
+// entertainment volume again): our own 093 / 090 are not the car's call (no nbt-aa-call), so the iPhone's call counted
+// as "only over CarPlay" and the source went to CarPlay's media source over our call connection. In that mode the
+// switch waits: none while a ring / call path is asked for or held (g_telBusy) or within 2 s of it, none in the first
+// 4 s of a call (the paths come up within ~2 s); only a call without them (failed: its sound is in CarPlay's media mix,
+// which needs CarPlay's source to be heard) switches, as before. Not car-tested.
 
 void callSourceIfNeeded(nbt::most::Client& most) {
     const long long now = nowMs();
     if (now < g_callSourceNext) return;
     g_callSourceNext = now + 200;
     const bool phone = access(kPhoneCall, F_OK) == 0 && sessionRunning();
-    if (phone && !g_phoneSeen) telAsk(most);   // a new call: ask the car's telephone
+    if (phone && !g_phoneSeen) { telAsk(most); g_phoneSinceMs = now; }   // a new call: ask the car's telephone
     g_phoneSeen = phone;
     const bool cpOnly = phone && telCpOnly() == 1 && access("/fs/ram3/nbt-aa-call", F_OK) != 0;
     if (cpOnly != g_cpOnly) printf("[Call] call only over CarPlay: %s\n", cpOnly ? "yes" : "no");
     g_cpOnly = cpOnly;
     if (cpOnly && !g_callSwitched) {
         if (g_lastSource == (int)g_auxSource || g_lastSource == -1) return;   // on it already / not known yet
+        if (g_telMode && (g_telBusy || now - g_telBusyMs < 2000 || now - g_phoneSinceMs < 4000)) {
+            static long long told = 0;
+            if (g_telBusy && told != g_phoneSinceMs) {
+                told = g_phoneSinceMs;
+                printf("[Call] CarPlay-only call mode: the call is on our call path, the source stays %02X\n",
+                       g_lastSource < 0 ? 0xFF : g_lastSource);
+            }
+            return;
+        }
         g_sourceBeforeCall = g_lastSource;
         g_callSwitched = true;
         printf("[Call] call only over CarPlay: source %02X -> %02X\n", g_lastSource < 0 ? 0xFF : g_lastSource, g_auxSource);
