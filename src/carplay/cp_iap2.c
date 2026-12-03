@@ -412,23 +412,30 @@ static void now_playing(struct link* l, const unsigned char* p, unsigned n)
 
 /* CallStateUpdate (4155): Status 2 = 0 disconnected, 1 sending, 2 ringing, 3 connecting, 4 active, 5 held,
  * 6 disconnecting; Direction 3 = 1 incoming, 2 outgoing. The steering wheel's phone button answers or ends over the
- * telephony HID (cp_input.c) */
+ * telephony HID (cp_input.c).
+ * Each parameter's length is checked (2026-12-03): an update with an empty Status read the byte after it, which can
+ * look like 0 = disconnected and ended a ringing call here; Status and Direction also shared one length. An update
+ * whose Status is empty, missing or not one of the seven is ignored: the state stays as it was. An empty Direction is
+ * "not known". The GPL fork of this code ("Modified by OrpheeGT") fixed the same. */
 volatile int g_call_status;
 
 static void call_state(struct link* l, const unsigned char* p, unsigned n)
 {
     static const char* const names[] = {"disconnected", "sending", "ringing", "connecting", "active", "held",
                                         "disconnecting"};
-    unsigned len;
-    const unsigned char* v = prm_find(p, n, 2, &len);
-    const unsigned char* d = prm_find(p, n, 3, &len);
+    unsigned vn = 0, dn = 0;
+    const unsigned char* v = prm_find(p, n, 2, &vn);
+    const unsigned char* d = prm_find(p, n, 3, &dn);
+    const int dir = d && dn >= 1 ? d[0] : 0;
     int st;
-    if (!v)
+    if (!v || vn < 1 || v[0] > 6) {
+        say("%s: call update with %s: ignored (the state stays %d)", l->name,
+            !v ? "no status" : vn < 1 ? "an empty status" : "an unknown status", g_call_status);
         return;
+    }
     st = v[0];
     g_call_status = st;
-    say("%s: call %s%s", l->name, st < 7 ? names[st] : "?",
-        !d ? "" : d[0] == 1 ? " (incoming)" : d[0] == 2 ? " (outgoing)" : "");
+    say("%s: call %s%s", l->name, names[st], dir == 1 ? " (incoming)" : dir == 2 ? " (outgoing)" : "");
     if (st >= 1 && st <= 5)   /* nbt_knob: the iPhone has a call (over CarPlay or Bluetooth) */
         flag_set("/fs/ram3/nbt-aa-phonecall", 0);
     else
