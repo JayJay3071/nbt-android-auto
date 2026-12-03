@@ -550,7 +550,8 @@ void onSourceResult(const nbt::most::View& m, void*) {
 // a word at its address + 10, big-endian (their car logs), whose bits are the selection's: 01 telephone, 02 audio,
 // 04 data services, 10 additional telephone. The last list 204C sent (to anyone) is kept; when Audio goes off, the
 // phone's bits from it (if it is there and they make sense) are kept with the address in kBtRestore and set again
-// afterwards; else NBT_BT_SEL_ON, as before. Every list is logged (length, the phone's record) to check the offset.
+// afterwards; else NBT_BT_SEL_ON, as before. Every list is logged (length, the phone's record) to check the offset:
+// CAR-INPUT(bt-device-list-offset).
 const char* const kBtOff = "/fs/ram3/nbt-aa-bt-off";
 const char* const kBtRestore = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-audio-restore";
 bool g_btAudio = true;
@@ -772,7 +773,9 @@ void btAudioIfNeeded(nbt::most::Client& most) {
 // them out noise reduced (no echo cancelling) on /output_mono_MIC_Prepro, 44.1 kHz mono. Through the official
 // interface, nothing replaced. nbt_carplay writes kSiriMicWant while Siri's microphone (not a call's) is open; we add
 // the scenario and write kSiriMicOk when handsfreed accepts it; nbt_carplay then captures MIC_Prepro instead of the
-// raw microphones. Never while a telephone connection is in 100E's table: the capture bus serves one reader, natp's
+// raw microphones. CAR-INPUT(handsfreed-scenarios): whether handsfreed takes and answers these requests (Siri's and
+// the CarPlay-only call mode's AmxHandsfree_NAD) is not known from this car.
+// Never while a telephone connection is in 100E's table: the capture bus serves one reader, natp's
 // call would lose its microphone, and the scenario also writes input_stereo_4 channel 2, which the car's own ring
 // player needs; one appearing removes it at once. The list (2026-12-03, from the knowledge base shared with us, their
 // car tables; before: 090, 093, 160, 048, 065): Bluetooth ring 093 / second phone 163, Bluetooth call 090 / 160,
@@ -909,7 +912,8 @@ void siriMicIfNeeded() {
 // is not quiet).
 // nbt_carplay -> us: kTelWant, one line "<ring | scenario | call> <counter>", rewritten every second while it wants it
 // (the counter not moving for 3 s = nbt_carplay is gone: released as for no line). Us -> nbt_carplay: kTelHave, one
-// line "<what> <waiting | ok | failed>" or "none". After a failure nothing is asked again until the line changes.
+// line "<what> <waiting | ok | failed> <the want's counter>" or "none <counter>". After a failure nothing is asked
+// again until the line changes.
 // Our own 093 / 090 (from our focus request until the connection leaves the table after our release) are no call of
 // the car's own: not in callState (/fs/ram3/nbt-aa-call), not "interrupting".
 const char* const kTelWant = "/fs/ram3/nbt-cp-tel-want";
@@ -1033,12 +1037,17 @@ bool telCleanupStep() {
     return g_telCleanup != 0;
 }
 
+// the answer carries the counter of the want it answers (g_telWantN), so nbt_carplay never takes an answer left over
+// from an earlier request (a "call ok" of the last call) for one to its new request
+unsigned long g_telWantN = 0;
 void telHave(const char* line) {
     static char last[32] = "";
-    if (!strcmp(last, line)) return;
+    static unsigned long lastN = ~0ul;
+    if (!strcmp(last, line) && lastN == g_telWantN) return;
+    if (strcmp(last, line)) printf("[Tel] -> nbt_carplay: %s\n", line);
     snprintf(last, sizeof(last), "%s", line);
-    if (FILE* f = fopen(kTelHave, "w")) { fprintf(f, "%s\n", line); fclose(f); }
-    printf("[Tel] -> nbt_carplay: %s\n", line);
+    lastN = g_telWantN;
+    if (FILE* f = fopen(kTelHave, "w")) { fprintf(f, "%s %lu\n", line, g_telWantN); fclose(f); }
 }
 
 // up: registrations, RegisterResponses, RequestFocus (the rest in telFocusStep). False: not even sent.
@@ -1125,6 +1134,7 @@ std::string telWant() {
     if (sscanf(b, "%15s %lu", what, &n) != 2) what[0] = 0;
     const long long now = nowMs();
     if (n != counter || what != last) { counter = n; last = what; movedMs = now; }
+    if (what[0]) g_telWantN = n;
     if (what[0] && now - movedMs >= 3000) {
         static bool told = false;
         if (!told) { told = true; printf("[Tel] %s: nbt_carplay stopped asking (3 s): as none\n", what); }
@@ -1222,7 +1232,7 @@ void telIfNeeded() {
     }
     if (foreign) {
         char b[24];
-        snprintf(b, sizeof(b), "blocked %03x", foreign);
+        snprintf(b, sizeof(b), "blocked %03x", foreign);   // its counter does not matter: taken as it is
         telHave(b);
     } else if (g_telRing.step == 0 && g_telCall.step == 0 && !g_nadHeld) telHave("none");
 }

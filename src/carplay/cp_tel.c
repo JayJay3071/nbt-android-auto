@@ -17,8 +17,8 @@
  * path, nowhere while a path comes up, or the media mix as before this mode. One worker thread carries out what the
  * plan returns, downs before ups, and is the only one that waits (on nbt_knob, on the audio manager).
  * With nbt_knob (it holds the audio manager's DSI client): TEL_WANT "<ring | scenario | call> <counter>" (rewritten
- * every second while wanted: nbt_knob drops it when the counter stops), TEL_HAVE "<what> <waiting | ok | failed>" or
- * "none" back.
+ * every second while wanted: nbt_knob drops it when the counter stops), TEL_HAVE "<what> <waiting | ok | failed>
+ * <counter>" (the counter of the want it answers: an older answer is never taken) or "none <counter>" back.
  *
  * Ring path (connection 093; the knowledge base's section 3): /input_stereo_4 (44100 Hz, 2 channels) opened FIRST (the
  * focus wakes the car's ring player, which opens the same input, and the router serves its first writer only), then
@@ -164,6 +164,7 @@ static int tel_mic_down(void)
 
 static char g_want[16];
 static unsigned long g_want_n;
+static unsigned long g_want_first;   /* the counter this want began with: older answers are not for it */
 static long long g_want_at;
 
 static void want(const char* what)   /* worker thread; "" = nothing */
@@ -171,6 +172,8 @@ static void want(const char* what)   /* worker thread; "" = nothing */
     char b[48];
     if (!strcmp(what, g_want) && ms_now() - g_want_at < 1000)
         return;
+    if (strcmp(what, g_want))
+        g_want_first = g_want_n + 1;
     snprintf(g_want, sizeof(g_want), "%s", what);
     g_want_at = ms_now();
     if (!what[0]) {
@@ -181,19 +184,21 @@ static void want(const char* what)   /* worker thread; "" = nothing */
     flag_set(TEL_WANT, b);
 }
 
-/* nbt_knob's answer for `what`: 1 ok, -1 failed (or blocked), 0 not yet */
+/* nbt_knob's answer for `what`: 1 ok, -1 failed (or blocked), 0 not yet. Each answer carries the counter of the
+ * want it answers: one to an earlier want (a "call ok" left from the last call) is not taken. */
 static int have(const char* what)
 {
     char b[48], w[16] = "", st[16] = "";
+    unsigned long c = 0;
     const int n = file_read(TEL_HAVE, b, sizeof(b) - 1);
     if (n <= 0)
         return 0;
     b[n] = 0;
-    if (sscanf(b, "%15s %15s", w, st) < 1)
+    if (sscanf(b, "%15s %15s %lu", w, st, &c) < 1)
         return 0;
     if (!strcmp(w, "blocked"))
         return -1;
-    if (strcmp(w, what))
+    if (strcmp(w, what) || c < g_want_first)
         return 0;
     return !strcmp(st, "ok") ? 1 : !strcmp(st, "failed") ? -1 : 0;
 }
@@ -817,6 +822,7 @@ void tel_start(void)
     }
     callplan_init(&g_plan);
     flag_clear(TEL_WANT);
+    g_want_n = (unsigned long)ms_now();   /* above any counter of an earlier run in this boot (its answers are old) */
     g_quit = 0;
     g_on = !pthread_create(&g_worker, 0, worker, 0);
     say("tel: the call runtime %s", g_on ? "runs" : "did NOT start");
