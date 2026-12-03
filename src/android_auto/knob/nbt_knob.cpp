@@ -2264,6 +2264,19 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
     // CarPlay when BT off" ticked: CarPlay's Phone app (telPhoneApp), not the driver leaving for iDrive.
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "MAP") && access(kTelToCp, F_OK) == 0 &&
         telPhoneApp("TEL")) return;
+    // "NAV to CarPlay / Android Auto" (Advanced, nav-to-phone, off by default; user 2026-12-03): the controller's NAV
+    // brings the picture to the front (the show request: the plugin keeps the focus 4 s, over iDrive's own navigation,
+    // which it opens ~1.3 s after the key) and opens the phone's navigation: the NAVIGATION key 65538, which Android
+    // Auto takes as "open the navigation app" (declared on its input channel) and nbt_carplay turns into requestUI
+    // maps: (cp_input.c). Not car-tested.
+    if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "NAV") &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/nav-to-phone", F_OK) == 0 && sessionRunning()) {
+        if (FILE* s = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(s);
+        wheelKeyLine(nbt::AAK_NAVIGATION, 1, "NAV_TO_PHONE");
+        wheelKeyLine(nbt::AAK_NAVIGATION, 0, "NAV_TO_PHONE");
+        printf("[Knob] NAV: the phone's navigation (NAV to CarPlay / Android Auto)\n");
+        return;
+    }
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
     // screen: tell the HMI page (aa_entry_plugin) that the driver wants iDrive, so it does not pull the page back
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {

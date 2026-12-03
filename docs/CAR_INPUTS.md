@@ -318,6 +318,39 @@ the controller's TEL key, with "Maintain Bluetooth" unticked and "TEL to CarPlay
 
 **Send back:** the output of step 1 and what CarPlay showed (Phone app? home screen? nothing?).
 
+## nav-key-url
+
+**Unknown:** whether `requestUI` with `maps:` opens the navigation app the driver uses (Waze, Google Maps) or always
+Apple Maps. "NAV to CarPlay / Android Auto" (Advanced) sends it on the controller's NAV with CarPlay (`cp_input.c`);
+Android Auto gets its NAVIGATION key, which opens its current navigation app. The package file `carplay.nav-url` (one
+line) replaces the URL without a new build, e.g. `waze://`.
+
+1. Tick "NAV to CarPlay" in Advanced, open Waze in CarPlay once, go to iDrive's radio, press NAV.
+2. If Apple Maps opened instead of Waze:
+```
+%CAR% "echo waze:// > /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.nav-url"
+```
+3. Press NAV again.
+
+**Send back:** which app opened each time, and:
+```
+%CAR% "grep NAV /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+
+## display-on-values
+
+**Unknown:** the values of CDS `driving.keyPosition` and `hmi.display` (the key / terminal state and the display's).
+The plugin keeps the picture in front for 12 s after ANY change of either (the car unlocked, CarPlay up with the
+display off, then START: iDrive put its own pages in front, user 2026-12-03), and logs every value.
+
+1. Lock the car and wait until the NBT is off. Unlock, wait for CarPlay, then press START.
+2. Afterwards:
+```
+%CAR% "grep -e CDS -e display /fs/ram3/nbt-aa-plugin.log"
+```
+
+**Send back:** the output, and whether CarPlay stayed in front.
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

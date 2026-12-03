@@ -78,6 +78,9 @@ GERMAN = {
     61: 'Android Auto hoeren',
     62: 'CarPlay Einstellungen',
     63: 'Android Auto Einstellungen',
+    64: 'NAV zu CarPlay / Android Auto',
+    65: 'NAV zu CarPlay',
+    66: 'NAV zu Android Auto',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -143,6 +146,9 @@ ENGLISH = {
     61: 'Listen to Android Auto',
     62: 'CarPlay Settings',
     63: 'Android Auto Settings',
+    64: 'NAV to CarPlay / Android Auto',
+    65: 'NAV to CarPlay',
+    66: 'NAV to Android Auto',
 }
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

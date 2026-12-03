@@ -43,6 +43,9 @@
            flag favourites-first, read by nbt_knob at each press (Maintain Bluetooth off: the steering wheel's PHONE key
            shows the iPhone's favourites first in the cluster, else its recent calls) -->
       <raAction id="739"/>
+      <!-- "NAV to CarPlay / Android Auto" (Advanced, 2026-12-03): off by default, flag nav-to-phone, read by nbt_knob at
+           each NAV press (the picture to the front, the phone's navigation opened); its text by the phone (model 760) -->
+      <raAction id="740"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens page 10 as if the driver had chosen the entry, through actionEvent 785. With the
@@ -76,6 +79,7 @@
       <textIdModel id="756" textId="55" preinst="false"/>
       <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
       <textIdModel id="757" textId="59" preinst="false"/>
+      <textIdModel id="760" textId="64" preinst="false"/>
       <!-- the page titles: "CarPlay / Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
            button's model 3, which stays as it is: start at boot broke with model 3 changed at run time (car 2026-11-28) -->
       <textIdModel id="759" textId="1" preinst="false"/>
@@ -91,6 +95,7 @@
       <raBoolModel id="780"/>
       <raBoolModel id="781"/>
       <raBoolModel id="782"/>
+      <raBoolModel id="783"/>
       <raBoolModel id="790"/>
       <raBoolModel id="791"/>
       <raBoolModel id="792"/>
@@ -655,6 +660,8 @@
           <checkbox id="840" action="738" model="781" text="TEL to CarPlay when BT off"/>
           <!-- Maintain Bluetooth unticked: the steering wheel's PHONE key shows the iPhone's favourites first in the cluster -->
           <checkbox id="845" action="739" model="782" text="Favourites before Recent calls"/>
+          <!-- the controller's NAV: the picture to the front, the phone's navigation app opened -->
+          <checkbox id="846" action="740" model="783" textModel="760" text="NAV to CarPlay / Android Auto"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
           <checkbox id="836" action="733" model="786" text="Restore audio source"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
