@@ -999,6 +999,7 @@ int main(int argc, char** argv)
             if (type == PHONE_BRIDGE)   /* waits for iPhones over the board, one session per run */
                 args[1] = "--wireless";
             unlink("/fs/ram3/nbt-aa-media");
+            unlink("/fs/ram3/nbt-aa-nowplaying");   /* an Android Auto session's title (nbt_knob's track list) */
             drive_side();
             setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
             carplay = spawn(args, 0, cpname);
@@ -1156,6 +1157,7 @@ int main(int argc, char** argv)
                 char capname[40];
                 snprintf(capname, sizeof(capname), "capture-%u.log", session);
                 unlink("/fs/ram3/nbt-aa-media"); /* the phone's media state, written anew by this session */
+                unlink("/fs/ram3/nbt-aa-nowplaying"); /* its title, likewise (patches/nbt-aad-aa_session-media-title) */
                 drive_side();
                 capture = spawn(args, 0, capname);
             }

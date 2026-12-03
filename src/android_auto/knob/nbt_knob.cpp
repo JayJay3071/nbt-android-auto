@@ -2641,10 +2641,18 @@ void command(const std::string& c) {
 }
 
 // --- track ---
+// the track playing: nbt_carplay's file with CarPlay, the Android Auto session's (patches/nbt-aad-aa_session-media-
+// title.patch, the phone's media metadata) otherwise; the same lines (title, artist, queue position)
+const char* nowFile() { return carPlaySession() ? "/fs/ram3/nbt-cp-nowplaying" : "/fs/ram3/nbt-aa-nowplaying"; }
 std::string nowTitle() {
     std::string s;
-    readText("/fs/ram3/nbt-cp-nowplaying", s);
+    readText(nowFile(), s);
     return split(s, '\n')[0];
+}
+// a track list can be shown: a session runs and its title comes (CarPlay always; Android Auto once the phone has sent
+// a title: before that, and with a phone that sends none, the roller keeps its keys)
+bool trackList() {
+    return sessionRunning() && (carPlaySession() || access("/fs/ram3/nbt-aa-nowplaying", F_OK) == 0);
 }
 // the track list: the cluster draws symbol 01 (top) as next, 02 (bottom) as previous (car 2026-12-03, user); 10 s
 // (user: a track change can take a while over the network)
@@ -2759,9 +2767,10 @@ void act(nbt::most::Client& most, const std::string& a) {
     }
 }
 // dir +1 a step down (0x7e: the focus one row down), -1 up. In a list (the track list too, user 2026-12-03) it moves
-// the focus. With none open (or "Call ended"): CarPlay shows the track list with the focus on the arrow of that
-// direction (up: next, the top row; down: previous, the bottom one) and does NOT skip (user 2026-12-04: a turn is a
-// glance at the title; a push on the arrow skips); Android Auto (no title here) skips at once as before.
+// the focus. With none open (or "Call ended"): the track list with the focus on the arrow of that direction (up:
+// next, the top row; down: previous, the bottom one), no skip (user 2026-12-04: a turn is a glance at the title; a
+// push on the arrow skips). CarPlay and Android Auto alike (user 2026-12-04); an Android Auto phone that has sent no
+// title yet: the skip at once, as before (trackList).
 void onTurn(nbt::most::Client& most, int dir) {
     if (g_cur.kind != kNone && g_cur.kind != kEnded) {
         if (moveFocus(dir)) position(most);
@@ -2770,7 +2779,7 @@ void onTurn(nbt::most::Client& most, int dir) {
     }
     if (callNow()) return;   // no track skips during the iPhone's call
     if (!wheelAllowed(dir > 0 ? "WHEEL_DOWN" : "WHEEL_UP")) return;
-    if (carPlaySession() && sessionRunning()) {
+    if (trackList()) {
         mediaList(dir > 0 ? 3 : 1);
         show(most, "turn");
         return;
@@ -2790,7 +2799,7 @@ void onPush(nbt::most::Client& most) {
     }
     if (callNow() || g_cur.kind == kRing || g_cur.kind == kDial) return;
     if (!wheelAllowed("WHEEL_PUSH")) return;
-    if (carPlaySession() && sessionRunning()) { mediaList(2); show(most, "push"); return; }
+    if (trackList()) { mediaList(2); show(most, "push"); return; }
     mediaKey(g_wheelPush, "WHEEL_PUSH");
 }
 void onLong(nbt::most::Client& most) {

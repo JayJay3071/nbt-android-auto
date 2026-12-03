@@ -29,8 +29,10 @@ checkbox is "Favourites before Recent calls" now (`favourites-first`).
 - with no list open a turn shows the list with the focus on that direction's arrow (up: next, down: previous) and
   does not skip: a glance at the title; a push on the arrow skips (2026-12-04; until then the turn skipped at once).
 
-The title follows CarPlay's now playing. Android Auto: turn and push are the media keys as before (there is no title
-from Android Auto here), and the push acts at once again (no double push).
+The title follows the phone's now playing: CarPlay's (nbt_carplay), or Android Auto's media metadata (the session
+writes it to `/fs/ram3/nbt-aa-nowplaying`, patches/nbt-aad-aa_session-media-title.patch; 2026-12-04, not car-tested).
+An Android Auto phone that has sent no title yet keeps the old keys: a turn skips, a push plays / pauses. The overlay
+menu (a long push) works with both.
 
 **Overlay menu.** A long push (700 ms), any session, the audio source ours:
 
