@@ -1058,6 +1058,18 @@ void airplay_key_frame(void)
     send_simple("forceKeyFrame", 0);
 }
 
+/* the iPhone is asked to show one of its CarPlay apps: requestUI with the app's URL ("mobilephone:" for Phone; none:
+ * CarPlay's home). The name and its "url" parameter are those of Apple's CarPlay accessory interface as remembered,
+ * not in this repository or the knowledge base shared with us (there only the iPhone's requestUI to the car, when the
+ * driver chooses the car's icon): CAR-INPUT(tel-key-url). 2026-12-03, not car-tested. */
+void airplay_request_ui(const char* url)
+{
+    struct bp* p = bp_dict();
+    if (url && *url)
+        bp_set(p, "url", bp_str(url));
+    send_simple("requestUI", p);
+}
+
 int airplay_connected(void)
 {
     int r;

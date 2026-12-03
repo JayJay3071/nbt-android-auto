@@ -37,6 +37,7 @@ int file_write(const char* path, const void* data, unsigned n);   /* through nam
 int state_read(const char* name, void* buf, unsigned size);
 int state_write(const char* name, const void* data, unsigned n);
 void flag_set(const char* path, const char* text);   /* a RAM flag file (text may be 0: empty) */
+void airplay_request_ui(const char* url);            /* the iPhone shows that CarPlay app (cp_airplay.c) */
 void flag_clear(const char* path);
 
 /* ---- options (nbt_carplay.c) ---- */

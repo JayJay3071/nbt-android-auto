@@ -749,6 +749,34 @@ static void call_down(void)
 
 /* ---- the worker ---- */
 
+/* the controller's TEL key, or the PHONE key without a call (nbt_knob writes TEL_UI): CarPlay's Phone app instead of
+ * iDrive's Telephone menu, which has no phone in this mode (user 2026-12-03). The URL: the package file
+ * carplay.tel-url (one line), else "mobilephone:" (CAR-INPUT(tel-key-url)) */
+#define TEL_UI "/fs/ram3/nbt-cp-ui"
+#define TEL_URL_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.tel-url"
+static void ui_if_asked(void)
+{
+    char url[96] = "mobilephone:";
+    char b[96];
+    int n;
+    if (access(TEL_UI, F_OK) != 0)
+        return;
+    unlink(TEL_UI);
+    n = file_read(TEL_URL_FILE, b, sizeof(b) - 1);
+    if (n > 0) {
+        b[n] = 0;
+        b[strcspn(b, "\r\n")] = 0;
+        if (b[0])
+            snprintf(url, sizeof(url), "%s", b);
+    }
+    if (!airplay_connected()) {
+        say("tel: Phone app asked, but no CarPlay session");
+        return;
+    }
+    airplay_request_ui(url);
+    say("tel: TEL / PHONE key: the iPhone asked for %s (requestUI; CAR-INPUT tel-key-url)", url);
+}
+
 static void* worker(void* arg)
 {
     long long next_refresh = 0;
@@ -784,8 +812,10 @@ static void* worker(void* arg)
         }
         if (a & CPA_SHOW) {   /* ringing: CarPlay on screen if it is hidden (the plugin's show request, no key to iDrive) */
             if (access("/fs/ram3/nbt-aa-hidden", F_OK) == 0) {
-                flag_set("/fs/ram3/nbt-aa-show", 0);
-                say("tel: ringing: CarPlay to the front");
+                /* "call": the plugin goes back to the screen it came from once the call is over, unless the driver
+                 * chose another one meanwhile (aa_entry_plugin, g_telBack; user 2026-12-03) */
+                flag_set("/fs/ram3/nbt-aa-show", "call\n");
+                say("tel: ringing: CarPlay to the front (back to the screen before when the call is over)");
             }
         }
         if (a & CPA_RING_DOWN)
@@ -810,6 +840,7 @@ static void* worker(void* arg)
                 pthread_mutex_unlock(&g_m);
             }
         }
+        ui_if_asked();
         if (g_want[0] && ms_now() >= next_refresh) {   /* the want stays fresh for nbt_knob */
             char w[sizeof(g_want)];
             memcpy(w, g_want, sizeof(w));

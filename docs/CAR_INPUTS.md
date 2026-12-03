@@ -263,24 +263,57 @@ reader's notes and the knowledge base, not from this car.
 ## phone-key-jump
 
 **Unknown:** iDrive jumps to its Telephone menu on the steering wheel's PHONE key (the knowledge base: HMI state
-0x0cca, not offered to the active screen, cannot be blocked). This project cannot see that state; with "Maintain
-Bluetooth" unticked the plugin takes our page losing the focus within 2 s of a PHONE press during the iPhone's call for
-the jump, sends MENU and brings CarPlay back, and gives up 3.5 s after the press (`aa_entry_plugin.cpp`,
-`g_phoneJumpFromMs`). Not known: whether the jump comes that soon, whether MENU gets iDrive off its Telephone menu,
-whether the cluster's "no phone" message matters.
+0x0cca, not offered to the active screen, cannot be blocked; car 2026-12-03: it does, also with CarPlay hidden). This
+project cannot see that state. With "Maintain Bluetooth" unticked the plugin now uses iDrive's own BACK to undo the
+jump (`aa_entry_plugin.cpp`, `g_phoneJumpFromMs`, `g_phoneStayAtMs`, `g_telBack`): CarPlay on screen, BACK when our page
+loses the focus within 2 s of a PHONE press during the iPhone's call (MENU and the show request if CarPlay is not back
+1.5 s later); CarPlay hidden, BACK 1.2 s after the press; and BACK when a call that brought CarPlay to the front is
+over. Not known: whether BACK leaves the Telephone menu to the screen before it (car 2026-11-17: BACK goes back in
+iDrive's history, from other screens), whether the jump comes within 1.2 s, and whether a press that does not jump
+then gets a needless BACK.
 
-**In the car** (Maintain Bluetooth unticked, after the reboot, CarPlay on screen):
+**In the car** (Maintain Bluetooth unticked, after the reboot):
 
-1. Call the iPhone, answer with the PHONE key, wait 5 s, end with the PHONE key. Then the plugin's lines:
+1. With the radio on screen, have the iPhone called: CarPlay should come to the front. Answer with the PHONE key, wait
+   5 s, end with the PHONE key: CarPlay should stay or come back after each press, and the radio screen come back
+   after the call. Then once more with the radio on screen, but press RADIO during the ring (you chose a screen): after
+   the call it should stay on the radio. Then the plugin's lines:
 ```
-%CAR% "grep -e 'phone button' -e 'call screen' -e 'show request' /fs/ram3/nbt-aa-plugin.log"
+%CAR% "grep -e 'phone button' -e 'call' -e 'show request' -e 'BACK' /fs/ram3/nbt-aa-plugin.log"
 ```
 2. nbt_knob's lines for the key:
 ```
 %CAR% "grep -e 'phone button' -e PHONE /fs/ram3/nbt-aa-native/knob.log"
 ```
 
-**Send back:** the outputs, and what the screen did after each press (Telephone menu seen? for how long? CarPlay back?).
+**Send back:** the outputs, and what the screen did after each press (Telephone menu seen? for how long? CarPlay back?
+the radio back after the call?).
+
+## tel-key-url
+
+**Unknown:** how the car asks the iPhone to open one of its CarPlay apps. nbt_carplay sends the command `requestUI`
+with the parameter `url` = `mobilephone:` (Apple's CarPlay accessory interface as remembered; not in this repository or
+the knowledge base, which only has the iPhone's `requestUI` to the car when the driver chooses the car's icon). Used for
+the controller's TEL key and the PHONE key without a call, with "Maintain Bluetooth" unticked (`cp_tel.c`,
+`ui_if_asked`). The package file `carplay.tel-url` (one line) replaces the URL without a new build (an empty file:
+`mobilephone:` as without it).
+
+**In the car** (Maintain Bluetooth unticked, CarPlay connected, another app than Phone open in CarPlay):
+
+1. Press TEL on the controller. CarPlay should come to the front with its Phone app. Then:
+```
+%CAR% "grep -e 'requestUI' -e 'Phone app' /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+2. If the Phone app did not open, try another URL and press TEL again (then step 1 again):
+```
+%CAR% "echo mobilephone://recents > /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.tel-url"
+```
+3. Afterwards, remove the file again:
+```
+%CAR% "rm /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.tel-url"
+```
+
+**Send back:** the output of step 1 and what CarPlay showed (Phone app? home screen? nothing?).
 
 ## How the answers come back
 

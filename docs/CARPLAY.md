@@ -191,13 +191,23 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   silence whenever nothing came for 40 ms (a steady stream, or the far end hears nothing). Afterwards, or when the call
   path failed (the call in the media mix), our own capture opens again; Siri asks for its scenario again at its next
   microphone. Log lines `mic: the call plan` / `mic: natp's uplink from the call path`.
-- Screen and keys: on "ringing" CarPlay comes to the front if it was hidden (the plugin's show request, no key sent to
-  iDrive). The steering wheel's PHONE key answers / ends the call over CarPlay's telephony HID as before (our own 093 /
-  090 no longer count as the car's call). iDrive also gets the key and jumps to its Telephone menu (it cannot be
-  blocked): nbt_knob marks a PHONE press during the iPhone's call with CarPlay on screen, and the plugin, when our page
-  loses the focus within 2 s of it, sends MENU and brings CarPlay back; not back 3.5 s after the press, it gives up
-  (never stuck over iDrive). Plugin log: `phone button: ...`. Whether the focus loss shows the jump:
-  [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
+- Screen and keys (user 2026-12-03 after the first car test; not car-tested):
+  - On "ringing" CarPlay comes to the front if it was hidden (the plugin's show request, marked "call"; no key sent to
+    iDrive), so the iPhone's call screen is in front. When the call is over (no `/fs/ram3/nbt-aa-phonecall` for 1.5 s)
+    and CarPlay is still on screen, the plugin sends BACK: iDrive goes back to the screen it was on before the ring.
+    Not when the driver chose another screen meanwhile (an iDrive key), nor after a MENU of ours.
+  - The steering wheel's PHONE key answers / ends the call over CarPlay's telephony HID as before (our own 093 / 090 no
+    longer count as the car's call). iDrive also gets the key and jumps to its Telephone menu (it cannot be blocked).
+    With CarPlay on screen, the plugin sends BACK when our page loses the focus within 2 s of the press (back to
+    CarPlay), and MENU plus the show request if CarPlay is not back 1.5 s later; with CarPlay hidden, BACK 1.2 s after
+    the press (back to the screen the driver was on).
+  - The controller's TEL key (bit 40, "MAP" in `ccs_decoder.hpp`'s names; on this car's controller the key after NAV is
+    TEL and "COM" is RADIO), and the PHONE key without a call: CarPlay's Phone app instead of iDrive's Telephone menu,
+    which has no phone in this mode. nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with
+    `mobilephone:` (the package file `carplay.tel-url` replaces the URL), the plugin brings CarPlay to the front after
+    iDrive's jump (MENU, then the show request). [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).
+  - Plugin log: `phone button: ...`, `TEL / phone button: ...`, `call over: ...`, `BACK to iDrive`; whether BACK lands
+    where it should: [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
 - Safety (each rule from a car session in the knowledge base): a client that dies keeps its focus (the radio stays
   muted), so before every focus / scenario request nbt_knob lists what it holds in `/fs/ram3/nbt-cp-tel-held`, and a
   nbt_knob that starts releases / removes what it finds there, then deletes it. A telephone connection of someone else

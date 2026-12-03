@@ -408,6 +408,22 @@ long long g_phoneBackAtMs=0;
 // screen again 3.5 s after the press: given up (never stuck over iDrive).
 long long g_phoneJumpFromMs=0;
 bool g_phoneJumpDone=false;
+// The CarPlay-only call mode, user 2026-12-03 (not car-tested):
+// - The PHONE key during the iPhone's call ("2" CarPlay on screen, "4" CarPlay hidden, from nbt_knob): iDrive jumps to
+//   its Telephone menu; BACK (iDrive's history) takes it off again: back to CarPlay ("2"), or to the screen the driver
+//   was on ("4"). "2" is checked 1.5 s later: CarPlay not back, then MENU and the show request as before.
+// - TEL on the controller, or PHONE without a call ("3"): nbt_carplay asks the iPhone for its Phone app; CarPlay comes
+//   to the front after iDrive's jump (MENU, then the show request, as for "1").
+// - Ringing with CarPlay hidden: nbt_carplay's show request says "call". When the call is over (no
+//   /fs/ram3/nbt-aa-phonecall for 1.5 s) and CarPlay is still on screen, BACK takes iDrive back to the screen it was on
+//   before the ring, unless the driver chose another one meanwhile (an iDrive key: g_driverLeftMs), or a MENU of ours
+//   went into iDrive's history.
+// BACK from our page: the hold state's full screen keeps BACK from iDrive, so the normal view first, the key 300 ms
+// later (as KeyWatch does for the driver's keys). CAR-INPUT(phone-key-jump): whether BACK lands where it should.
+const char* const kPhoneCallFlag="/fs/ram3/nbt-aa-phonecall";
+long long g_phoneJumpVerifyAtMs=0,g_phoneStayAtMs=0,g_backKeyAtMs=0;
+bool g_telBack=false;
+long long g_telBackFromMs=0,g_telNoCallMs=0;
 long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
 bool g_callUp=false,g_callOverAa=false;
 bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
@@ -809,6 +825,8 @@ void TargetPoll::run() {
             if(pfd>=0){read(pfd,pb,sizeof(pb)-1);close(pfd);}
             if(unlink(kPhoneBack)==0&&running){
                 if(pb[0]=='2'){g_phoneJumpFromMs=now;g_phoneJumpDone=false;plog("phone button, CarPlay-only call: watching for iDrive's jump for 2 s",0);}
+                else if(pb[0]=='4'){g_phoneStayAtMs=now+1200;plog("phone button, CarPlay-only call, CarPlay hidden: BACK after iDrive's jump in 1.2 s",0);}
+                else if(pb[0]=='3'){g_phoneBackAtMs=now+1200;g_telBack=false;plog("TEL / phone button: CarPlay's Phone app, CarPlay to the front in 1.2 s",0);}
                 else{g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
             }
         }
@@ -818,10 +836,12 @@ void TargetPoll::run() {
                 g_phoneJumpDone=true;
                 touch(kHidden);
                 unlink(kLeave);
-                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
-                if(fd>=0){write(fd,"01\n",3);close(fd);}
-                g_callShowAtMs=now+900;
-                plog("phone button: our page lost the focus (iDrive's jump), ms after the press -> MENU, then CarPlay",(int)age);
+                if(now<e->showUntilMs)plog("phone button: our page lost the focus, a show request is still active (it takes the focus back), ms",(int)age);
+                else{
+                    g_backKeyAtMs=now;   // our page has no focus: no normal view needed
+                    plog("phone button: our page lost the focus (iDrive's jump), ms after the press -> BACK to CarPlay",(int)age);
+                }
+                g_phoneJumpVerifyAtMs=now+1500;
             }else if(age>=3500){
                 g_phoneJumpFromMs=0;
                 if(e->holdFocused())plog(g_phoneJumpDone?"phone button: CarPlay back":"phone button: no jump seen, CarPlay stayed",0);
@@ -840,6 +860,44 @@ void TargetPoll::run() {
             }
             else plog("phone button: our page still focused, nothing to do",0);
         }
+        if(g_phoneJumpVerifyAtMs&&now>=g_phoneJumpVerifyAtMs){
+            g_phoneJumpVerifyAtMs=0;
+            if(e->holdFocused())plog("phone button: CarPlay back after BACK",0);
+            else if(running&&!g_pdcActive){   // BACK did not land on CarPlay: as before, MENU and the show request
+                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+                if(fd>=0){write(fd,"01\n",3);close(fd);}
+                g_callShowAtMs=now+900;
+                if(g_telBack){g_telBack=false;plog("call: MENU in iDrive's history: no BACK after the call",0);}
+                plog("phone button: CarPlay not back after BACK -> MENU, then CarPlay",0);
+            }
+        }
+        if(g_phoneStayAtMs&&now>=g_phoneStayAtMs){
+            g_phoneStayAtMs=0;
+            if(running&&!e->holdFocused()&&!g_pdcActive){g_backKeyAtMs=now;plog("phone button, CarPlay hidden: BACK, off iDrive's Telephone menu",0);}
+            else plog("phone button, CarPlay hidden: our page has the focus now, no BACK",0);
+        }
+        if(g_telBack){   // a ring brought CarPlay to the front: back to the screen before once the call is over
+            if(g_driverLeftMs>g_telBackFromMs){g_telBack=false;plog("call: the driver chose another screen: no BACK after the call",0);}
+            else if(access(kPhoneCallFlag,F_OK)==0)g_telNoCallMs=0;
+            else if(!g_telNoCallMs)g_telNoCallMs=now;
+            else if(now-g_telNoCallMs>=1500){
+                g_telBack=false;
+                if(running&&e->holdFocused()&&!g_pdcActive){
+                    static bmw::Parcel* off=new bmw::Parcel(false);
+                    e->app->setProperty(kHoldState,kTuiFullscreenProperty,*off);   // full screen keeps BACK from iDrive
+                    e->showUntilMs=0;                                            // no focus taken back after it
+                    g_backKeyAtMs=now+300;
+                    plog("call over: BACK to the screen before the ring",0);
+                }
+                else plog("call over: CarPlay not on screen, nothing to do",0);
+            }
+        }
+        if(g_backKeyAtMs&&now>=g_backKeyAtMs){
+            g_backKeyAtMs=0;
+            int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+            if(fd>=0){write(fd,"02\n",3);close(fd);}
+            plog("BACK to iDrive (nbt_knob sends it)",0);
+        }
         if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the MENU",0);}
         if(g_callOverAa){
             if(g_driverLeftMs>g_callStartMs){g_callOverAa=false;g_callShowAtMs=0;plog("call screen: the driver chose iDrive",0);}
@@ -855,7 +913,16 @@ void TargetPoll::run() {
             }
         }
     }
+    char showWhy[8]={0};
+    if(access(kShowRequest,F_OK)==0&&!showTooEarly()){
+        const int sfd=open(kShowRequest,O_RDONLY);
+        if(sfd>=0){if(read(sfd,showWhy,sizeof(showWhy)-1)<0)showWhy[0]=0;close(sfd);}
+    }
     if(access(kShowRequest,F_OK)==0&&!showTooEarly()&&unlink(kShowRequest)==0){
+        if(!strncmp(showWhy,"call",4)&&running&&!e->holdFocused()){   // see g_telBack
+            g_telBack=true;g_telBackFromMs=now_ms();g_telNoCallMs=0;
+            plog("show request for the iPhone's call: back to this screen when the call is over",0);
+        }
         // NAV (car 2026-11-18): iDrive opens its navigation ~1.3 s after the key, after the show request has already
         // brought Android Auto back, and so took the screen again; with Android Auto already on screen (NAV pressed in
         // Android Auto) it always did. For 4 s the Checker takes the focus back once more.
