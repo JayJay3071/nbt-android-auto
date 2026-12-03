@@ -914,10 +914,13 @@ void TargetPoll::run() {
             const bool up=access(kTelUp,F_OK)==0;
             if(up!=g_telUpSeen){
                 g_telUpSeen=up;
-                if(up){g_telUpOverCp=running&&e->holdFocused();g_telUpEndMs=0;}
+                // only when the driver was in CarPlay before the call: a ring that brought CarPlay forward (g_telBack)
+                // ends with the screen from before, iDrive's own return or our BACK (user 2026-12-03)
+                if(up){g_telUpOverCp=running&&e->holdFocused()&&!g_telBack;g_telUpEndMs=0;}
                 else g_telUpEndMs=now;
             }
             if(g_telUpOverCp&&!up&&g_telUpEndMs&&now-g_telUpEndMs>3000)g_telUpOverCp=false;
+            if(g_telBack)g_telUpOverCp=false;
             if(g_telUpOverCp&&running&&!e->holdFocused()&&!g_pdcActive&&!g_phoneJumpFromMs&&!g_phoneStayAtMs&&
                !g_phoneBackAtMs&&!g_backKeyAtMs){
                 g_telUpOverCp=false;
