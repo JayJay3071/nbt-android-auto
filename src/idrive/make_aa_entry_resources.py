@@ -153,7 +153,7 @@ ENGLISH = {
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
 # order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).
-HOLD_PAD = 10
+HOLD_PAD = 20
 HOLD_FIRST = 70
 HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
 for texts in (GERMAN, ENGLISH):
