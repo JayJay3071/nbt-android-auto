@@ -126,10 +126,12 @@ that did not start (`%CAR% "cat /fs/ram3/nbt-aa-native/carplay-<n>.log" > carpla
 ## bt-sel-00-reconnect
 
 **Unknown:** with "Maintain Bluetooth" unticked, nbt_knob sets the iPhone's Bluetooth selection to `00` (telephone and
-audio unticked) while CarPlay runs, instead of `01` (`nbt_knob.cpp`, `g_btSelOff`). Not known: whether 204C takes `00`
-(it answers a selection the phone already has with nothing), and whether the iPhone then stays off the car's
-hands-free profile or connects it again by itself. If it connects again, the car builds its own Bluetooth call next to
-ours.
+audio unticked) while CarPlay runs, instead of `01` (`nbt_knob.cpp`, `g_btSelOff`). Car 2026-12-03: 204C takes `00`
+(`handle ...: done`), but the iPhone stayed connected. So nbt_knob now also disconnects it as iDrive's device menu does
+(`BTDDisconnectAs`, 54/00 fkt C12, profiles 03; read from HmiMain3D, where it sits next to the car-proven selection
+C13), and connects it again after the session (`BTDConnectAs`, C11, with the phone's telephone / audio bits). Not
+known: whether 204C takes our C11 / C12, whether the iPhone stays disconnected or connects again by itself, and whether
+it comes back afterwards. If it connects again, the car builds its own Bluetooth call next to ours.
 
 **In the car** (iDrive: Settings > Advanced: untick "Maintain Bluetooth *", reboot, plug in the iPhone):
 
@@ -137,14 +139,17 @@ ours.
 ```
 %CAR% "cat /fs/ram3/nbt-cp-bt-mode"
 ```
-2. What nbt_knob sent and what 204C answered:
+2. What nbt_knob sent and what 204C answered (look for `BTDDisconnectAs 03` and `handle ... (fkt C12): done`):
 ```
 %CAR% "grep -e '\[BT\]' -e '\[Tel\]' /fs/ram3/nbt-aa-native/knob.log"
 ```
-3. In iDrive's device list (Settings > Mobile devices): the iPhone's ticks (telephone, audio), a photo is enough.
+3. In iDrive's device list (Settings > Mobile devices): is the iPhone connected? Its ticks (telephone, audio)? On the
+   iPhone (Settings > Bluetooth): the car connected or not? A photo is enough.
 4. Wait two minutes with CarPlay running and do step 2 again.
+5. Unplug / end CarPlay, wait 30 s, do step 2 again (look for `BTDConnectAs`), and check that the iPhone is connected
+   to the car again.
 
-**Send back:** the outputs of steps 1, 2 and 4, and the ticks of step 3 (and whether iDrive's phone menu says no phone).
+**Send back:** the outputs of steps 1, 2, 4 and 5, and what steps 3 and 5 showed.
 
 ## bt-device-list-offset
 

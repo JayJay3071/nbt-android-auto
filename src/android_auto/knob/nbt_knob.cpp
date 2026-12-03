@@ -564,8 +564,14 @@ void onSourceResult(const nbt::most::View& m, void*) {
 // "Maintain Bluetooth" unticked (the CarPlay-only call mode, g_telMode, 2026-12-03, not car-tested): the selection
 // during the session is 00 (telephone and audio unticked) instead of 01, so the car builds no Bluetooth call for the
 // iPhone and its calls come only over CarPlay (the ring and call paths). Afterwards the phone's own selection comes
-// back as above. CAR-INPUT(bt-sel-00-reconnect): whether 204C takes 00 and the iPhone then stays off the car's
-// hands-free profile (or reconnects it by itself) is not known; the [BT] lines and 204C's device list will tell.
+// back as above. Car 2026-12-03: 204C takes 00 ("done"), but the iPhone stays connected. So the phone is also
+// disconnected while the session runs, the way iDrive's own device menu does it (HmiMain3D, read 2026-12-03: its
+// Bluetooth proxy registers BTDConnectAs as 54/00 fkt C11 and BTDDisconnectAs as C12, next to BTDCustomerSelection
+// C13, which is the selection above and car-proven; both take StartResultAck {handle (2), address (6), profiles (1,
+// 0..7)}, iDrive passes 1, 2 or 3; 01 telephone, 02 audio as in the selection; 204C answers ResultAck {handle,
+// address, profiles}): after the selection 00, BTDDisconnectAs 03; after the phone's own selection is back,
+// BTDConnectAs with its telephone / audio bits. CAR-INPUT(bt-sel-00-reconnect): whether the iPhone then stays
+// disconnected (or connects again by itself) and comes back afterwards.
 // The selection to go back to (2026-12-02, not car-tested; from a reader's notes on the decompiled Connectivity, not
 // ours): the phone's own, not always 03. 204C's device list (54/00 fkt C10) carries each device's FunctionalSupport,
 // a word at its address + 10, big-endian (their car logs), whose bits are the selection's: 01 telephone, 02 audio,
@@ -604,6 +610,21 @@ unsigned g_btOffSel = 0, g_btOnSel = 0;   // the phone's own selection, to go ba
 std::vector<uint8_t> g_btList;        // under g_btMx: 204C's last device list (C10)
 int g_btFails = 0;
 long long g_btSentMs = 0, g_btNextMs = 0;
+// BTDConnectAs (C11) / BTDDisconnectAs (C12), "Maintain Bluetooth" unticked only (see above): one request at a time,
+// three tries 3 s apart, then given up (logged)
+unsigned g_btCdHandle = 0;            // under g_btMx: our pending request (0 = none)
+int g_btCdResult = 0;                 // under g_btMx: 1 done, -1 refused, 0 waiting
+bool g_btCdWant = false;              // main thread: a request still to be done
+unsigned g_btCdFkt = 0, g_btCdMask = 0;
+uint8_t g_btCdAddr[6];
+int g_btCdTries = 0;
+long long g_btCdSentMs = 0, g_btCdNextMs = 0;
+unsigned btNextHandle() {
+    static unsigned handle = 0x0100;
+    handle = (handle + 1) & 0xFFFF;
+    if (handle < 0x0100) handle = 0x0100;                         // keep clear of the HMI's small handles
+    return handle;
+}
 
 bool parseBtAddr(const char* t, uint8_t a[6]) {
     unsigned v[6];
@@ -652,9 +673,7 @@ unsigned btListSel(const uint8_t a[6]) {
 }
 
 void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel, bool off) {
-    static unsigned handle = 0x0100;
-    handle = (handle + 1) & 0xFFFF;
-    if (handle < 0x0100) handle = 0x0100;                         // keep clear of the HMI's small handles
+    const unsigned handle = btNextHandle();
     nbt::most::Msg m;
     m.txType = 0; m.varTag = 1; m.varVal = 0;
     m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0xC13; m.opType = 0x6;
@@ -692,11 +711,66 @@ void onBtUnit(const nbt::most::View& m, void*) {
         ours = g_btHandle && handle == g_btHandle && g_btResult == 0;
         if (ours) g_btResult = m.op == 0xD ? 1 : -1;
     }
+    if ((m.fkt == 0xC11 || m.fkt == 0xC12) && m.len >= 2 && (m.op == 0xD || m.op == 0x9 || m.op == 0xF)) {
+        handle = (unsigned)m.data[0] << 8 | m.data[1];
+        ours = g_btCdHandle && handle == g_btCdHandle && g_btCdResult == 0;
+        if (ours) g_btCdResult = m.op == 0xD ? 1 : -1;
+    }
     pthread_mutex_unlock(&g_btMx);
     if (!ours) return;
-    printf("[BT] handle %04X: %s", handle, m.op == 0xD ? "done" : "refused");
-    for (size_t i = 2; i < m.len && i < 8; ++i) printf(" %02x", m.data[i]);
+    printf("[BT] handle %04X (fkt %03X): %s", handle, (unsigned)m.fkt, m.op == 0xD ? "done" : "refused");
+    for (size_t i = 2; i < m.len && i < 9; ++i) printf(" %02x", m.data[i]);
     printf("\n");
+}
+
+// queue BTDConnectAs (connect true) / BTDDisconnectAs for `a` with the profile bits `mask` (01 telephone, 02 audio)
+void btCdQueue(const uint8_t a[6], bool connect, unsigned mask) {
+    g_btCdWant = true;
+    g_btCdFkt = connect ? 0xC11 : 0xC12;
+    g_btCdMask = mask & 0x07;
+    memcpy(g_btCdAddr, a, 6);
+    g_btCdTries = 0;
+    g_btCdNextMs = nowMs() + (connect ? 1000 : 500);   // after the selection has settled
+}
+
+// main thread, every loop (after btAudioIfNeeded)
+void btCdIfNeeded(nbt::most::Client& most) {
+    if (most.state() != nbt::most::kUp) return;
+    const long long now = nowMs();
+    pthread_mutex_lock(&g_btMx);
+    const unsigned pending = g_btCdHandle;
+    const int result = g_btCdResult;
+    if (pending && (result || now - g_btCdSentMs >= 3000)) g_btCdHandle = 0;
+    pthread_mutex_unlock(&g_btMx);
+    const char* what = g_btCdFkt == 0xC11 ? "BTDConnectAs" : "BTDDisconnectAs";
+    if (pending) {
+        if (!result && now - g_btCdSentMs < 3000) return;
+        if (result == 1) { g_btCdWant = false; return; }
+        if (++g_btCdTries >= 3) {
+            printf("[BT] %s %02X: %s 3 times, given up\n", what, g_btCdMask, result ? "refused" : "no answer");
+            g_btCdWant = false;
+            return;
+        }
+        g_btCdNextMs = now + 3000;
+    }
+    if (!g_btCdWant || now < g_btCdNextMs) return;
+    const unsigned handle = btNextHandle();
+    const uint8_t* a = g_btCdAddr;
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0;
+    m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = (uint16_t)g_btCdFkt;
+    m.opType = 0x6;
+    m.hdrTag = 0xFFFFu;
+    const uint8_t d[9] = { (uint8_t)(handle >> 8), (uint8_t)handle, a[0], a[1], a[2], a[3], a[4], a[5], (uint8_t)g_btCdMask };
+    m.data.assign(d, d + 9);
+    pthread_mutex_lock(&g_btMx);
+    g_btCdHandle = handle; g_btCdResult = 0;
+    pthread_mutex_unlock(&g_btMx);
+    g_btCdSentMs = now;
+    const bool ok = most.send(m);
+    printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x %s %02X (%s, handle %04X): %s\n", a[0], a[1], a[2], a[3], a[4], a[5],
+           what, g_btCdMask, g_btCdFkt == 0xC11 ? "connected again after CarPlay" : "Maintain Bluetooth off: disconnected during CarPlay",
+           handle, ok ? "sent" : "FAILED");
 }
 
 void btWriteMarker(const uint8_t a[6], unsigned sel) {
@@ -712,6 +786,10 @@ void btWriteMarker(const uint8_t a[6], unsigned sel) {
 
 // the request is over (done, or taken as already so)
 void btDone() {
+    if (g_telMode) {   // Maintain Bluetooth unticked: disconnected during the session, connected again after it
+        if (g_btReqOff) btCdQueue(g_btReqAddr, false, 0x03);
+        else if (g_btReqSel & 0x03) btCdQueue(g_btReqAddr, true, g_btReqSel & 0x03);
+    }
     if (g_btReqOff) {
         g_btOff = true;
         memcpy(g_btOffAddr, g_btReqAddr, 6);
@@ -2363,6 +2441,7 @@ int main(int argc, char** argv) {
         if (!trace) { wheelLongIfNeeded(); tripIfNeeded(most); }
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
+        if (!trace && g_btAudio && g_telMode) btCdIfNeeded(most);
         siriMicIfNeeded();
         if (g_telMode) telIfNeeded();
         voiceIfNeeded();
