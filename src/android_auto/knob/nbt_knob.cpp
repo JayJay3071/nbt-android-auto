@@ -933,15 +933,20 @@ bool isBmwMicConnection(unsigned id) {   // a telephone, eCall, telematics or vo
 const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
 bool telCallNow() { return g_telMode && access(kPhoneCall, F_OK) == 0; }
 bool telModeOn() { return g_telMode; }
-// The controller's TEL key, or the PHONE key without a call, in the CarPlay-only call mode with CarPlay running
-// (user 2026-12-03): CarPlay's Phone app instead of iDrive's Telephone menu, which has no phone here. nbt_carplay asks
-// the iPhone for it (/fs/ram3/nbt-cp-ui, cp_tel.c), the plugin brings CarPlay back after iDrive's jump ("3" in
-// nbt-aa-phone-back: MENU, then the show request). Not car-tested.
+// The controller's TEL key ("TEL to CarPlay when BT off" ticked: kTelToCp), or the PHONE key without a call, in the
+// CarPlay-only call mode with CarPlay running (user 2026-12-03): CarPlay's Phone app instead of iDrive's Telephone
+// menu, which has no phone here. nbt_carplay asks the iPhone for it (/fs/ram3/nbt-cp-ui, cp_tel.c); iDrive still
+// jumps to its Telephone menu, and the plugin takes it off again (nbt-aa-phone-back): CarPlay in front "5", BACK as
+// soon as our page loses the focus (iDrive's history goes straight back to CarPlay); hidden "3", MENU, then the show
+// request. Not car-tested.
+const char* const kTelToCp = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/tel-to-carplay";
 bool telPhoneApp(const char* key) {
     if (!g_telMode || !sessionRunning() || !carPlaySession()) return false;
+    const bool hidden = access("/fs/ram3/nbt-aa-hidden", F_OK) == 0;
     if (FILE* f = fopen("/fs/ram3/nbt-cp-ui", "w")) { fputs("phone\n", f); fclose(f); }
-    if (FILE* f = fopen("/fs/ram3/nbt-aa-phone-back", "w")) { fputs("3\n", f); fclose(f); }
-    printf("[Tel] %s: CarPlay's Phone app (not iDrive's Telephone menu)\n", key);
+    if (FILE* f = fopen("/fs/ram3/nbt-aa-phone-back", "w")) { fputs(hidden ? "3\n" : "5\n", f); fclose(f); }
+    printf("[Tel] %s: CarPlay's Phone app (not iDrive's Telephone menu), %s\n", key,
+           hidden ? "CarPlay to the front" : "BACK after iDrive's jump");
     return true;
 }
 nbt::DsiClient g_hf;
@@ -2210,9 +2215,10 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         return;
     }
     // the controller's TEL key: bit 40, "MAP" in ccs_decoder's names (car 2026-12-03: on this controller the key after
-    // NAV is TEL; the one called COM is RADIO, the source went to the radio). In the CarPlay-only call mode: CarPlay's
-    // Phone app (telPhoneApp), not the driver leaving for iDrive.
-    if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "MAP") && telPhoneApp("TEL")) return;
+    // NAV is TEL; the one called COM is RADIO, the source went to the radio). In the CarPlay-only call mode with "TEL to
+    // CarPlay when BT off" ticked: CarPlay's Phone app (telPhoneApp), not the driver leaving for iDrive.
+    if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "MAP") && access(kTelToCp, F_OK) == 0 &&
+        telPhoneApp("TEL")) return;
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
     // screen: tell the HMI page (aa_entry_plugin) that the driver wants iDrive, so it does not pull the page back
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {

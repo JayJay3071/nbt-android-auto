@@ -33,9 +33,12 @@
       <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default, flag carplay.rounded, read by nbt_carplay at
            each connection (CarPlay only: Android Auto has no such request here) -->
       <raAction id="736"/>
-      <!-- "Maintain Bluetooth" (Advanced, 2026-12-03): on by default, flag maintain-bt-off when unticked, read by boot.sh
-           at the next boot (the CarPlay-only call mode, no natp shim) -->
+      <!-- "Maintain Bluetooth" (Advanced, 2026-12-03): off by default (user 2026-12-03), flag maintain-bt-on when ticked,
+           read by boot.sh at the next boot (unticked: the CarPlay-only call mode, no natp shim) -->
       <raAction id="737"/>
+      <!-- "TEL to CarPlay when BT off" (Advanced, 2026-12-03): off by default, flag tel-to-carplay, read by nbt_knob at
+           each TEL press (Maintain Bluetooth off: the controller's TEL key opens CarPlay's Phone app) -->
+      <raAction id="738"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens page 10 as if the driver had chosen the entry, through actionEvent 785. With the
@@ -82,6 +85,7 @@
       <raBoolModel id="787"/>
       <raBoolModel id="788"/>
       <raBoolModel id="780"/>
+      <raBoolModel id="781"/>
       <raBoolModel id="790"/>
       <raBoolModel id="791"/>
       <raBoolModel id="792"/>
@@ -636,12 +640,14 @@
           <checkbox id="833" action="723" model="798" text="Show frame rate"/>
           <checkbox id="834" action="724" model="799" text="Display volume changes"/>
           <checkbox id="824" action="714" model="795" text="Use large info overlay"/>
-          <!-- nbt_decoder's overlays (volume, trip box, frame rate) next to the phone's navigation bar, 100 px lower -->
+          <!-- nbt_decoder's trip box next to the phone's navigation bar, lower (the other overlays stay) -->
           <checkbox id="837" action="735" model="787" text="Alternative overlay position"/>
           <!-- CarPlay asks the iPhone for rounded corners, from the next connection on -->
           <checkbox id="838" action="736" model="788" text="Prefer rounded corners"/>
-          <!-- unticked: CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
+          <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
           <checkbox id="839" action="737" model="780" text="Maintain Bluetooth *"/>
+          <!-- Maintain Bluetooth unticked: the controller's TEL key opens CarPlay's Phone app instead of iDrive's Telephone menu -->
+          <checkbox id="840" action="738" model="781" text="TEL to CarPlay when BT off"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
           <checkbox id="836" action="733" model="786" text="Restore audio source"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->

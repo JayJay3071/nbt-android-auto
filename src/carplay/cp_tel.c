@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu
  *
- * boot.sh decides the mode once per boot (/fs/ram3/nbt-cp-bt-mode "on" / "off", from maintain-bt-off in the package).
+ * boot.sh decides the mode once per boot (/fs/ram3/nbt-cp-bt-mode "on" / "off", from maintain-bt-on in the package).
  * "on": everything as before. "off": the iPhone is not the car's Bluetooth telephone during CarPlay (nbt_knob,
  * selection 00), and its calls are played the car's own way (the knowledge base shared with us, car-proven there, not
  * here): the ring through the ring connection 093, the call through natp's NAD links and the call connection 090.

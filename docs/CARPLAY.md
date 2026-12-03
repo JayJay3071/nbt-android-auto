@@ -122,10 +122,10 @@ call.
 
 ### Maintain Bluetooth (Advanced) and the CarPlay-only call mode
 
-"Maintain Bluetooth *" in iDrive's Advanced settings (2026-12-03, not car-tested), ticked by default: everything above,
-as before (the iPhone stays the car's Bluetooth telephone with Audio unticked while CarPlay runs, its calls over `090`
-through the shim, iDrive's phone menu kept). Unticked (`maintain-bt-off` in the package): the CarPlay-only call mode,
-after the next reboot. The mode is decided once per boot by boot.sh, like the shim's link, and kept in
+"Maintain Bluetooth *" in iDrive's Advanced settings (2026-12-03, not car-tested), unticked by default (user
+2026-12-03; it was ticked by default before). Ticked (`maintain-bt-on` in the package): everything above, as before
+(the iPhone stays the car's Bluetooth telephone with Audio unticked while CarPlay runs, its calls over `090` through
+the shim, iDrive's phone menu kept). Unticked: the CarPlay-only call mode, after the next reboot. The mode is decided once per boot by boot.sh, like the shim's link, and kept in
 `/fs/ram3/nbt-cp-bt-mode` (`on` / `off`); in the `off` mode the shim is not linked at all (`a2i-shim: not linked
 (Maintain Bluetooth off)` in `/fs/ram3/nbt-aa-boot.log`). In the `off` mode the iPhone is no Bluetooth telephone of the
 car during CarPlay, and its calls are played the car's own way: the ring over the car's ring connection 093, the call
@@ -208,10 +208,12 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
     CarPlay), and MENU plus the show request if CarPlay is not back 1.5 s later; with CarPlay hidden, BACK 1.2 s after
     the press (back to the screen the driver was on).
   - The controller's TEL key (bit 40, "MAP" in `ccs_decoder.hpp`'s names; on this car's controller the key after NAV is
-    TEL and "COM" is RADIO), and the PHONE key without a call: CarPlay's Phone app instead of iDrive's Telephone menu,
-    which has no phone in this mode. nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with
-    `mobilephone:` (the package file `carplay.tel-url` replaces the URL), the plugin brings CarPlay to the front after
-    iDrive's jump (MENU, then the show request). [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).
+    TEL and "COM" is RADIO) with "TEL to CarPlay when BT off" ticked (Advanced, `tel-to-carplay`, off by default), and
+    the PHONE key without a call: CarPlay's Phone app instead of iDrive's Telephone menu, which has no phone in this
+    mode. nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with `mobilephone:` (the
+    package file `carplay.tel-url` replaces the URL). iDrive still jumps to its Telephone menu: with CarPlay in front
+    the plugin sends BACK as soon as our page loses the focus (straight back to CarPlay), with CarPlay hidden MENU and
+    then the show request. [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).
   - Plugin log: `phone button: ...`, `TEL / phone button: ...`, `call over: ...`, `BACK to iDrive`; whether BACK lands
     where it should: [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
 - Safety (each rule from a car session in the knowledge base): a client that dies keeps its focus (the radio stays
