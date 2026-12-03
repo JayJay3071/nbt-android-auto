@@ -413,10 +413,11 @@ static void ring_down(void)
  *     in, trimmed back to that above CALL_JB_TRIM_MS (clock drift), silence for gaps (then it fills up again).
  *     CAR-INPUT(jitter-values): the values are the knowledge base's, provisional here; NBT_CALL_JITTER="start,trim"
  *     (ms) overrides them. 50 failed writes in a row: dead.
- *   /output_mono_3, capture, once 090 is up (below; car 2026-12-03, before that natp gives nothing): natp's uplink, echo cancelled and noise reduced, for the iPhone's
+ *   /output_mono_3, capture, after the priming and before the focus (car 2026-12-03: opened after 090, natp never
+ *     started): natp's uplink, echo cancelled and noise reduced, for the iPhone's
  *     microphone (tel_uplink_read). A GetNotification that fails means the handle is dead: it is never called again on
  *     that handle (a stale buffer would be freed otherwise).
- * After the priming nbt_knob takes the focus (0x15, 0x01) (want "call"): the car builds 090, mutes the radio, shows its phone call
+ * then nbt_knob takes the focus (0x15, 0x01) (want "call"): the car builds 090, mutes the radio, shows its phone call
  * volume. Either handle dead, or a step not done in time: the call path goes down and the voice plays in the media mix
  * until the call ends. Down: /output_mono_3 Stop + Close FIRST (an eCall / telematics call needs that bus, served to
  * its first reader), the writer stopped, /input_mono_3 Stop + Close; then nbt_knob releases the focus and removes the
@@ -606,8 +607,9 @@ static int nad_open(void** h, const char* endpoint, int capture);
  * 2026-12-03, an outgoing call: the path came up 0.3 s after the telephony stream, and the very first GetNotification
  * failed (150 ms, natp had not started the scenario's uplink yet), which took the whole call path down: the call went
  * back to the media mix and the entertainment volume after a moment on the telephone volume (incoming calls are
- * answered later, natp is running by then). So before the first sample, for CALL_UP_START_MS: the handle closed, a new
- * one opened 200 ms later; only after that is the link dead. The capture thread owns g_call.in until call_close joins
+ * answered later, natp is running by then). So before the first sample, until the call focus has been up for
+ * CALL_DEAD_AFTER_UP_MS (call_may_die; at most CALL_UP_START_MS + 8 s from the start, the focus request's 7 s
+ * included): the handle closed, a new one opened 200 ms later; only after that is the link dead. The capture thread owns g_call.in until call_close joins
  * it. Not car-tested. */
 #define CALL_UP_START_MS 3000
 #define CALL_DEAD_AFTER_UP_MS 2000
@@ -628,7 +630,7 @@ static void* call_capture(void* arg)
         unsigned i, k;
         uint32_t w;
         if (g_a2i.notification(g_call.in) != 0) {   /* the handle is dead: never again on it */
-            if (!g_call.captured && ms_now() - t0 < CALL_UP_START_MS) {
+            if (!g_call.captured && !call_may_die() && ms_now() - t0 < CALL_UP_START_MS + 8000) {
                 g_a2i.stop(g_call.in);
                 g_a2i.close(&g_call.in);
                 g_call.in = 0;
@@ -768,19 +770,21 @@ static int call_up(void)
         sleep_ms(5);
     if (!g_call.primed)
         return -1;
-    say("tel: call: /input_mono_3 runs (%u Hz), asking nbt_knob for the focus (0x15, 0x01)", g_nad_rate);
+    /* the uplink before the focus, as the knowledge base does it: car 2026-12-03, opened only after 090 was up, natp
+     * never started (every write to /input_mono_3 failed for 2 s, nothing captured), an incoming call went back to the
+     * entertainment volume */
+    if (nad_open(&g_call.in, "/output_mono_3", 1) || g_a2i.start(g_call.in))
+        return -1;
+    g_call.ct_on = !pthread_create(&g_call.ct, 0, call_capture, 0);
+    if (!g_call.ct_on)
+        return -1;
+    say("tel: call: the NAD links run (%u Hz), asking nbt_knob for the focus (0x15, 0x01)", g_nad_rate);
     r = wait_have("call", 7000, CPA_CALL_DOWN);
     if (r <= 0)
         return r;
     g_call.focus_at = ms_now();
     say("tel: call: up (connection 090) %lld ms after the telephony stream (%llu writes failed before)", ms_now() - t0,
         g_call.fails);
-    /* the uplink only now: natp gives it once 090 is built (car 2026-12-03) */
-    if (nad_open(&g_call.in, "/output_mono_3", 1) || g_a2i.start(g_call.in))
-        return -1;
-    g_call.ct_on = !pthread_create(&g_call.ct, 0, call_capture, 0);
-    if (!g_call.ct_on)
-        return -1;
     return 1;
 }
 
