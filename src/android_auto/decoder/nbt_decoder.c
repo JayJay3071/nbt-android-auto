@@ -516,7 +516,9 @@ static void car_present(const struct picture* p, int repeat)
  * per upload) with the box in it and the rest transparent; uploaded only when the box's picture changed (at most once
  * a second; the video itself is 0.9 MB per picture on the CPU path). It shows and hides with Android Auto's window by
  * itself, and also with hardware decoding. No box if the buffers are not the window's size (it would be scaled).
- * Position in the window: decoder.panelx / decoder.panely (default 875 + 384 - the box's width / 96).
+ * Position in the window: decoder.panelx / decoder.panely (default 875 + 384 - the box's width / 96: the right edge;
+ * with the phone's navigation bar on the right, the left edge; "Alternative overlay position": next to the bar, see
+ * g_lay).
  * Data: /fs/ram3/nbt-aa-tripkombi (nbt_knob, from the cluster: trip start, duration, distance, averages) and
  * /fs/ram3/nbt-aa-trip (HMI plugin, CDS: range, tank, temperatures, instantaneous consumption, averages as fallback).
  *   12:04        44 min        30 km
@@ -998,6 +1000,29 @@ static struct {
     long long at;
 } g_fps = {0, -1, 0, 0};
 
+/* ---- where the overlays go (2026-12-03, not car-tested) ----
+ * CarPlay's dock and Android Auto's rail, the phone's navigation bar, run down the driver's side of the picture
+ * (/fs/ram3/nbt-aa-drive-side, written by native_service: "left" or "right"; none = left). Every overlay drawn into
+ * the subpicture (the trip box, the volume popup, the frame rate box) stays clear of it:
+ *   default: the volume popup centred as before, pushed past the bar only if it would reach it; the trip box at the
+ *     edge away from the bar (the right edge as before; the left one for a bar on the right); the frame rate box in the
+ *     top corner, past the bar's width when the bar is on its side
+ *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): each at the edge of
+ *     the picture next to the bar (right of a bar on the left, left of one on the right), ALT_OVERLAY_DROP px lower
+ *     than its default place
+ * decoder.panelx / decoder.panely still place the trip box exactly when they exist. The bar's width differs:
+ * CAR-INPUT(cp-navbar-width) / CAR-INPUT(aa-navbar-width): provisional, a little wider than it looks to be, so the
+ * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
+ * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
+ * once a second (settings_poll) and applies at once: what is in the picture moves. ALT_OVERLAY_DROP is provisional
+ * too (user's request: 100 px). */
+enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_OVERLAY_DROP = 100 };
+static struct {
+    int right;   /* the bar is on the right (right-hand drive) */
+    int bar;     /* its width now (CarPlay's or Android Auto's) */
+    int alt;     /* decoder.altoverlay */
+} g_lay = {0, CP_NAVBAR_W, 0};
+
 /* a palette entry as OnSubPicturePalette reads it: Y, Cr, Cb (BT.601 video range), each colour channel truncated and
  * stored as a byte without clamping (outside 0-255 it wraps): the nearest entry that stays inside */
 static void sub_ycrcb(double r, double g, double b, uint8_t out[3])
@@ -1119,8 +1144,16 @@ static void panel_geometry(void)
     g_panel.page = car ? 2 : small && access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
     g_panel.w = g_panel.paged ? PANEL_PAGED_W : PANEL_W;
     g_panel.h = g_panel.paged ? PANEL_PAGED_H : PANEL_H;
-    g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", PANEL_X + PANEL_W - g_panel.w);
-    g_sub.y = (int)read_number(RT_DIR "/decoder.panely", PANEL_Y);
+    {   /* clear of the navigation bar (g_lay); decoder.panelx / decoder.panely win when they exist */
+        const int fw = g_opt.width, edge = fw - (PANEL_X + PANEL_W);   /* 21 px from the right edge, as always */
+        int x = g_lay.right ? edge : PANEL_X + PANEL_W - g_panel.w, y = PANEL_Y;
+        if (g_lay.alt) {
+            x = g_lay.right ? fw - g_lay.bar - g_panel.w : g_lay.bar;
+            y = PANEL_Y + ALT_OVERLAY_DROP;
+        }
+        g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
+        g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);
+    }
     corner_mask();
 }
 
@@ -1276,7 +1309,8 @@ static void box_take(void)
  * (photo of the car's screen, the user's, 2026-11-27: a dark translucent panel with a light top edge, a speaker, a
  * dark bar with a light outline and a cream fill with a bright end, below it the audio's name: "Entertainment"
  * (user 2026-11-27) where the photo had "Navigation"). 604 x 84, centred, its middle at 2/3 of the height. Sizes
- * measured on that photo (a camera picture of the screen, so to a pixel or two); the name in our font (DejaVu Sans
+ * measured on that photo (a camera picture of the screen, so to a pixel or two). Kept clear of the phone's navigation
+ * bar, or next to it with "Alternative overlay position" (vol_x, g_lay). The name in our font (DejaVu Sans
  * 22 px, made bold by drawing it twice, 1 px apart), at the bar's left edge as on the photo.
  * The level comes from /fs/ram3/nbt-aa-volume, one line "<number> <level> <maximum> <muted 0/1> <type>", written by
  * nbt_knob from the audio master's volume status (MOST 20/00 C08) on every step (the number counts up, so the same
@@ -1322,14 +1356,25 @@ static void vol_text(const char* t, int x, int top)
     }
 }
 
+/* centred, its middle at 2/3 of the height; clear of the navigation bar, or next to it (g_lay) */
 static int vol_x(void)
 {
-    return (g_sub.fw - VOL_W) / 2;
+    const int x = (g_sub.fw - VOL_W) / 2;
+    if (g_lay.alt)
+        return g_lay.right ? g_sub.fw - g_lay.bar - VOL_W : g_lay.bar;
+    if (!g_lay.right && x < g_lay.bar)
+        return g_lay.bar;
+    if (g_lay.right && x + VOL_W > g_sub.fw - g_lay.bar)
+        return g_sub.fw - g_lay.bar - VOL_W;
+    return x;
 }
 
 static int vol_y(void)
 {
-    return g_sub.fh * 2 / 3 - VOL_H / 2;
+    const int y = g_sub.fh * 2 / 3 - VOL_H / 2;
+    if (g_lay.alt)
+        return y + ALT_OVERLAY_DROP + VOL_H <= g_sub.fh ? y + ALT_OVERLAY_DROP : g_sub.fh - VOL_H;
+    return y;
 }
 
 /* squared distance of the point from the segment a-b */
@@ -1499,7 +1544,8 @@ static void vol_policy(long long now)
 }
 
 /* ---- the frame rate overlay (user 2026-11-27, "Show frame rate" in iDrive's Advanced settings) ----
- * decoder.showfps in the package: a small box in the top left corner with the pictures shown in the last second
+ * decoder.showfps in the package: a small box in the top corner away from the phone's navigation bar, or past it
+ * (fps_x, g_lay), with the pictures shown in the last second
  * (repeats of the last picture not counted), updated every second. Off: nothing is drawn or uploaded, only the flag is
  * looked at once a second (settings_poll). Same subpicture as the box (full width only): opaque black (user 2026-11-27: readable over any picture), the
  * volume popup's outline and text colours. */
@@ -1560,6 +1606,19 @@ static void fps_draw(int value)
         }
 }
 
+/* the frame rate box's place: the top corner, past the navigation bar on its side, or next to the bar (g_lay) */
+static int fps_x(void)
+{
+    if (g_lay.alt)
+        return g_lay.right ? g_sub.fw - g_lay.bar - FPS_W : g_lay.bar;
+    return g_lay.right ? FPS_X : g_lay.bar + FPS_X;
+}
+
+static int fps_y(void)
+{
+    return g_lay.alt ? FPS_Y + ALT_OVERLAY_DROP : FPS_Y;
+}
+
 /* once a second: the frame rate into the overlay while it is on and the window is shown */
 static void fps_policy(long long now)
 {
@@ -1573,7 +1632,7 @@ static void fps_policy(long long now)
     const int want = g_fps.on && g_win.shown == 1 && value >= 0;
     if (!want) {
         if (g_sub.fps_in) {
-            sub_put(FPS_X, FPS_Y, FPS_W, FPS_H, 0);
+            sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
             g_sub.fps_in = 0;
             g_fps.value = -1;
         }
@@ -1582,15 +1641,79 @@ static void fps_policy(long long now)
     if (g_sub.fps_in && value == g_fps.value)
         return;
     fps_draw(value);
-    sub_put(FPS_X, FPS_Y, FPS_W, FPS_H, g_fps_px);
+    sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
     g_sub.fps_in = 1;
     g_fps.value = value;
 }
 
+/* the first word of a small file: "left" / "right" -> 0 / 1; -1 neither or no file */
+static int side_of(const char* path)
+{
+    char b[16] = "";
+    const int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, b, sizeof(b) - 1);
+        b[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    return !strncmp(b, "right", 5) ? 1 : !strncmp(b, "left", 4) ? 0 : -1;
+}
+
+/* once a second (settings_poll): the overlays' layout (g_lay) from the driving side, the phone (CarPlay / Android Auto)
+ * and "Alternative overlay position"; on a change, what is in the picture moves at once */
+static void layout_poll(void)
+{
+    static int carplay = 1;   /* the last phone known: until one is, CarPlay's width (the wider) */
+    char text[200] = "";
+    const int fd = open(STATE_FILE, O_RDONLY);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, text, sizeof(text) - 1);
+        text[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    if (strstr(text, "kind=carplay"))
+        carplay = 1;
+    else if (strstr(text, "kind=android"))
+        carplay = 0;
+    const int side = side_of("/fs/ram3/nbt-aa-drive-side");
+    const int right = side == 1;
+    const long wanted = carplay ? read_number(RT_DIR "/decoder.cpbar", CP_NAVBAR_W)
+                                : read_number(RT_DIR "/decoder.aabar", AA_NAVBAR_W);
+    const int bar = wanted < 0 ? 0 : wanted > g_sub.fw / 2 ? g_sub.fw / 2 : (int)wanted;
+    const int alt = access(RT_DIR "/decoder.altoverlay", F_OK) == 0;
+    if (right == g_lay.right && bar == g_lay.bar && alt == g_lay.alt)
+        return;
+    /* out of the picture at the old places, back in at the new ones */
+    const int vol_in = g_sub.vol_in && !g_vol.fade, fps_in = g_sub.fps_in;
+    if (g_sub.vol_in) {
+        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+        g_sub.vol_in = 0;
+        g_vol.fade = 0;
+    }
+    if (fps_in)
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
+    box_take();
+    g_lay.right = right;
+    g_lay.bar = bar;
+    g_lay.alt = alt;
+    panel_geometry();
+    g_sub.dirty = 1;   /* the box back at its new place (panel_policy) */
+    if (vol_in) {
+        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_px);
+        g_sub.vol_in = 1;
+    }
+    if (fps_in)
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    say("overlays: %s's navigation bar on the %s, %d px; %s position (box at %d,%d, volume at %d,%d, frame rate at "
+        "%d,%d)", carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
+        alt ? "alternative" : "default", g_sub.x, g_sub.y, vol_x(), vol_y(), fps_x(), fps_y());
+}
+
 /* once a second: the settings iDrive's menu changes while we run (aa_entry_plugin): the box's size, the volume popup,
- * the frame rate overlay; a few access() / one small read, nothing else */
+ * the frame rate overlay, the overlays' places; a few access() / small reads, nothing else */
 static void settings_poll(long long now)
 {
+    layout_poll();
     char size[16] = "";
     panel_read(RT_DIR "/decoder.panelsize", size, sizeof(size));
     if (strcmp(size, g_panel_size) != 0) {

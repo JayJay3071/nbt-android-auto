@@ -43,6 +43,55 @@ them. Until it is known, native_service takes the side from `NBT_DRIVE_SIDE`, th
 **Send back:** the output of steps 1 to 4, and whether the car is left- or right-hand drive. If step 3 or 4 names a
 file, its name is the lead to follow (then a MOST trace or that file's contents will be asked for).
 
+## cp-navbar-width
+
+**Unknown:** how wide CarPlay's dock is in our 1280x480 picture. nbt_decoder keeps its overlays clear of it, or puts
+them right next to it with "Alternative overlay position" (`nbt_decoder.c`, `CP_NAVBAR_W`, provisional 140 px, a little
+wider than it looks so that nothing covers it). `decoder.cpbar` in the package overrides it at once (read every second).
+
+**In the car** (CarPlay on screen, parked):
+
+1. iDrive: Settings > Advanced: tick "Show frame rate" and "Alternative overlay position". The frame rate box now sits
+   at the dock's edge (140 px from the driver's side).
+2. Try a width, e.g. 120 (the box moves within a second):
+```
+%CAR% "echo 120 > /var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.cpbar"
+```
+3. Repeat step 2 with other numbers until the box's edge just touches the dock's edge without covering it. Then the
+   log line with the places:
+```
+%CAR% "grep overlays: /fs/ram3/nbt-aa-native/nbt_decoder-*.log"
+```
+4. Back to the built-in value:
+```
+%CAR% "rm /var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.cpbar"
+```
+
+**Send back:** the number from step 3 (and whether the dock looked the same on the home screen, in Maps and in Music),
+or a photo of the screen with the box at a known width.
+
+## aa-navbar-width
+
+**Unknown:** the same for Android Auto's rail (`AA_NAVBAR_W`, provisional 110 px); `decoder.aabar` overrides it.
+
+**In the car** (Android Auto on screen, parked):
+
+1. iDrive: Settings > Advanced: tick "Show frame rate" and "Alternative overlay position".
+2. Try a width, e.g. 90:
+```
+%CAR% "echo 90 > /var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.aabar"
+```
+3. Repeat step 2 until the box just clears the rail; then:
+```
+%CAR% "grep overlays: /fs/ram3/nbt-aa-native/nbt_decoder-*.log"
+```
+4. Back to the built-in value:
+```
+%CAR% "rm /var/opt/hmi/data/rw/NbtAndroidAutoRT/decoder.aabar"
+```
+
+**Send back:** the number from step 3 (full screen display; it may differ in split screen, where there are no overlays).
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

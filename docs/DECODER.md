@@ -22,7 +22,9 @@ Used whenever `nbt_decoder` is installed, at 60 fps; no file is needed. Optional
 | `decoder.stale` | Milliseconds without a new picture before the window is hidden (default 5000, `0` = never) |
 | `decoder.800` | Full screen: the old 800x480 picture stretched to 1280x480. Default (without it): sharp, the phone draws 1280x720 with its interface in the top 480 rows, shown 1:1 (`--rows 480`); 2.4x the pixels to decode on the CPU |
 | `decoder.sw` | Software decoding (FFmpeg on the CPU) instead of the car's own H.264 decoder (`--hw`, see below; the default since 2026-11-27). "Use software decoder *" in iDrive's Advanced settings; applies after a reboot. (`decoder.hw` is no longer read) |
-| `decoder.panelx`, `decoder.panely` | The box's position in Android Auto's window (default: right edge at 1259, y 96) |
+| `decoder.panelx`, `decoder.panely` | The box's position in Android Auto's window (default: right edge at 1259, y 96; see [Overlay placement](#overlay-placement)) |
+| `decoder.altoverlay` | "Alternative overlay position" in Advanced: the overlays next to the phone's navigation bar, 100 px lower (read every second, see [Overlay placement](#overlay-placement)) |
+| `decoder.cpbar`, `decoder.aabar` | Pixels: the width of CarPlay's dock / Android Auto's rail, in place of the provisional 140 / 110 while they are measured ([CAR_INPUTS.md](CAR_INPUTS.md#cp-navbar-width)) |
 | `decoder.fuelscale` | Microlitres of fuel per count of CDS `engine.consumption`, x1000 (default 1000), for the box's instantaneous consumption |
 | `decoder.panelbg` | The box's background as hex RRGGBBAA (default 000000B4, translucent black; FF = opaque). Text and icons are white on a dark background and black on a light one; the 1 px outline is derived from it (lighter on dark, darker on light). Grey is exact; with a coloured one red and blue may come out swapped (not traced) |
 | `decoder.panelflip` | The box's bitmap: 1 rows reversed, 2 columns reversed, 3 both (default 0) |
@@ -277,11 +279,32 @@ A box at x 875, y 96, 384x167 with a "Trip computer" title line (20 px from the 
   session starts on page 1; a page change is drawn and uploaded at once (not waiting for the once-a-second update).
   Trip only / Car only: one page, no dots.
 
+## Overlay placement
+
+Everything nbt_decoder draws over the picture (the trip computer box, the volume popup, the frame rate box) stays clear
+of the phone's navigation bar: CarPlay's dock and Android Auto's rail, which run down the driver's side
+(`/fs/ram3/nbt-aa-drive-side`, written by native_service; see [CAR_INPUTS.md](CAR_INPUTS.md#drive-side-source)).
+2026-12-03, not car-tested.
+
+| | Default | "Alternative overlay position" (`decoder.altoverlay`, off by default) |
+|---|---|---|
+| Volume popup | centred as before; pushed past the bar only if it would reach it | at the edge of the picture next to the bar, 100 px lower |
+| Trip computer box | the edge away from the bar (right edge as before; left edge, 21 px in, with the bar on the right) | next to the bar, at y 196 |
+| Frame rate box | the top corner, past the bar's width when the bar is on that side (x 12 + the bar's width with a left bar) | next to the bar, at y 112 |
+
+"Next to the bar" is the left edge of the usable picture with the bar on the left (left-hand drive) and its right edge
+with the bar on the right. The bar's width differs: CarPlay 140 px, Android Auto 110 px, both provisional (a little
+wider than they look, so the overlays rather keep away too far; `CAR-INPUT(cp-navbar-width)` /
+`CAR-INPUT(aa-navbar-width)`), with `decoder.cpbar` / `decoder.aabar` as overrides while they are measured. The phone
+comes from `kind=` in `/fs/ram3/nbt-aa-state` (CarPlay's width until one is known). The 100 px drop is provisional too.
+All of it is read once a second and applies at once: what is in the picture moves (log line `overlays:`).
+`decoder.panelx` / `decoder.panely` still place the box exactly.
+
 ## Volume popup
 
 iDrive's own volume popup is behind Android Auto's / CarPlay's picture, so the decoder draws one into the picture, in
 the same subpicture as the trip box: the stock look (a photo of the car's screen, 2026-11-27), 604x84, centred, its
-middle at 2/3 of the height. A dark translucent panel (corners and outline as the trip box's), the speaker (crossed out when muted), a
+middle at 2/3 of the height (clear of the phone's navigation bar, or next to it: [Overlay placement](#overlay-placement)). A dark translucent panel (corners and outline as the trip box's), the speaker (crossed out when muted), a
 dark bar with a light outline and a cream fill with a bright end, and below it "Entertainment" (bold DejaVu Sans) where
 the stock popup names the audio.
 

@@ -27,6 +27,9 @@
       <raAction id="725"/>
       <!-- "Restore audio source" (Advanced, 2026-11-29): on by default, flag restore-source-off when unticked, used by nbt_knob -->
       <raAction id="733"/>
+      <!-- "Alternative overlay position" (Advanced, 2026-12-03): off by default, flag decoder.altoverlay, used by
+           nbt_decoder (its overlays next to the phone's navigation bar, 100 px lower) -->
+      <raAction id="735"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens page 10 as if the driver had chosen the entry, through actionEvent 785. With the
@@ -70,6 +73,7 @@
       <textIdModel id="85" textId="24" preinst="false"/>
       <raBoolModel id="789"/>
       <raBoolModel id="786"/>
+      <raBoolModel id="787"/>
       <raBoolModel id="790"/>
       <raBoolModel id="791"/>
       <raBoolModel id="792"/>
@@ -624,6 +628,8 @@
           <checkbox id="833" action="723" model="798" text="Show frame rate"/>
           <checkbox id="834" action="724" model="799" text="Display volume changes"/>
           <checkbox id="824" action="714" model="795" text="Use large info overlay"/>
+          <!-- nbt_decoder's overlays (volume, trip box, frame rate) next to the phone's navigation bar, 100 px lower -->
+          <checkbox id="837" action="735" model="787" text="Alternative overlay position"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
           <checkbox id="836" action="733" model="786" text="Restore audio source"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
