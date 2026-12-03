@@ -123,7 +123,9 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //       connection; CarPlay only), [ ] Maintain Bluetooth * (maintain-bt-on; unticked by default since 2026-12-03, user:
 //       the CarPlay-only call mode and no natp shim, from the next boot; boot.sh), [ ] TEL to CarPlay when BT off
 //       (tel-to-carplay: in that mode the controller's TEL key opens CarPlay's Phone app; nbt_knob at each press),
-//       [ ] CALL to CarPlay when BT off (call-to-carplay: the same for the steering wheel's PHONE key without a call), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
+//       [ ] Favourites before Recent calls (favourites-first: in that mode the steering wheel's PHONE key shows the
+//       iPhone's favourites first in the cluster, nbt_knob at each press; until 2026-12-03 "CALL to CarPlay when BT
+//       off", call-to-carplay), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
 //       so iDrive's behaviour on our pages can be watched; 2026-11-28), Reboot (pages 33 / 34)
 //     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (BACK)
 // Checkboxes are raActions (PluginApp::addHandler(action, delegate)): the plugin flips the flag file and sets the
@@ -136,14 +138,16 @@ const unsigned kUseModel=750, kListenButton=803, kListenButton2=828, kPropEnable
 // panel, titled by model 759, with only Settings (829 -> page 40). Car 2026-11-28: a focus event to page 40 on OPTION
 // was ignored, iDrive's OPTION took the focus.
 enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps, kFlagNoVolume,
-            kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagCallCp, kFlags };
+            kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst, kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
-                                     "tel-to-carplay","call-to-carplay"};
+                                     "tel-to-carplay","favourites-first"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
-// 2026-12-03, when it was on by default)
-const char* const kOldFlags[]={"anamorph","center800","classic","decoder.hw","start-at-boot.off","nav-off","maintain-bt-off"};
+// 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
+// decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob)
+const char* const kOldFlags[]={"anamorph","center800","classic","decoder.hw","start-at-boot.off","nav-off","maintain-bt-off",
+                               "call-to-carplay","decoder.panelpage2"};
 void pkgPath(const char* name,char* out,size_t size) { snprintf(out,size,"%s%s",kPkgDir,name); }
 bool flagSet(Flag f) {
     char path[128];pkgPath(kFlagFile[f],path,sizeof(path));
@@ -169,7 +173,7 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {722,797,kFlag30,true},{723,798,kFlagFps,true},{724,799,kFlagNoVolume,false},
                     {725,789,kFlagDebug,true},{733,786,kFlagRestoreSource,false},{735,787,kFlagAltOverlay,true},
                     {736,788,kFlagRounded,true},{737,780,kFlagBtOn,true},{738,781,kFlagTelCp,true},
-                    {739,782,kFlagCallCp,true}};
+                    {739,782,kFlagFavFirst,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
@@ -406,9 +410,9 @@ const long long kCallMenuAfterMs=2500;
 // focus: MENU, then the show request, as for the call screens.
 const char* const kPhoneBack="/fs/ram3/nbt-aa-phone-back";
 long long g_phoneBackAtMs=0;
-// TEL on the controller ("TEL to CarPlay when BT off"), or PHONE without a call ("CALL to CarPlay when BT off"), in the
-// CarPlay-only call mode: nbt_carplay asks the iPhone for its Phone app, and iDrive jumps to its Telephone menu (the key
-// cannot be blocked). CarPlay hidden ("3" from nbt_knob): CarPlay to the front after the jump (MENU, then the show
+// TEL on the controller ("TEL to CarPlay when BT off") in the CarPlay-only call mode: nbt_carplay asks the iPhone for
+// its Phone app, and iDrive jumps to its Telephone menu (the key cannot be blocked). PHONE without a call there (the
+// cluster's phone list, nbt_knob 2026-12-03): "5" with CarPlay in front, iDrive's jump taken off the same way. CarPlay hidden ("3" from nbt_knob): CarPlay to the front after the jump (MENU, then the show
 // request, as for "1"). CarPlay in front ("5"): BACK as soon as our page loses the focus (iDrive's history goes
 // straight back to CarPlay); not back 1.5 s later: MENU and the show request. Given up 3.5 s after the press.
 long long g_phoneJumpFromMs=0,g_phoneJumpVerifyAtMs=0;
@@ -939,7 +943,7 @@ void TargetPoll::run() {
                     g_cs.phoneMs=now;e->showUntilMs=0;
                     plog("call screen: PHONE pressed (iDrive jumps to its Telephone menu / Bluetooth page)",0);
                 }
-                else if(pb[0]=='5'){g_phoneJumpFromMs=now;g_phoneJumpDone=false;plog("TEL / phone button, CarPlay in front: CarPlay's Phone app, BACK after iDrive's jump",0);}
+                else if(pb[0]=='5'){g_phoneJumpFromMs=now;g_phoneJumpDone=false;plog("TEL / phone button, CarPlay in front: BACK after iDrive's jump",0);}
                 else if(pb[0]=='3'){g_phoneBackAtMs=now+1200;plog("TEL / phone button: CarPlay's Phone app, CarPlay to the front in 1.2 s",0);}
                 else{g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
             }

@@ -39,8 +39,9 @@
       <!-- "TEL to CarPlay when BT off" (Advanced, 2026-12-03): off by default, flag tel-to-carplay, read by nbt_knob at
            each TEL press (Maintain Bluetooth off: the controller's TEL key opens CarPlay's Phone app) -->
       <raAction id="738"/>
-      <!-- "CALL to CarPlay when BT off" (Advanced, 2026-12-03): off by default, flag call-to-carplay, read by nbt_knob at
-           each press (Maintain Bluetooth off: the steering wheel's PHONE key without a call opens CarPlay's Phone app) -->
+      <!-- "Favourites before Recent calls" (Advanced, 2026-12-03; "CALL to CarPlay when BT off" before): off by default,
+           flag favourites-first, read by nbt_knob at each press (Maintain Bluetooth off: the steering wheel's PHONE key
+           shows the iPhone's favourites first in the cluster, else its recent calls) -->
       <raAction id="739"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
@@ -652,8 +653,8 @@
           <checkbox id="839" action="737" model="780" text="Maintain Bluetooth *"/>
           <!-- Maintain Bluetooth unticked: the controller's TEL key opens CarPlay's Phone app instead of iDrive's Telephone menu -->
           <checkbox id="840" action="738" model="781" text="TEL to CarPlay when BT off"/>
-          <!-- the same for the steering wheel's PHONE key without a call -->
-          <checkbox id="845" action="739" model="782" text="CALL to CarPlay when BT off"/>
+          <!-- Maintain Bluetooth unticked: the steering wheel's PHONE key shows the iPhone's favourites first in the cluster -->
+          <checkbox id="845" action="739" model="782" text="Favourites before Recent calls"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
           <checkbox id="836" action="733" model="786" text="Restore audio source"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->

@@ -539,7 +539,7 @@ enum { PANEL_X = 875, PANEL_Y = 96, PANEL_W = 384, PANEL_H = 2 * 8 + 4 * PANEL_L
 /* small box (user 2026-11-23): "Widget size" in iDrive's Android Auto page, decoder.panelsize in RT_DIR (read when
  * the session starts): "full" = the full box; none (the default) or "small" = a third narrower (256 px, the right edge where the full box's
  * is, so x 1003), two pages of a title and four lines ("Trip": start, duration, distance, average consumption, average
- * speed; "Car": range, tank, instantaneous consumption, temperatures, battery), as tall as the full box,
+ * speed; "Vehicle", "Car" until 2026-12-03: range, tank, instantaneous consumption, temperatures, battery), as tall as the full box,
  * page 2 while /fs/ram3/nbt-aa-panel-page2 exists (long NAV in nbt_knob cycled them until 2026-11-28); "trip" / "car" =
  * the same box with only that page. At the end of the title: the short-term average speed while it runs,
  * else (two pages only) two dots for the page (as Android Auto shows pages: top right, same size, the current one
@@ -730,10 +730,25 @@ static void panel_compose(void)
                     snprintf(avg, sizeof(avg), I_GAUGE "%.1f km/h", km / secs * 3600.0);
                 else
                     strcpy(avg, I_GAUGE "-- km/h");
-            } else
+                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03) */
+                    char now_txt[24];
+                    FILE* nf;
+                    if (secs >= 1)
+                        snprintf(now_txt, sizeof(now_txt), "%.1f\n", km / secs * 3600.0);
+                    else
+                        strcpy(now_txt, "--\n");
+                    if ((nf = fopen("/fs/ram3/nbt-aa-avgspeed-now", "w")) != NULL) {
+                        fputs(now_txt, nf);
+                        fclose(nf);
+                    }
+                }
+            } else {
+                if (started[0])
+                    unlink("/fs/ram3/nbt-aa-avgspeed-now");
                 started[0] = 0;
+            }
         }
-        const char* const title = !paged ? "Trip computer" : g_panel.page == 2 ? "Car" : "Trip";
+        const char* const title = !paged ? "Trip computer" : g_panel.page == 2 ? "Vehicle" : "Trip";
         panel_text_at(title, R, PANEL_PAD_Y, 0);
         if (avg[0])
             panel_text_at(avg, L, PANEL_PAD_Y, 2);
@@ -2397,7 +2412,14 @@ static int run(void)
         /* the trip computer box at the start of a session (user 2026-11-23): shown only with "Show info overlay" in
          * iDrive's Settings (panel-at-start in the package, default off); ticking it also shows / hides it at once */
         if (!g_opt.bench) {
-            unlink(PANEL_PAGE2_FILE);   /* the paged box starts on its first page */
+            /* the paged box starts on its first page, on its second with decoder.panelpage2 (the cluster's overlay menu
+             * keeps "Vehicle" so, nbt_knob 2026-12-03) */
+            if (access(RT_DIR "/decoder.panelpage2", F_OK) == 0) {
+                const int p2 = open(PANEL_PAGE2_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (p2 >= 0)
+                    close(p2);
+            } else
+                unlink(PANEL_PAGE2_FILE);
             if (access(RT_DIR "/panel-at-start", F_OK) == 0)
                 unlink(PANEL_OFF_FILE);
             else {
