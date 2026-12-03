@@ -155,9 +155,11 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
 - The call plan (`cp_callplan.c`, pure logic, host test `test_callplan_host.c`): from the iPhone's call state and its
   telephony stream, when the ring and the call paths go up and down. Phases idle, ring prep, ringing, answered, up
   prep, active. Ringing (incoming): our microphone and its scenario released first (at most 1.5 s), CarPlay on screen,
-  then the ring path; connecting / active: the ring stops at once; the telephony stream: the call path (after the
-  microphone, at most 1.5 s). "Disconnected" alone does not end a call whose stream is open (a second call keeps it):
-  the stream's end does, or 15 s after "disconnected"; answered without a stream for 5 s: back to idle. A second call's
+  then the ring path; connecting / active: the ring stops and the call path comes up at once, ahead of the iPhone's
+  telephony stream (car 2026-12-03: it opens ~0.85 s after the answer; waiting for it made the caller audible 2-3 s
+  after the answer); a call dialled out: the call path with its stream (after the microphone, at most 1.5 s).
+  "Disconnected" alone does not end a call whose stream is open (a second call keeps it): the stream's end does, or
+  15 s after "disconnected"; answered and no stream for 5 s (taken on the handset), or hung up before it: down. A second call's
   ringing and end leave the first alone; when it becomes the call, the paths stay. A path that fails goes down and is
   not tried again until the call is over; its sound then plays in the media mix as before (never silent). A telephone
   connection of someone else: everything down, nothing up while it lasts. Not car-tested.
