@@ -1009,16 +1009,16 @@ static struct {
  *     top corner, past the bar's width when the bar is on its side
  *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): the trip box only
  *     (car 2026-12-03: the user wants the volume popup and the frame rate box where they are by default). It goes
- *     next to the bar, ALT_TRIP_INTO_BAR px into the bar's assumed width (the user placed it there in the car, 70 px
- *     left of the bar's edge with CarPlay's 140: the dock looks narrower than assumed) and ALT_TRIP_DROP px below its
- *     default height; mirrored with the bar on the right
+ *     next to the bar, ALT_TRIP_INTO_BAR px into the bar's assumed width (the user's place, seen in the car: 28 px
+ *     left of the bar's edge with CarPlay's 140) and ALT_TRIP_DROP px below its default height; mirrored with the
+ *     bar on the right
  * decoder.panelx / decoder.panely still place the trip box exactly when they exist. The bar's width differs:
  * CAR-INPUT(cp-navbar-width) / CAR-INPUT(aa-navbar-width): provisional, a little wider than it looks to be, so the
  * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
  * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
  * once a second (settings_poll) and applies at once: what is in the picture moves. The alternative place is the user's
- * (2026-12-03: first 100 px lower at the bar's edge, then 30 px lower and 70 px further left, seen in the car). */
-enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 130, ALT_TRIP_INTO_BAR = 70 };
+ * (2026-12-03, from the car: 100 px lower at the bar's edge, then 28 px lower and 28 px further left). */
+enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 128, ALT_TRIP_INTO_BAR = 28 };
 static struct {
     int right;   /* the bar is on the right (right-hand drive) */
     int bar;     /* its width now (CarPlay's or Android Auto's) */

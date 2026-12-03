@@ -289,7 +289,7 @@ of the phone's navigation bar: CarPlay's dock and Android Auto's rail, which run
 | | Default | "Alternative overlay position" (`decoder.altoverlay`, off by default) |
 |---|---|---|
 | Volume popup | centred as before; pushed past the bar only if it would reach it | as by default |
-| Trip computer box | the edge away from the bar (right edge as before; left edge, 21 px in, with the bar on the right) | next to the bar, 70 px into its assumed width (x 70 with CarPlay's 140 and a left bar), at y 226 |
+| Trip computer box | the edge away from the bar (right edge as before; left edge, 21 px in, with the bar on the right) | next to the bar, 28 px into its assumed width (x 112 with CarPlay's 140 and a left bar), at y 224 |
 | Frame rate box | the top corner, past the bar's width when the bar is on that side (x 12 + the bar's width with a left bar) | as by default |
 
 "Next to the bar" is the left edge of the usable picture with the bar on the left (left-hand drive) and its right edge
@@ -297,8 +297,8 @@ with the bar on the right. The bar's width differs: CarPlay 140 px, Android Auto
 wider than they look, so the overlays rather keep away too far; `CAR-INPUT(cp-navbar-width)` /
 `CAR-INPUT(aa-navbar-width)`), with `decoder.cpbar` / `decoder.aabar` as overrides while they are measured. The phone
 comes from `kind=` in `/fs/ram3/nbt-aa-state` (CarPlay's width until one is known). The trip box's alternative place is
-the one the user chose in the car (2026-12-03: 30 px lower and 70 px further left than the first try), so the dock is
-probably narrower than the 140 px assumed.
+the one the user chose in the car (2026-12-03: 28 px lower and 28 px further left than the first try at the bar's
+edge).
 All of it is read once a second and applies at once: what is in the picture moves (log line `overlays:`).
 `decoder.panelx` / `decoder.panely` still place the box exactly.
 
