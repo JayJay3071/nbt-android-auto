@@ -748,17 +748,29 @@ void btAudioIfNeeded(nbt::most::Client& most) {
 // them out noise reduced (no echo cancelling) on /output_mono_MIC_Prepro, 44.1 kHz mono. Through the official
 // interface, nothing replaced. nbt_carplay writes kSiriMicWant while Siri's microphone (not a call's) is open; we add
 // the scenario and write kSiriMicOk when handsfreed accepts it; nbt_carplay then captures MIC_Prepro instead of the
-// raw microphones. Never while a BMW call or telematics connection is in 100E's table (090, 093, 160, 048, 065): the
-// capture bus serves one reader, natp's call would lose its microphone; one appearing removes it at once.
+// raw microphones. Never while a telephone connection is in 100E's table: the capture bus serves one reader, natp's
+// call would lose its microphone, and the scenario also writes input_stereo_4 channel 2, which the car's own ring
+// player needs; one appearing removes it at once. The list (2026-12-03, from the knowledge base shared with us, their
+// car tables; before: 090, 093, 160, 048, 065): Bluetooth ring 093 / second phone 163, Bluetooth call 090 / 160,
+// eCall 015, telematics 048 / 065, A4A / voice interaction 1e0 / 1e6 / 1ec. Also never while the iPhone reports a call
+// (kPhoneCall: from ringing / dialling on), and removed as soon as it does, before 093 / 090 appear. Not car-tested.
 // NBT_SIRI_PREPRO=0 off.
 const char* const kSiriMicWant = "/fs/ram3/nbt-cp-siri-mic-want";
 const char* const kSiriMicOk = "/fs/ram3/nbt-cp-siri-mic-ok";
 const char* const kSiriScenario = "AmxServerRecognition";
 bool g_siriPrepro = true;
-volatile bool g_bmwMicBusy = false;   // MOST thread writes: a BMW call / telematics connection in the table
-bool isBmwMicConnection(unsigned id) {
-    return id == 0x090 || id == 0x093 || id == 0x160 || id == 0x048 || id == 0x065;
+volatile bool g_bmwMicBusy = false;   // MOST thread writes: a telephone connection in the table
+bool isBmwMicConnection(unsigned id) {   // a telephone, eCall, telematics or voice interaction connection
+    switch (id) {
+    case 0x093: case 0x163: case 0x090: case 0x160: case 0x015: case 0x048: case 0x065: case 0x1e0: case 0x1e6:
+    case 0x1ec:
+        return true;
+    default:
+        return false;
+    }
 }
+// The iPhone's call state (nbt_carplay from iAP2: from ringing / dialling to the end, over CarPlay or Bluetooth).
+const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
 nbt::DsiClient g_hf;
 pthread_mutex_t g_hfMx = PTHREAD_MUTEX_INITIALIZER;
 volatile int g_hfAdd = -2;            // the add's answer: -2 none asked, -1 waiting, else handsfreed's result
@@ -797,10 +809,15 @@ void hfRemove(const char* why) {
 // main thread, every loop
 void siriMicIfNeeded() {
     if (!g_siriPrepro) return;
-    const bool want = access(kSiriMicWant, F_OK) == 0, busy = g_bmwMicBusy;
+    const bool want = access(kSiriMicWant, F_OK) == 0, conn = g_bmwMicBusy, call = access(kPhoneCall, F_OK) == 0;
+    const bool busy = conn || call;
     const long long now = nowMs();
     if (g_hfActive) {
-        if (busy) { hfRemove("a BMW call / telematics connection"); g_hfNextMs = now + 2000; return; }
+        if (busy) {
+            hfRemove(conn ? "a telephone connection in the table" : "the iPhone reports a call");
+            g_hfNextMs = now + 2000;
+            return;
+        }
         if (!want) { hfRemove("Siri's microphone closed"); return; }
         const int r = g_hfAdd;
         if (r == -1 && now - g_hfSentMs > 2000) {
@@ -956,8 +973,6 @@ void callState(int call, bool other) {
     pthread_mutex_unlock(&g_voiceMx);
 }
 
-// The iPhone's call state (nbt_carplay from iAP2: from ringing / dialling to the end, over CarPlay or Bluetooth).
-const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
 
 // --- the car's telephone: is a phone connected to it? (2026-12-01) ---
 // User 2026-12-01: "no 093 / 090 yet" was no test for "only over CarPlay": a call made from CarPlay by an iPhone that is

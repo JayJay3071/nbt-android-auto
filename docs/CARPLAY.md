@@ -100,8 +100,12 @@ reduced (no echo cancelling) on `/output_mono_MIC_Prepro` (44.1 kHz mono) when h
 request 3 add / 4 remove). When Siri's microphone opens, cp_mic.c writes `/fs/ram3/nbt-cp-siri-mic-want`; nbt_knob adds
 the scenario and writes `/fs/ram3/nbt-cp-siri-mic-ok` once handsfreed accepts it; cp_mic.c, waiting up to 0.8 s before
 opening anything (one reader per bus), then captures `MIC_Prepro` (`NBT_MIC_PREPRO_GAIN`, default 1), the raw
-microphones otherwise. Never while a BMW call or telematics connection (090, 093, 160, 048, 065) is in 100E's table:
-one appearing removes the scenario at once and cp_mic.c goes back to the raw microphones. Refused or unanswered: the
+microphones otherwise. Never while a telephone connection is in 100E's table: Bluetooth ring 093 / second phone 163,
+Bluetooth call 090 / 160, eCall 015, telematics 048 / 065, A4A / voice interaction 1e0 / 1e6 / 1ec (2026-12-03, the list
+from the knowledge base shared with us; before only 090, 093, 160, 048, 065), nor while the iPhone reports a call
+(`/fs/ram3/nbt-aa-phonecall`, from ringing / dialling on): the scenario also writes `input_stereo_4` channel 2, which the
+car's own ring player needs. One appearing removes the scenario at once (also the iPhone's call, before 093 / 090 come)
+and cp_mic.c goes back to the raw microphones. Refused or unanswered: the
 raw microphones, asked again after 60 s. `NBT_SIRI_PREPRO=0` (nbt_knob) / `NBT_MIC_PREPRO=0` (nbt_carplay) off. Log
 lines `[Siri]` in knob.log, `mic: Siri:` in the CarPlay log.
 
