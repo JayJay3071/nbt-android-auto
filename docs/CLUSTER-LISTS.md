@@ -21,11 +21,12 @@ The phone's signal bars come from the iPhone's signal strength. With CarPlay in 
 Telephone menu on PHONE is taken off again (BACK, as for the TEL option). "CALL to CarPlay when BT off" is gone; its
 checkbox is "Favourites before Recent calls" now (`favourites-first`).
 
-**Track.** CarPlay, with the audio source ours:
+**Track.** CarPlay, with the audio source ours (changed after the first car test, 2026-12-03):
 
-- a push shows the playing title between previous (top) and next (bottom), with the focus on the title;
-- a turn skips at once, as before, and shows the list with the focus on that arrow;
-- in the list a push acts on the focused row: previous, play / pause, next.
+- a push shows the playing title between next (top) and previous (bottom), with the focus on the title;
+- in the list, turns move the focus and a push acts on it: next, play / pause, previous;
+- it closes 10 s after the last action (a track change can take a while over the network);
+- with no list open a turn skips at once: up next, down previous (the other way round until 2026-12-03).
 
 The title follows CarPlay's now playing. Android Auto: turn and push are the media keys as before (there is no title
 from Android Auto here), and the push acts at once again (no double push).
@@ -40,7 +41,11 @@ from Android Auto here), and the push acts at once again (no double push).
 
 A long push again closes it. The overlay's second page is called "Vehicle" now (was "Car").
 
-**Every list** closes 5 s after the last action (except the call screens, see above).
+**Every list** closes 5 s after the last action (the track list 10 s, the call screens see above).
+
+The phone list opens on PHONE's release, as the HMI's own does: opened on the press (first car test) it came before
+the HMI's "Connect telephone" and lost. It is sent again 250 ms later, and 3.4 s later as long as the HMI's
+notifications have not come (nbt_knob asks for them every 10 s until the HMI answers).
 
 ## Known limits
 
@@ -77,7 +82,7 @@ The formats seen in the traces (2026-12-03):
 | Incoming | 09 | 01 / level | 04 02 02 | as above, Accept / Reject selectable |
 | Call ended | 09 | 01 / level | 04 01 02 | 02, 01/01 |
 | Station list | 01 | 00 / 0 | 03 01 03 | 01, 00/01; the station playing marked in C03 |
-| Track skip | 03 | 00 / 0 | 04 04 03 | 03 00/02 symbol 01, 02 00/01 title, 03 00/01 symbol 02 |
+| Track skip | 03 | 00 / 0 | 04 04 03 | 03 00/02 symbol 01 (drawn as next), 02 00/01 title, 03 00/01 symbol 02 (previous) |
 | Closed | 00 | 00 / level | 00 00 00 | none |
 
 e5 02 / 03 picks the symbol top left (telephone / entertainment). The steering wheel: FBlock 15 instance 02, C30
