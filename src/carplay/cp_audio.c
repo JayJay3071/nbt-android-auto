@@ -382,8 +382,8 @@ static void* stream_thread(void* arg)
             s->started = 1;
             s->first_sample = get32(p + 4);
             s->origin_ms = ms_now();
-            say("audio %d (%s): first packet, %s %u Hz %u channel(s), %u bytes", s->type, s->audio_type,
-                codec_name(s->codec), s->rate, s->channels, m);
+            say("audio %d (%s): first packet, %s %u Hz %u channel(s), %u bytes, RTP payload type %u", s->type,
+                s->audio_type, codec_name(s->codec), s->rate, s->channels, m, p[1] & 0x7fu);
         }
         if (s->dec) {   /* AAC-LC / Opus: s->rate and s->channels become the decoder's output */
             const int k = decoder_run(s->dec, pcm, m, dec, 5760);

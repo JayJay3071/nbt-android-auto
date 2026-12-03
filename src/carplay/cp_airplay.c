@@ -38,6 +38,10 @@
 #define IAP_STREAM_UUID "E9459FD0-BCAD-4C45-820F-1E72447EF2F2"
 #define FEATURES 0x615653aee2ULL
 #define PLIST "application/x-apple-binary-plist"
+/* The RTP payload type of our microphone packets: 100, as sent since the first CarPlay calls (car-tested). Nothing in
+ * the SETUP names one; cp_mic.c now uses the value it is given instead of its own constant (2026-12-03, as the GPL fork
+ * of this code). The iPhone's own packets on stream 100 log theirs (cp_audio.c "first packet"), to compare. */
+#define MIC_PAYLOAD_TYPE 100
 
 /* ---- our identity (persistent: state file airplay-identity) and the iPhones paired with us (airplay-pairings) ---- */
 
@@ -1712,8 +1716,8 @@ static void* session_thread(void* arg)
                 break;
             if (s->mic_pending) {   /* after the SETUP answer, as xcertplay */
                 s->mic_pending = 0;
-                mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels, 100, s->mic_frames,
-                          s->mic_call);
+                mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels, MIC_PAYLOAD_TYPE,
+                          s->mic_frames, s->mic_call);
             }
             memmove(plain, plain + used, pn - (unsigned)used);
             pn -= (unsigned)used;

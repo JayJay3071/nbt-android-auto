@@ -3,7 +3,7 @@
  * Copyright (C) 2026 Valentin Radu
  *
  * The iPhone gives its microphone port in the main audio stream's SETUP and takes RTP packets as the audio it sends:
- * 12-byte header (payload type 100), big-endian LPCM sealed with ChaCha20-Poly1305 (key "DataStream-Input-Encryption-
+ * 12-byte header (the payload type mic_start is given: 100, cp_airplay.c), big-endian LPCM sealed with ChaCha20-Poly1305 (key "DataStream-Input-Encryption-
  * Key", AAD = header bytes 4..11, nonce = 4 zero bytes + a 64-bit little-endian counter, which follows the tag).
  * Captured as Android Auto's aa_mic does: A2I endpoint /output_multich_0, 22050 Hz, 4 channels (the plain NBT's
  * microphone bus); channels 0 and 1 averaged, resampled to the iPhone's rate, amplified (NBT_MIC_GAIN, default 4).
@@ -36,6 +36,7 @@ static volatile int g_closing;
 static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames, g_codec;
+static int g_payload_type;   /* of our RTP packets: what mic_start was given (until 2026-12-03 fixed at 100 here) */
 static int g_call;   /* the main audio stream is a call's (audioType telephony), not Siri's */
 #define SIRI_MIC_WANT "/fs/ram3/nbt-cp-siri-mic-want"   /* to nbt_knob: Siri's microphone is open */
 #define SIRI_MIC_OK "/fs/ram3/nbt-cp-siri-mic-ok"       /* from nbt_knob: the scenario runs */
@@ -87,7 +88,7 @@ static void mic_samples(struct mic* m, const short* sm, size_t count, unsigned c
                         body[i + 1] = t;
                     }
                 m->wire[0] = 0x80;
-                m->wire[1] = 100 & 0x7f;
+                m->wire[1] = (unsigned char)(g_payload_type & 0x7f);
                 put16(m->wire + 2, m->seq & 0xffff);
                 put32(m->wire + 4, m->ts);
                 memset(m->wire + 8, 0, 4);
@@ -388,7 +389,6 @@ out:
 void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
                int payload_type, int frames_per_packet, int call)
 {
-    (void)payload_type;
     mic_stop();
     if ((codec != CODEC_LPCM && codec != CODEC_OPUS) || rate < 8000 || channels < 1 || channels > 2) {
         say("mic: the iPhone's format (%s %d Hz %d ch) is not taken", codec_name(codec), rate, channels);
@@ -400,6 +400,7 @@ void mic_start(const struct net_addr* to, const unsigned char key[32], int codec
     g_rate = rate;
     g_channels = channels;
     g_frames = frames_per_packet > 0 && frames_per_packet <= 4096 ? frames_per_packet : 0;
+    g_payload_type = payload_type;
     g_call = call;
     g_closing = 0;
     g_on = !pthread_create(&g_thread, 0, mic_thread, 0);
