@@ -21,8 +21,6 @@ static int to_idle(struct callplan* p, int actions)
     p->phase = CP_IDLE;
     p->disc_at = 0;
     p->owner = 0;
-    p->tel_seen = 0;
-    p->answered_at = 0;
     return actions | CPA_MIC_FREE;
 }
 
@@ -61,11 +59,9 @@ int callplan_state(struct callplan* p, int status, int direction, uint32_t call,
         return CPA_MIC_HOLD | CPA_SHOW;
     case CS_CONNECTING:
     case CS_ACTIVE:
-        if (p->phase == CP_RING_PREP || p->phase == CP_RINGING) {   /* answered: the call path at once */
+        if (p->phase == CP_RING_PREP || p->phase == CP_RINGING) {
             const int a = p->phase == CP_RINGING ? CPA_RING_DOWN : 0;
-            enter(p, CP_UP_PREP, now);
-            p->tel_seen = p->tel;
-            p->answered_at = p->tel ? 0 : (now ? now : 1);
+            enter(p, p->tel ? CP_UP_PREP : CP_ANSWERED, now);
             return a;
         }
         return 0;
@@ -78,8 +74,6 @@ int callplan_state(struct callplan* p, int status, int direction, uint32_t call,
         }
         if (p->phase == CP_IDLE)
             p->ring_failed = 0;   /* that call is over: the next one may ring again */
-        if (up(p) && !p->tel_seen)   /* answered, hung up before its stream came: down */
-            return to_idle(p, p->phase == CP_ACTIVE ? CPA_CALL_DOWN : 0);
         return 0;                 /* UP_PREP / ACTIVE: the telephony stream's end (or the stuck time) ends it */
     default:
         return 0;
@@ -90,10 +84,6 @@ int callplan_telephony(struct callplan* p, int open, uint32_t now)
 {
     int a = 0;
     p->tel = open;
-    if (open && up(p)) {   /* the stream of a call answered ahead of it */
-        p->tel_seen = 1;
-        p->answered_at = 0;
-    }
     if (!open) {
         if (p->phase == CP_ACTIVE)
             return to_idle(p, CPA_CALL_DOWN);
@@ -112,16 +102,12 @@ int callplan_telephony(struct callplan* p, int open, uint32_t now)
     if (p->phase == CP_RINGING)
         a |= CPA_RING_DOWN;  /* answered, its state not here yet */
     enter(p, CP_UP_PREP, now);
-    p->tel_seen = 1;
-    p->answered_at = 0;
     return a;
 }
 
 int callplan_tick(struct callplan* p, int mic_down, uint32_t now)
 {
     const uint32_t age = now - p->since;
-    if (up(p) && !p->tel_seen && p->answered_at && now - p->answered_at >= CP_ANSWERED_NO_AUDIO_MS)
-        return to_idle(p, p->phase == CP_ACTIVE ? CPA_CALL_DOWN : 0);   /* answered, no stream: taken elsewhere */
     if (p->phase == CP_RING_PREP && (mic_down || age >= CP_MIC_RELEASE_CAP_MS)) {
         enter(p, CP_RINGING, now);
         return CPA_RING_UP;
