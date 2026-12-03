@@ -16,8 +16,11 @@ import tarfile
 import time
 import uuid
 
+from build_all import NBT_AAD_REVISION
+from aa_usb_bundle import add_usb_headers
+
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = "41975f269b065dbdbc77af9f568387cd22b9ed27"
+REVISION = NBT_AAD_REVISION
 TESTS = {
     "test_sdr": ["src/sdr_builder.cpp"],
     "test_sdr_drop": ["src/sdr_builder.cpp"],
@@ -90,8 +93,11 @@ def main():
     for name in OBJECTS:
         collect("src/" + name + ".cpp")
     files["LICENSE.md"] = (reference / "LICENSE.md").read_bytes()
-    for name in ["usb_inventory", "tls_capabilities", "connection_inventory", "accessory_window", "oneplus_aoa"]:
-        files["diagnostics/" + name + ".c"] = (ROOT / "src/android_auto" / (name + ".c")).read_bytes()
+    diagnostics = {"usb_inventory.c": "-lusbdi", "tls_capabilities.cpp": "", "connection_inventory.cpp": "",
+                   "accessory_window.c": "", "nbt_android_auto.c": "-lusbdi"}
+    for source in diagnostics:
+        files["diagnostics/" + source] = (ROOT / "src/android_auto" / source).read_bytes()
+    add_usb_headers(files, "diagnostics")
 
     commands = ["set -u", "export QNX_HOST=/usr/qnx650/host/qnx6/x86",
                 "export QNX_TARGET=/usr/qnx650/target/qnx6",
@@ -106,19 +112,22 @@ def main():
     for name in OBJECTS:
         cmd = cxx + " -c src/" + name + ".cpp -o bin/" + name + ".o"
         commands += [cmd, f'echo OBJECT:{name}:$?']
-    for name, libs in [("usb_inventory", "-lusbdi"), ("tls_capabilities", ""), ("connection_inventory", ""), ("accessory_window", ""), ("oneplus_aoa", "-lusbdi")]:
-        commands += [f"if qcc -V4.4.2,gcc_ntox86 -Wall -Wextra diagnostics/{name}.c {libs} -o bin/{name}; then"]
+    cc = "qcc -V4.4.2,gcc_ntox86 -Wall -Wextra"
+    for source, libs in diagnostics.items():
+        name = Path(source).stem
+        compiler = cxx + " -Wextra" if source.endswith(".cpp") else cc
+        commands += [f"if {compiler} diagnostics/{source} {libs} -o bin/{name}; then"]
         if name == "accessory_window":
             commands += ['  if [ "$(id -u)" != 0 ]; then',
                          '    echo PROBE:accessory_window:ROOT_REQUIRED', '  else',
                          '    ./bin/accessory_window', '    echo PROBE:accessory_window:$?', '  fi']
-        elif name == "oneplus_aoa":
-            commands += ['  ./bin/oneplus_aoa --selftest', '  test $? -eq 0 || exit 1',
-                         '  ./bin/oneplus_aoa --switch-aa 0 2', '  test $? -eq 3 || exit 1',
-                         '  ./bin/oneplus_aoa --version 0 2', '  test $? -eq 3 || exit 1',
-                         '  ./bin/oneplus_aoa --tls-inspect 0 2', '  test $? -eq 3 || exit 1',
-                         '  ./bin/oneplus_aoa --query invalid 2', '  test $? -eq 2 || exit 1',
-                         '  echo PROBE:oneplus_aoa:GUARDS_OK']
+        elif name == "nbt_android_auto":
+            commands += ['  ./bin/nbt_android_auto --selftest', '  test $? -eq 0 || exit 1',
+                         '  ./bin/nbt_android_auto --switch-aa 0 2', '  test $? -eq 3 || exit 1',
+                         '  ./bin/nbt_android_auto --version 0 2', '  test $? -eq 3 || exit 1',
+                         '  ./bin/nbt_android_auto --tls-inspect 0 2', '  test $? -eq 3 || exit 1',
+                         '  ./bin/nbt_android_auto --query invalid 2', '  test $? -eq 2 || exit 1',
+                         '  echo PROBE:nbt_android_auto:GUARDS_OK']
         else:
             commands += [f"  ./bin/{name}", f'  echo PROBE:{name}:$?']
         commands += ["else",
@@ -155,7 +164,7 @@ def main():
     print(json.dumps(summary, indent=2), flush=True)
     print("Evidence:", out, flush=True)
     # Fetch only our diagnostic binaries, never the reference daemon.
-    for name in ["usb_inventory", "tls_capabilities", "connection_inventory", "accessory_window", "oneplus_aoa"]:
+    for name in ["usb_inventory", "tls_capabilities", "connection_inventory", "accessory_window", "nbt_android_auto"]:
         if name not in probes or probes[name] == "BUILD_FAILED":
             continue
         run(["scp", "-O", *opts, "qnx-build:" + remote + "/bin/" + name, str(out / name)], timeout=30)
@@ -166,7 +175,7 @@ def main():
               len(results) == len(TESTS) and all(v == "0" for v in results.values()) and
               probes.get("connection_inventory") == "0" and
               probes.get("accessory_window") in ("0", "ROOT_REQUIRED") and
-              probes.get("oneplus_aoa") == "GUARDS_OK")
+              probes.get("nbt_android_auto") == "GUARDS_OK")
     return 0 if passed else 1
 
 

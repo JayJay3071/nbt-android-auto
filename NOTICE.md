@@ -89,11 +89,15 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 <https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>, licensed under the PolyForm Noncommercial License 1.0.0:
 
 - `src/android_auto/knob/ref/` (MOST/DSI client, CCS controller decoding)
+- the car sensor observer in `src/android_auto/knob/nbt_knob.cpp` (`namespace car`): its decoders and message layouts
+  follow NBT-AAD's `car/vehicle.hpp` and `car/gps.hpp`; that block stays under the PolyForm Noncommercial License 1.0.0
 - `src/android_auto/aa_cryptor.hpp`, `src/android_auto/aa_cryptor_mbedtls.cpp`
-- `src/android_auto/accessory_window.c`, `src/android_auto/oneplus_aoa.c`, `src/android_auto/tls_usb_probe.cpp`
-- the Android Auto protocol core (`aa_session`, `sdr_builder`, `audio_acks`, `crash_handler`), which is built from the
-  upstream repository at commit `41975f2` plus `scripts/aa_session_overlay.py` and [patches/](patches/) (both are
-  modifications of NBT-AAD under the same license) and is contained in the `oneplus_native` binary
+- `src/android_auto/accessory_window.c`, `src/android_auto/nbt_android_auto.c`, `src/android_auto/tls_usb_probe.cpp`
+- the Android Auto protocol core (`aa_session`, `sdr_builder`, `audio_acks`, `crash_handler`, and the browser audio
+  mode `audio/browser_audio` with its helpers `asound_device`, `audio_route`, `mixer`, `resampler`, `drift`,
+  `config`, `stream_rate`, `pcm_ring`, `playout`), which is built from the
+  upstream repository at commit `cd1d9f8` plus `scripts/aa_session_overlay.py` and [patches/](patches/) (both are
+  modifications of NBT-AAD under the same license) and is contained in the `nbt_android_auto` binary
 - the head-unit TLS identity `cert.pem` / `key.pem` / `ca.pem` shipped in the installer payload (the well-known
   Android Auto head-unit test identity, as embedded in upstream `aa_cryptor.cpp`; it is public and not a secret)
 
@@ -112,6 +116,7 @@ the PolyForm Noncommercial License 1.0.0 and agreed on 2026-11-25 that they are 
 Noncommercial License 1.0.0 in version 2026.11.24.2:
 
 - `src/android_auto/nbt_native_service.c`
+- `src/android_auto/knob/nbt_knob.cpp` (the trip computer reader, `namespace trip`)
 - `src/idrive/aa_entry_plugin.cpp`, `src/idrive/NbtAndroidAuto.xml`, `src/idrive/make_aa_entry_resources.py`,
   `src/idrive/reboot/README.md`
 - `scripts/nbt-aa-boot.sh`, `scripts/build-qnx.sh`, `scripts/build_all.py`
@@ -134,10 +139,15 @@ repository, and `scripts/build_all.py` builds the binaries of a release from it.
 - `nbt_carplay` (wired CarPlay): everything in `src/carplay/`, `docs/CARPLAY.md`, `scripts/carplay_deps.py` and
   `scripts/mbedtls_empty_name.py`
 - `nbt_reset` (restart of the head unit): `src/idrive/reboot/nbt_reset.c`
+- from valinet's fork through mbalous' fork (the car line merged in 2026-11-30): the overlay drawing of
+  `nbt_decoder` (formerly the trip computer box, now only the volume indicator; the icons in `src/android_auto/decoder/nbt_panel_font.h`, whose glyph bitmaps rendered from DejaVu Sans
+  stay under the DejaVu / Bitstream Vera font license, see [DejaVu fonts](#dejavu-fonts), and their generator
+  `scripts/gen_panel_font.py`), `scripts/carplay_test.py`, `docs/DECODER.md`, `docs/FORK-CHANGES.md`,
+  `docs/WORKFLOW.md`, `docs/SSH-ACCESS-SERIAL.md`
 
 Changes made in this project (2026-11-24, by JayJay3071, under the same license, GPL-3.0-only):
-`nbt_decoder.c`: placeholder stream (`--dummy`), the marker file `decoder.picture`, the trip computer box
-(`--panel`, `nbt_panel_font.h`) removed; `src/carplay/`: 16-bit NCM format for iOS 27 (`cp_usb.c`), the sound into
+`nbt_decoder.c`: placeholder stream (`--dummy`), the marker file `decoder.picture` (the trip computer box,
+`--panel`, was removed there; the car line removed the box too and keeps `--panel` only for the volume indicator); `src/carplay/`: 16-bit NCM format for iOS 27 (`cp_usb.c`), the sound into
 this project's sound FIFO (`cp_audio.c`), titles, cover and route guidance from iAP2 (`cp_iap2.c`). The list is also
 in [docs/CARPLAY.md](docs/CARPLAY.md) and [docs/DECODER.md](docs/DECODER.md).
 
@@ -169,6 +179,50 @@ The QNX binaries are statically linked against Mbed TLS 3.6.7 (<https://github.c
 Copyright The Mbed TLS Contributors, licensed under the Apache License 2.0
 (<https://www.apache.org/licenses/LICENSE-2.0>). Mbed TLS is not included in this repository; the build scripts
 download the release archive.
+
+## speexdsp
+
+The `nbt_android_auto` binary contains the speexdsp 1.2.1 resampler (`resample.c`, unmodified), vendored in NBT-AAD under
+`milestone-7/third_party/speexdsp/` and used by its browser audio mode. It is not included in this repository; the
+build takes it from the NBT-AAD checkout. Its license:
+
+```
+Copyright 2002-2008  Xiph.org Foundation
+Copyright 2002-2008  Jean-Marc Valin
+Copyright 2005-2007  Analog Devices Inc.
+Copyright 2005-2008  Commonwealth Scientific and Industrial Research
+                      Organisation (CSIRO)
+Copyright 1993, 2002, 2006 David Rowe
+Copyright 2003       EpicGames
+Copyright 1992-1994  Jutta Degener, Carsten Bormann
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+- Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+- Neither the name of the Xiph.org Foundation nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE FOUNDATION OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## FFmpeg
 
@@ -216,11 +270,23 @@ The CarPlay protocol knowledge in `src/carplay/` (USB, iAP2, AirPlay messages, k
 bits) follows xcertplay (<https://github.com/shilapi/xcertplay>, GPL-3.0), which was read as the reference; no Kotlin
 code is included.
 
+## DejaVu fonts
+
+`src/android_auto/decoder/nbt_panel_font.h` holds glyph bitmaps rendered from DejaVu Sans
+(<https://dejavu-fonts.github.io/>). Fonts are (c) Bitstream (see below); DejaVu changes are in public domain.
+Bitstream Vera Fonts Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of
+Bitstream, Inc. Permission is hereby granted, free of charge, to any person obtaining a copy of the fonts accompanying
+this license ("Fonts") and associated documentation files, to reproduce and distribute the Font Software, including
+without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the Font Software, and
+to permit persons to whom the Font Software is furnished to do so, subject to the conditions of the Bitstream Vera
+Fonts license (<https://dejavu-fonts.github.io/License.html>), whose copyright and trademark notices are reproduced
+here.
+
 ## Installer
 
-The installer app bundles Python, Tcl/Tk and paramiko (LGPL-2.1, <https://www.paramiko.org/>) with its dependencies
-(cryptography, bcrypt, PyNaCl, cffi; Apache-2.0/BSD/MIT), packed with PyInstaller (GPL-2.0 with bootloader
-exception). Their licenses ship inside the packaged app; the Python version uses them as installed by `pip`.
+The Python installer uses Tcl/Tk (`tkinter`) and paramiko (LGPL-2.1, <https://www.paramiko.org/>) with its
+dependencies (cryptography, bcrypt, PyNaCl, cffi; Apache-2.0/BSD/MIT) as installed in your Python environment via
+`pip`.
 
 ## Not included
 

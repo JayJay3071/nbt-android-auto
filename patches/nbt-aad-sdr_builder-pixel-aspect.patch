@@ -1,0 +1,49 @@
+NBT-AAD patch: optional pixel aspect ratio override (NBT_VID_PAR) for the anamorphic "wide" picture mode.
+Upstream: https://github.com/Sq00ky/Supra-iDrive6-Android-Auto commit 4328560 (PolyForm Noncommercial 1.0.0).
+Apply inside the upstream checkout: git apply <this file>
+
+diff --git a/milestone-7/src/sdr_builder.cpp b/milestone-7/src/sdr_builder.cpp
+--- a/milestone-7/src/sdr_builder.cpp
++++ b/milestone-7/src/sdr_builder.cpp
+@@ -670,7 +670,7 @@ bool configureSensors(ServiceDiscovery& m, bool phoneGps) {
+ }
+ 
+ bool configureMainVideo(ServiceDiscovery& m) {
+-    int vmw = 0, vmh = 0, vdpi;
++    int vmw = 0, vmh = 0, vdpi, vpar = 0;
+     // NBT_VID_RES (PR #66): the canvas the phone renders (VIDEO_800X480 / VIDEO_1280X720 default / VIDEO_1920X1080);
+     // invalid values = 720p. Decoder size, insets, DPI and touch follow it (nbt_env.hpp videoCanvas*).
+     const char* resEnv = getenv("NBT_VID_RES");
+@@ -684,6 +684,7 @@ bool configureMainVideo(ServiceDiscovery& m) {
+     bool mw = vres != VIDEO_1280X720, mh = mw;
+     if (envInt("NBT_VID_MW", vmw)) mw = true;
+     if (envInt("NBT_VID_MH", vmh)) mh = true;
++    const bool par = envInt("NBT_VID_PAR", vpar) && vpar > 0;   // pixel aspect ratio x 10000 (16000 = anamorphic 1.6)
+     // Default DPI 140 (car-verified 2026-10-23, w9: rail icons no longer overlap in crop mode), scaled with the canvas
+     // width so 480p / 1080p keep the same layout (88 / 210). NBT_VID_DPI=<n> overrides, NBT_VID_DPI=0 keeps the
+     // phone's own DPI. MINI round display (1180_480 coding): DPI 152 and 40 px side insets at 720p (car-verified on a
+@@ -710,7 +711,7 @@ bool configureMainVideo(ServiceDiscovery& m) {
+             if (sscanf(ins, "%d,%d,%d,%d", &t, &b, &l, &r) >= 2) { hasInsets = true; insets = VideoInsets(t, b, l, r); }
+         }
+     }
+-    if (!res && !fps && !mw && !mh && !hasInsets && !dpi) return false;
++    if (!res && !fps && !mw && !mh && !hasInsets && !dpi && !par) return false;
+     AaChannel* c = findChannel(m, AA_CH_MAIN_VIDEO);
+     if (!c || c->service != AaChannel::VIDEO_SINK) return false;
+     VideoConfig& v = c->videoSink.config;
+@@ -719,6 +720,7 @@ bool configureMainVideo(ServiceDiscovery& m) {
+     if (mw) v.marginWidth = vmw;
+     if (mh) v.marginHeight = vmh;
+     if (dpi) { v.dpi = vdpi; v.realDensity = vdpi; }
++    if (par) v.pixelAspectRatioE4 = vpar;
+     if (hasInsets) v.insets = insets;
+     if (mini) printf("[SDR] MINI round display (carplay.ini 1180_480): default DPI %d, side insets %d px (NBT_VID_DPI / NBT_VID_INSETS override)\n",
+                      ((152 * videoCanvasWidth() + 640) / 1280), side);
+@@ -726,6 +728,7 @@ bool configureMainVideo(ServiceDiscovery& m) {
+            res ? "" : "(keep)", vres, fps ? "" : "(keep)", fps ? vfps : (int)v.fps, videoRequestedFps(), videoDecoderFps(),
+            mw ? "" : "(keep)", vmw, mh ? "" : "(keep)", vmh,
+            dpi ? "" : "(keep)", vdpi, hasInsets ? "" : "(keep)", insets.top, insets.bottom, insets.left, insets.right);
++    if (par) printf("[SDR] pixel_aspect_ratio_e4=%d\n", vpar);
+     return true;
+ }
+

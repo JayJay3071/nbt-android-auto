@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for wanting to help! This project started as one person's experiment on one car. It gets better with every
-car, phone and pair of hands. Issues and pull requests are welcome in **English or German**.
+car, phone and pair of hands. Issues and pull requests are welcome in **English**.
 
 Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me** (also PayPal for donations).
 
@@ -14,17 +14,17 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 ## Where help is needed
 
-1. **Android Auto audio on more cars.** Media sound through the car speakers and the "iPod over Bluetooth" mode work in
-   the developer's car (see CHANGELOG, unreleased). Open: navigation prompts, connecting without the Bluetooth
-   reconnect, tests on other cars. Background: [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md) and the handoffs of
-   2026-11-12 and 2026-11-24 in `docs/history/`.
-2. **Build automation.** `scripts/build_all.py` builds everything in the VM (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md));
-   a GitHub Actions job that at least builds the installer from a release payload would still help.
+1. **Android Auto audio on more cars.** Two sound paths exist now: the session's own output into the car (USB, f6 main
+   source, see [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md)) and JayJay3071's `audio.fifo` player with the
+   "iPod over Bluetooth" mode (handoffs of 2026-11-12 and 2026-11-24 in `docs/history/`). Open: tests on other cars,
+   NBT software levels and phones, the microphone uplink (calls still use Bluetooth) and buffer / latency tuning.
+2. **Build automation.** `scripts/build_all.py` builds everything in the VM; CI runs host tests (see
+   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#continuous-integration)). An installer build from a release payload
+   would still help.
 3. **Other cars and NBT software levels**, and possibly NBT Evo (different DSI library).
 4. **Latency**: the Cinemo HTTP buffer adds controller delay. Hardware decoding (`-wd 1`) was tried and made it worse
-   (larger io-nme queue), see the comment in `src/android_auto/nbt_decode_runner.c`.
-5. **Signed release builds** (Windows code signing, macOS notarization).
-6. **Lane guidance** in the cluster has not been seen with a real phone yet.
+   (larger io-nme queue), see the comment in `src/android_auto/nbt_decode_runner.cpp`.
+5. **Lane guidance** in the cluster has not been seen with a real phone yet.
 
 ## Before you start
 
@@ -42,8 +42,8 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 - Keep each pull request focused on one change and describe **how you tested it** (VM, car model, phone).
 - Say clearly what was verified on a real car and what was not. "Builds in the VM, not tested on a car" is fine.
 - Code style: follow the surrounding code. C/C++ for QNX 6.5 (gcc 4.4, `-std=gnu++0x`, no exceptions/RTTI in the
-  plugin), Python 3 for tools, PowerShell 5.1 compatible scripts. Shell scripts for the car use plain `sh` with LF line
-  endings.
+  plugin), Python 3 for Linux/WSL host tools. Shell scripts for Linux/WSL and the car use plain `sh` (or `bash` where
+  noted) with LF line endings.
 - By contributing you agree that your contribution is licensed like the file it changes ([NOTICE.md](NOTICE.md)
   lists which is which): GPL-3.0-only with the project's additional permission for the project's own code and for new
   files, GPL-3.0-only for Valentin Radu's parts (`nbt_decoder`, `src/carplay/`, `nbt_reset`), and the PolyForm

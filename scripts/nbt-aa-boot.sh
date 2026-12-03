@@ -1,6 +1,6 @@
 #!/bin/sh
 # Android Auto on the original NBT: start the service from the PERSISTENT package (installed by car-aa-autostart-install.sh).
-# Started by the "Android Auto" HMI plugin (libNbtAndroidAuto.so) ~15 s after the HMI loaded it, and again when the page
+# Started by the "Android Auto" HMI plugin (libNbtAndroidAuto.so) when the HMI loads it, and again when the page
 # is opened while the service is not running. Also usable by hand: sh /var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh
 # Hardware video path (VideoApp, car-proven 2026-11-07), iDrive controller (nbt_knob), RAM only at runtime.
 # Disable the automatic start: touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled
@@ -10,12 +10,23 @@ LOG=/fs/ram3/nbt-aa-boot.log
 exec >> $LOG 2>&1
 echo "=== boot.sh `date`"
 if test -e $P/disabled; then echo 'disabled'; exit 0; fi
-if test -e $R/service.lock; then echo 'service already running (lock)'; exit 0; fi
+# Never remove the marker here: native_service serializes stale-lock recovery.
+if test -e $R/service.lock; then
+  LP=`sed 1q $R/service.lock 2>/dev/null`
+  case "$LP" in
+    ''|*[!0-9]*|0|1) echo "ambiguous service.lock; refusing to start"; exit 1;;
+  esac
+  if kill -0 "$LP" 2>/dev/null; then echo "service already running (lock, pid $LP)"; exit 0; fi
+  echo "possibly stale service.lock (pid $LP): native_service will check"
+fi
 mkdir -p $R
 chmod 700 $R
-for f in native_service oneplus_native nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
+for f in native_service nbt_android_auto nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
   cp $P/$f $R/$f && chmod 700 $R/$f
 done
+# io-nme's global options as they are at boot, saved by decode_runner on its first start (2026-11-12, see
+# nbt_decode_runner.cpp): a new boot takes a new copy
+rm -f $R/nme-options.saved $R/nme-options.saved.tmp
 # optional: Android Auto media sound over USB (without the program the phone plays over Bluetooth)
 # a leftover player would share the sound FIFO with the new one (and a running binary cannot be overwritten)
 slay -f -Q nbt_a2i_play 2>/dev/null
@@ -57,31 +68,45 @@ touch $R/hw.mode
 # optional sharper picture: phone sends 1280x720 (touch $P/res720 to enable, rm to go back to 800x480)
 rm -f $R/res720
 if test -e $P/res720; then touch $R/res720; echo 'res720 on'; fi
+# Default: Android Auto sound on main source f6. aa-audio selects the alternative browser route.
+# bt-audio selects Bluetooth.
+rm -f $R/aa-audio $R/audioconn $R/bt-audio $R/media-jack $R/prompts-off
+if test -f $P/audioconn; then cp $P/audioconn $R/audioconn && chmod 700 $R/audioconn; fi
+if test -e $P/aa-audio; then cp $P/aa-audio $R/aa-audio; fi
+if test -e $P/prompts-off; then touch $R/prompts-off; fi
+if test -e $P/bt-audio; then touch $R/bt-audio; fi
+echo 'audio: mode selected by native_service'
 rm -f $R/wal.args $R/shadow.path
-# the plugin page exists: the phone is only switched after the page was opened once
-if test -e /fs/ram3/nbt-aa-hidden -o -e /fs/ram3/nbt-aa-request; then touch $R/gate.mode; fi
-# Decoder picture path (2026-11-24): nbt_decoder (valinet's decoder, GPLv3) shows the phone's 1280x720 picture sharp on the
-# whole 1280x480 display at 30 pictures/s, instead of the stock player's 800 pixels stretched. Used when it is installed.
-#   touch $P/decoder.off   the old picture path again (from the next start of the head unit)
-#   touch $P/decoder.hw    the car's own H.264 decoder instead of FFmpeg on the CPU (valinet's test path)
-#   $P/decoder.args        one line of extra arguments for nbt_decoder
-# The picture modes (16:9 / widescreen) do not apply to it: always the whole display.
-# A running nbt_decoder outlives service restarts (its car stream works once per boot, see native_service): its
-# program file stays then, a new one in the package runs after the next start of the head unit.
-rm -f $R/decoder.mode $R/decoder.hw $R/decoder.args
+# No gate (user 2026-11-12): the phone is taken at once, the session runs in the background and the picture stays hidden
+# (/fs/ram3/nbt-aa-hidden) until the Android Auto page is opened. The old behaviour (phone only after the page was opened
+# once): touch $P/gate-on
+rm -f $R/gate.mode
+if test -e $P/gate-on; then touch $R/gate.mode; echo 'gate on'; fi
+# Decoder mode (2026-11-18): nbt_decoder (FFmpeg decoder, the car's video path, src/android_auto/decoder), used whenever
+# it is installed, at 60 fps. touch $P/decoder.off = old picture path (Cinemo), touch $P/decoder.30fps = ask the phone for
+# 30 fps, $P/decoder.args = extra arguments, $P/decoder.stale = ms without a picture before its window hides (default
+# 5000). In $R, decoder.mode and decoder.60fps tell native_service and nbt_knob.
+# A running nbt_decoder (decoder.pid, native_service) outlives service restarts (2026-11-24: its car stream works once per
+# boot): its program file stays, a new one in the package runs after a reboot.
+rm -f $R/decoder.mode $R/decoder.60fps $R/decoder.args $R/decoder.stale $R/decoder.delay $R/decoder.720
 test -e $R/decoder.pid || rm -f $R/nbt_decoder
+rm -f $R/decoder.hw $R/decoder.hwfail
 if test -f $P/nbt_decoder -a ! -e $P/decoder.off; then
   test -e $R/decoder.pid || { cp $P/nbt_decoder $R/nbt_decoder && chmod 700 $R/nbt_decoder; }
   test -x $R/nbt_decoder && touch $R/decoder.mode
-  test -e $P/decoder.hw && touch $R/decoder.hw
+  test -e $P/decoder.30fps || touch $R/decoder.60fps
   test -f $P/decoder.args && cp $P/decoder.args $R/decoder.args
-  echo "picture: nbt_decoder (1280x720 sharp`test -e $R/decoder.hw && echo ', hardware decoding'`)"
+  test -f $P/decoder.stale && cp $P/decoder.stale $R/decoder.stale
+  test -e $P/decoder.800 || touch $R/decoder.720       # full screen 1280x720, top 480 rows 1:1 (default; touch $P/decoder.800 = 800x480 stretched)
+  test -e $P/decoder.hw && touch $R/decoder.hw         # the car's hardware H.264 decoder (test)
+  test -f $P/decoder.delay && cp $P/decoder.delay $R/decoder.delay   # seconds after the end of iDrive's start-up at boot (default 2)
+  echo "video: nbt_decoder (`test -e $R/decoder.60fps && echo 60 || echo 30` fps)"
 fi
-# CarPlay (valinet's nbt_carplay): with it installed, an iPhone gets CarPlay through the same decoder and window.
-# touch $P/carplay.off = Apple devices are left alone as before; $P/carplay.args = one line of extra arguments.
+# CarPlay mode (2026-11-23, docs/CARPLAY.md): with nbt_carplay installed, an iPhone gets CarPlay through the same
+# decoder and window (decoder mode only). touch $P/carplay.off = Apple devices left alone, as before.
 rm -f $R/nbt_carplay $R/carplay.args
 if test -f $P/nbt_carplay -a ! -e $P/carplay.off -a -e $R/decoder.mode; then
-  cp $P/nbt_carplay $R/nbt_carplay && chmod 700 $R/nbt_carplay && echo 'CarPlay: nbt_carplay'
+  cp $P/nbt_carplay $R/nbt_carplay && chmod 700 $R/nbt_carplay && echo "CarPlay: nbt_carplay"
   test -f $P/carplay.args && cp $P/carplay.args $R/carplay.args
 fi
 DPI=140
@@ -124,48 +149,74 @@ fi
 # Diagnostic logs on PERSISTENT storage (car 2026-11-07: after an Android Auto drop-out SSH only worked again after a
 # restart, and the RAM logs were gone). Written only when the public state changes (connecting, running, draining, ...),
 # so the flash sees a few small writes per session. The previous boot's set is kept as logs.prev.
-# Since 2026-11-11 the set of every service run is kept in $P/journal/<start time>/ (the newest 60 runs, about a week of
-# driving; each set is a few hundred KB), so the logs of a long drive can be fetched afterwards
-# (scripts/car-journal-collect.sh). While the service runs the set is refreshed once a minute, so switching the car off
-# loses at most the last minute.
+# Rotated once per head-unit BOOT, not per service start (boot.sh also runs on every service restart: that used to
+# throw away the logs of the drive that needed the restart). /fs/ram3 is empty after a boot, so a marker there tells
+# a new boot from a restart. The last 15 boots are kept in history/boot-<n> (logs.prev = the previous boot, as before);
+# scripts/nbt_pull_logs.py on the Mac fetches all of it.
 L=$P/logs
-J=$P/journal
-mkdir -p $J
-rm -r $L.prev 2>/dev/null
-if test -d $L; then mv $L $J/`date +%Y%m%d-%H%M%S`; fi
-n=0
-for d in `ls -t $J`; do n=$((n+1)); if test $n -gt 60; then rm -r $J/$d; fi; done
+H=$P/history
+# on by default since 2026-11-25 (user: head-unit freezes outside Android Auto, logs gone after the restart);
+# touch $P/no-log-history to switch both off
+if test ! -e $P/no-log-history; then touch $P/extended-log-history $P/incident-logging; fi
+if test -e "$P/extended-log-history" && test ! -e /fs/ram3/nbt-aa-booted; then
+  N=`cat $P/boot-count 2>/dev/null`
+  case "$N" in ''|*[!0-9]*) N=0 ;; esac
+  N=$((N+1)); echo $N > $P/boot-count
+  rm -r $L.prev 2>/dev/null
+  if test -d $L; then
+    mkdir -p $H
+    OLD=`cat $L/boot-number 2>/dev/null`
+    case "$OLD" in ''|*[!0-9]*) OLD=$((N-1)) ;; esac
+    cp -r $L $H/boot-$OLD 2>/dev/null
+    mv $L $L.prev
+  fi
+  n=0
+  for d in `ls -t -d $H/boot-* 2>/dev/null`; do n=$((n+1)); if test $n -gt 15; then rm -r $d; fi; done
+  # and at most ~20 MB in all (the flash is shared with iDrive): drop the oldest boots until it fits
+  while test `du -sk $H 2>/dev/null | sed 's/[^0-9].*//'` -gt 20000 2>/dev/null; do
+    o=`ls -t -d $H/boot-* 2>/dev/null | tail -1`; test -n "$o" || break; rm -r $o
+  done
+  mkdir -p $L
+  echo $N > $L/boot-number
+  echo $N > /fs/ram3/nbt-aa-booted
+elif test ! -e "$P/extended-log-history"; then
+  rm -r $L.prev 2>/dev/null
+  if test -d $L; then mv $L $L.prev; fi
+fi
 mkdir -p $L
-# optional passive MOST trace of the cluster graphics terminal (FBlock 0x82) right after the start, when the NBT creates
-# its drawing instances (touch $P/trace-most; writes $L/most-boot-82.txt, 4 minutes, observe only)
-if test -e $P/trace-most -a -x $R/nbt_knob; then
-  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_knob --trace --filter 82 --seconds 240 --fifo /fs/ram3/nbt-trace-dummy.fifo > $L/most-boot-82.txt 2>&1 &)
-  echo 'most boot trace started'
+# MOST trace of the cluster graphics terminal (FBlock 0x82), ON by default so every drive leaves a capture; the 82 filter
+# keeps it small (~300 lines/min). Opt out with $P/no-trace-most. One per head-unit boot (boot.sh reruns on restarts).
+if test ! -e $P/no-trace-most -a -x $R/nbt_knob -a ! -e /fs/ram3/nbt-aa-most-trace; then
+  touch /fs/ram3/nbt-aa-most-trace
+  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_knob --trace --filter 82 --seconds 3600 --fifo /fs/ram3/nbt-trace-dummy.fifo > $L/most-82.txt 2>&1 &)
+  echo 'most trace started (82, auto)'
 fi
 # optional read-only observer for the cluster investigation (touch $P/trace-cluster; writes $L/cluster-trace.txt)
 if test -e $P/trace-cluster -a -f $P/cluster-trace.sh; then
   sh $P/cluster-trace.sh 3600 </dev/null >/dev/null 2>&1 &
   echo "cluster trace started pid=$!"
 fi
+# One watcher per head-unit boot (boot.sh runs again on every service restart), for the whole boot: also after Android
+# Auto stops, so a freeze outside it still leaves logs. On a state change and once a minute it copies the RAM logs.
+if test ! -e /fs/ram3/nbt-aa-logwatch; then
+touch /fs/ram3/nbt-aa-logwatch
 (
   last=''
-  n=0
-  while test -e $R/service.lock -o -z "$last"; do
+  tick=0
+  while true; do
     s=`cat /fs/ram3/nbt-aa-state 2>/dev/null | tr '\n' ' '`
-    n=$((n+1))
-    changed=0
-    if test "$s" != "$last"; then changed=1; fi
-    # on every state change, and once a minute
-    if test $changed = 1 -o $n -ge 12; then
-      n=0
-      if test $changed = 1; then
-        last="$s"
-        echo "`date +%T` $s" >> $L/states.txt
+    tick=$((tick+1))
+    if test "$s" != "$last" -o $tick -ge 12; then
+      if test "$s" != "$last"; then
+        echo "`date '+%Y-%m-%d %H:%M:%S'` $s" >> $L/states.txt
+        # the USB side of a session's start or end, to tell a bad cable from a reset device (JayJay3071, 2026-11-25)
+        { date +%T; sloginfo 2>/dev/null | grep -e EHCI -e OHCI -e CLASS_ -e 'Removal Callback' -e 'ipod audio' | tail -40; } >> $L/usb-events.txt
+        tail -400 $L/usb-events.txt > /fs/ram3/nbt-aa-cap.tmp && cp /fs/ram3/nbt-aa-cap.tmp $L/usb-events.txt; rm -f /fs/ram3/nbt-aa-cap.tmp
       fi
-      # the plugin log (what iDrive did with the controller) only when it has grown
-      cmp -s /fs/ram3/nbt-aa-plugin.log $L/nbt-aa-plugin.log || cp /fs/ram3/nbt-aa-plugin.log $L/ 2>/dev/null
-      cp /fs/ram3/nbt-aa-boot.log $R/sound.log $L/ 2>/dev/null
-      for k in decoder hwvideo; do
+      last="$s"
+      tick=0
+      cp /fs/ram3/nbt-aa-plugin.log /fs/ram3/nbt-aa-boot.log /fs/ram3/nbt-carpanel.log /fs/ram3/nbt-dtc.txt /fs/ram3/nbt-car-sensors.log $R/sound.log $L/ 2>/dev/null
+      for k in capture decoder hwvideo nbt_decoder; do
         f=`ls -t $R/$k-*.log 2>/dev/null | sed 1q`
         if test -n "$f"; then cp $f $L/$k-last.log; fi
       done
@@ -194,15 +245,15 @@ fi
       cmp -s /fs/ram3/nbt-aa-cap.tmp $L/wheel.txt || cp /fs/ram3/nbt-aa-cap.tmp $L/wheel.txt
       rm -f /fs/ram3/nbt-aa-cap.tmp
       tail -100 /fs/ram3/nbt-cluster.log > $L/cluster-tail.log 2>/dev/null
-      if test $changed = 1; then
-        # the USB side of a session's start or end (bus errors, unplug, the car's own iPod handlers): to tell a bad
-        # cable from a device that was reset (2026-11-25: connections ended every minute, the reason was not logged)
-        { date +%T; sloginfo 2>/dev/null | grep -e EHCI -e OHCI -e CLASS_ -e 'Removal Callback' -e 'ipod audio' | tail -40; } >> $L/usb-events.txt
-        tail -400 $L/usb-events.txt > /fs/ram3/nbt-aa-cap.tmp && cp /fs/ram3/nbt-aa-cap.tmp $L/usb-events.txt; rm -f /fs/ram3/nbt-aa-cap.tmp
-        sloginfo 2>/dev/null | grep -e DisplayManagerScreen -e nvideocapture -e 'WindowVisible' -e 'zorder' -e 'NVRM' -e watchdog -e nme -e Nme -e NME -e udio -e a2i | grep -v -e 'NmeGraph video' -e AVRCP | tail -120 > $L/slog-tail.txt
-      fi
+      sloginfo 2>/dev/null | tail -400 > $L/slog-tail.txt
+      { date; pidin -f anJ 2>/dev/null; } > $L/processes.txt
+    fi
+    # iDrive (HmiMain3D) restarted without a head-unit boot: the HMI plugin leaves this flag (aa_entry_plugin.cpp)
+    if test -e "$P/incident-logging" && test -e /fs/ram3/nbt-aa-hmi-restart; then
+      rm -f /fs/ram3/nbt-aa-hmi-restart
+      sh $P/incident.sh hmi-restart 0 "iDrive (HMI) restarted while the head unit kept running" </dev/null >/dev/null 2>&1 &
     fi
     sleep 5
   done
-  echo "`date +%T` service ended" >> $L/states.txt
 ) </dev/null >/dev/null 2>&1 &
+fi
