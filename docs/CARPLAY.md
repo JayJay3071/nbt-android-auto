@@ -20,8 +20,7 @@ of the car. Unplugging it ends the session; plugging it in again starts a new on
 |---|---|
 | `carplay.off` | Apple devices are left to the car's own iPod / USB audio support, as before |
 | `carplay/` | The pairing with the iPhone (`pair-*`) and the car's AirPlay identity and paired iPhones (`airplay-*`). Deleting it makes the iPhone ask "Trust" again |
-| `carplay.rounded` | "Prefer rounded corners" (Advanced): the iPhone is asked for rounded corners on the CarPlay picture, from the next connection on (2026-12-03, not car-tested; the key is provisional, see below) |
-| `carplay.rounded-key` | One line `<key> <int\|bool\|real\|string> <value>` (a key starting with `info:` goes into /info itself, otherwise into the display's description): the key "Prefer rounded corners" sends, in place of the provisional `cornerRadius int 20` ([CAR_INPUTS.md](CAR_INPUTS.md#cp-rounded-corners-key)) |
+| `carplay.rounded` | "Prefer rounded corners" (Advanced): CarPlay's own rounded corners; without it (the default) square ones, from the next connection on (2026-12-03, not car-tested) |
 
 If `nbt_carplay` ends early three times in a row, the iPhone is left alone until it is unplugged. Log of each session:
 `/fs/ram3/nbt-aa-native/carplay-<session>.log`.
@@ -291,9 +290,10 @@ than the data, references that expand without end); the build line is in its hea
   ones.
 - No AAC is offered to the iPhone (audio type 102 is left out): the sound comes as LPCM.
 - `primaryInputDevice` is 3 (knob); xcertplay uses 1 (touch).
-- "Prefer rounded corners" adds one key to the display's description in /info. Which key the iPhone reads for that is
-  not known (not in this repository, xcertplay's code or the knowledge base shared with us): `cornerRadius` (20 px) is
-  a guess, `carplay.rounded-key` replaces it, and the CarPlay log's `rounded corners asked:` line says what was sent.
+- Corners: unticked "Prefer rounded corners" (the default) sends `cornerMasks` true in the display's description and
+  no safe area in its view area (the screen masks its own corners, the iPhone draws none: square corners); ticked,
+  neither, with a full-screen safe area (the iPhone's rounded default, as before). The keys as ChairPlay (GPL-3.0,
+  `display.corners`) sends them, written here again. The CarPlay log's `/info corners:` line says which.
   Unticked, nothing is added, as before. CarPlay only: Android Auto's service discovery here has no such field.
 - `rightHandDrive` in /info follows the car's driving side (2026-12-03, not car-tested; before, always false): the
   dock goes to the driver's side. native_service decides the side before every session (`NBT_DRIVE_SIDE`, the package

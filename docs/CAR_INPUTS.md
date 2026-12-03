@@ -92,37 +92,6 @@ or a photo of the screen with the box at a known width.
 
 **Send back:** the number from step 3 (full screen display; it may differ in split screen, where there are no overlays).
 
-## cp-rounded-corners-key
-
-**Unknown:** the key in AirPlay's /info with which a car asks the iPhone for rounded corners on the CarPlay picture.
-"Prefer rounded corners" (Advanced) sends one key; until the right one is known it is a guess, `cornerRadius = 20` in
-the display's description (`cp_airplay.c`, `ROUNDED_KEY`). `carplay.rounded-key` in the package replaces it, one line
-`<key> <int|bool|real|string> <value>` (`info:` before the key: in /info itself). The candidates below are guesses too.
-
-**In the car** (parked, the iPhone unplugged between tries):
-
-1. iDrive: Settings > Advanced: tick "Prefer rounded corners".
-2. Plug in the iPhone and look at the corners of the CarPlay picture. What was sent:
-```
-%CAR% "grep -h 'rounded corners' /fs/ram3/nbt-aa-native/carplay-*.log"
-```
-3. Another candidate (unplug the iPhone first, plug it in again after):
-```
-%CAR% "echo roundedCorners bool 1 > /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded-key"
-```
-4. Another one, in /info itself:
-```
-%CAR% "echo info:displayCornerRadius int 20 > /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded-key"
-```
-5. If CarPlay no longer starts with one of them, remove the file:
-```
-%CAR% "rm /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded-key"
-```
-
-**Send back:** for each try, the key and whether the corners changed (a photo helps), and the CarPlay log of a try
-that did not start (`%CAR% "cat /fs/ram3/nbt-aa-native/carplay-<n>.log" > carplay.log`). A key known from elsewhere
-(an Apple document, another receiver's code) is the better answer.
-
 ## bt-sel-00-reconnect
 
 **Unknown:** with "Maintain Bluetooth" unticked, nbt_knob sets the iPhone's Bluetooth selection to `00` (telephone and

@@ -30,8 +30,8 @@
       <!-- "Alternative overlay position" (Advanced, 2026-12-03): off by default, flag decoder.altoverlay, used by
            nbt_decoder (its trip box next to the phone's navigation bar, lower; the other overlays stay) -->
       <raAction id="735"/>
-      <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default, flag carplay.rounded, read by nbt_carplay at
-           each connection (CarPlay only: Android Auto has no such request here) -->
+      <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default (square corners), flag carplay.rounded, read
+           by nbt_carplay at each connection (CarPlay only: Android Auto has no such request here) -->
       <raAction id="736"/>
       <!-- "Maintain Bluetooth" (Advanced, 2026-12-03): off by default (user 2026-12-03), flag maintain-bt-on when ticked,
            read by boot.sh at the next boot (unticked: the CarPlay-only call mode, no natp shim) -->
@@ -646,7 +646,7 @@
           <checkbox id="824" action="714" model="795" text="Use large info overlay"/>
           <!-- nbt_decoder's trip box next to the phone's navigation bar, lower (the other overlays stay) -->
           <checkbox id="837" action="735" model="787" text="Alternative overlay position"/>
-          <!-- CarPlay asks the iPhone for rounded corners, from the next connection on -->
+          <!-- CarPlay's rounded corners; unticked square ones, from the next connection on -->
           <checkbox id="838" action="736" model="788" text="Prefer rounded corners"/>
           <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
           <checkbox id="839" action="737" model="780" text="Maintain Bluetooth *"/>

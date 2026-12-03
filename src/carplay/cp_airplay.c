@@ -512,48 +512,12 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
 #define F_W_MIC 0x10000000ULL
 #define F_W_MEDIA_AAC 0xc00000ULL
 
-/* "Prefer rounded corners" (Advanced, carplay.rounded; 2026-12-03, not car-tested): one key in the main display's
- * description asks the iPhone for rounded corners on the CarPlay picture; unticked, nothing is added (as before).
- * CAR-INPUT(cp-rounded-corners-key): the key is not known (not in this repository, xcertplay's code we follow or the
- * knowledge base shared with us). ROUNDED_KEY is a guess, not a known key; carplay.rounded-key in the package (one
- * line "<key> <int|bool|real|string> <value>", a key starting with "info:" goes into /info itself) replaces it, to try
- * others without a new build. Unknown keys are only ignored by the iPhone as far as we know. */
-#define ROUNDED_KEY "cornerRadius int 20"
-#define ROUNDED_KEY_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded-key"
-
-static void rounded_corners(struct bp* info, struct bp* display)
-{
-    char line[160] = ROUNDED_KEY, key[96], type[16], value[64];
-    struct bp* where = display;
-    const char* name = key;
-    const int n = file_read(ROUNDED_KEY_FILE, line, sizeof(line) - 1);
-    struct bp* v = 0;
-    if (n > 0)
-        line[n] = 0;
-    if (sscanf(line, "%95s %15s %63s", key, type, value) != 3) {
-        say("airplay: rounded corners: \"%s\" is not \"<key> <type> <value>\": nothing asked", line);
-        return;
-    }
-    if (!strncmp(key, "info:", 5)) {
-        where = info;
-        name = key + 5;
-    }
-    if (!strcmp(type, "int"))
-        v = bp_int(strtoll(value, 0, 10));
-    else if (!strcmp(type, "bool"))
-        v = bp_bool(!strcmp(value, "1") || !strcmp(value, "true"));
-    else if (!strcmp(type, "real"))
-        v = bp_real(strtod(value, 0));
-    else if (!strcmp(type, "string"))
-        v = bp_str(value);
-    if (!v) {
-        say("airplay: rounded corners: type \"%s\" not known: nothing asked", type);
-        return;
-    }
-    bp_set(where, name, v);
-    say("airplay: rounded corners asked: %s %s = %s (%s; CAR-INPUT cp-rounded-corners-key)",
-        where == info ? "/info" : "display", name, value, n > 0 ? "carplay.rounded-key" : "provisional key");
-}
+/* "Prefer rounded corners" (Advanced, carplay.rounded; user 2026-12-03): unticked (the default) square corners, ticked
+ * CarPlay's own rounded ones. The keys are those ChairPlay (GPL-3.0, its display.corners, square by default; car-proven
+ * there) sends, written here again: square = cornerMasks true in the main display's description (the screen masks its
+ * corners itself, so the iPhone draws none) and no safe area in the view area when none is set; rounded = neither, a
+ * full-screen safe area drawn over, which is what this code sent before (the iPhone's rounded default). A guessed
+ * cornerRadius key, sent for "rounded" until now, did nothing (car 2026-12-03: rounded either way) and is gone. */
 
 static struct bp* info_plist(void)
 {
@@ -661,16 +625,19 @@ static struct bp* info_plist(void)
     bp_set(area, "viewAreaTransitionControl", bp_int(0));
     bp_set(area, "viewAreaStatusBarEdge", bp_int(0));
     bp_set(area, "viewAreaSupportsFocusTransfer", bp_bool(0));
-    safe = bp_set(area, "safeArea", bp_dict());
-    bp_set(safe, "widthPixels", bp_int(g_opt.width));
-    bp_set(safe, "heightPixels", bp_int(g_opt.height));
-    bp_set(safe, "originXPixels", bp_int(0));
-    bp_set(safe, "originYPixels", bp_int(0));
-    bp_set(safe, "drawUIOutsideSafeArea", bp_bool(1));
+    if (g_opt.rounded) {   /* rounded corners: the full-screen safe area, as before */
+        safe = bp_set(area, "safeArea", bp_dict());
+        bp_set(safe, "widthPixels", bp_int(g_opt.width));
+        bp_set(safe, "heightPixels", bp_int(g_opt.height));
+        bp_set(safe, "originXPixels", bp_int(0));
+        bp_set(safe, "originYPixels", bp_int(0));
+        bp_set(safe, "drawUIOutsideSafeArea", bp_bool(1));
+    }
     bp_set(disp, "initialViewArea", bp_int(0));
     bp_set(disp, "adjacentViewAreas", bp_array());
-    if (g_opt.rounded)
-        rounded_corners(d, disp);
+    if (!g_opt.rounded)   /* square corners: the screen masks its own (see above) */
+        bp_set(disp, "cornerMasks", bp_bool(1));
+    say("airplay: /info corners: %s", g_opt.rounded ? "rounded (Prefer rounded corners)" : "square (cornerMasks)");
     list = bp_set(d, "hidDevices", bp_array());
     bp_add(list, hid_device(HID_KNOB, "BMW iDrive Controller", KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
     bp_add(list, hid_device(HID_MEDIA, "BMW Media Keys", MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));

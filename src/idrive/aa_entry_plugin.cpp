@@ -119,7 +119,7 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //       is asked for 30 fps), [ ] Show frame rate (decoder.showfps, nbt_decoder's overlay), [x] Display volume changes
 //       (no decoder.novolume), [ ] Use large info overlay (decoder.panelsize "full"), [ ] Alternative overlay position
 //       (decoder.altoverlay: nbt_decoder's trip box next to the phone's navigation bar, lower; 2026-12-03),
-//       [ ] Prefer rounded corners (carplay.rounded: nbt_carplay asks the iPhone for rounded corners from the next
+//       [ ] Prefer rounded corners (carplay.rounded: CarPlay's rounded corners, unticked square ones, from the next
 //       connection; CarPlay only), [ ] Maintain Bluetooth * (maintain-bt-on; unticked by default since 2026-12-03, user:
 //       the CarPlay-only call mode and no natp shim, from the next boot; boot.sh), [ ] TEL to CarPlay when BT off
 //       (tel-to-carplay: in that mode the controller's TEL key opens CarPlay's Phone app; nbt_knob at each press),
