@@ -258,9 +258,9 @@ A box at x 875, y 96, 384x167 with a "Trip computer" title line (20 px from the 
   The 12 V battery voltage is not available to iDrive: not in CDS, not in the MOST proxies, not in the Jacinto
   system registers (GPIO only).
 - In split screen (window 800 wide): no box.
-- Long roller push (700 ms, `NBT_PUSH_LONG_MS`, `nbt_knob`): short-term average speed on / off. On, it averages the
-  current speed (CDS `driving.speedActual`) from that moment and shows it at the end of the title line; a short push
-  is still play / pause (now on the release).
+- Short-term average speed: on / off from the cluster's overlay menu (a long roller push, `nbt_knob`, 2026-12-03;
+  until then the long push itself). On, it averages the current speed (CDS `driving.speedActual`) from that moment and
+  shows it at the end of the title line; `/fs/ram3/nbt-aa-avgspeed-now` holds it for the menu.
 - At the start of each session the box is hidden unless "Show info overlay" is ticked in iDrive's Settings
   (flag file `panel-at-start` in the package; default off; ticking or unticking it also shows / hides the box at
   once). There is no other switch: in full width the box's process always runs; while
@@ -270,13 +270,14 @@ A box at x 875, y 96, 384x167 with a "Trip computer" title line (20 px from the 
 - Small box ("Widget size" in iDrive's Android Auto page, full width only, `decoder.panelsize`; user 2026-11-23):
   Full width / Small / Trip only / Car only, each press takes the next; Small is the default. The full box is 384 px wide and its lines need it (up to 365 px
   of text at 22 px), which brings it close to Waze's controls in full width. The paged one is 256 px wide with at most
-  two values per line: page "Trip" = start and duration, distance, average consumption, average speed; page "Car" =
+  two values per line: page "Trip" = start and duration, distance, average consumption, average speed; page "Vehicle" ("Car" until 2026-12-03) =
   range and tank, instantaneous consumption, outside temperature and battery, coolant and oil. The short-term average
   speed is at the end of the title on both pages while it runs; otherwise two dots there show the page, as Android
   Auto shows pages (same size, the current one white, the other grey). As tall as the full box. Small: page 2 while
-  `/fs/ram3/nbt-aa-panel-page2` exists (nbt_knob: a double push of the steering wheel roller goes page 1,
-  page 2, off, page 1; until 2026-11-28 long NAV did); each
-  session starts on page 1; a page change is drawn and uploaded at once (not waiting for the once-a-second update).
+  `/fs/ram3/nbt-aa-panel-page2` exists (the cluster's overlay menu: Trip / Vehicle / Hidden / Large, see
+  [CLUSTER-LISTS.md](CLUSTER-LISTS.md); a double push until 2026-12-03, long NAV until 2026-11-28); each session starts
+  on page 1, on page 2 while `decoder.panelpage2` exists in the package (the menu's "Vehicle" keeps it); a page change
+  is drawn and uploaded at once (not waiting for the once-a-second update).
   Trip only / Car only: one page, no dots.
 
 ## Overlay placement

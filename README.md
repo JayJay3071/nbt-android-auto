@@ -40,7 +40,9 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
   ([docs/WIRELESS.md](docs/WIRELESS.md)). Wireless CarPlay needs the bridge board instead.
 - Phone calls: "Maintain Bluetooth" (Advanced, unticked by default since 2026-12-03) ticked keeps them over Bluetooth as
   before; unticked tries CarPlay's calls
-  without Bluetooth, through the car's own call audio ([docs/CARPLAY.md](docs/CARPLAY.md); not car-tested yet).
+  without Bluetooth, through the car's own call audio ([docs/CARPLAY.md](docs/CARPLAY.md); not car-tested yet). Then
+  the steering wheel's PHONE key shows the iPhone's recent calls in the instrument cluster, with the call screens
+  there too ([docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md); not car-tested).
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
 
@@ -75,6 +77,7 @@ Click **Save diagnostic logs** in the installer and attach the zip to a
 | [docs/WIRELESS.md](docs/WIRELESS.md) | Wireless adapters: what works, what does not and why |
 | [docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md) | Wireless CarPlay through a Radxa ZERO 3W bridge board |
 | [docs/DECODER.md](docs/DECODER.md) | Picture path, settings files, hardware decoding, trip computer widget |
+| [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md) | The instrument cluster's lists: CarPlay's calls, the track, the overlay menu |
 | [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md) | Controller, steering wheel, audio sources, microphone and iDrive page in detail |
 | [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md) | Development log of the Android Auto USB and TLS bring-up |
 | [src/README.md](src/README.md) | Which program on the head unit comes from which source files |

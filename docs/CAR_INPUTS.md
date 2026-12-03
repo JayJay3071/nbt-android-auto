@@ -297,8 +297,7 @@ the radio back after the call?).
 **Unknown:** how the car asks the iPhone to open one of its CarPlay apps. nbt_carplay sends the command `requestUI`
 with the parameter `url` = `mobilephone:` (Apple's CarPlay accessory interface as remembered; not in this repository or
 the knowledge base, which only has the iPhone's `requestUI` to the car when the driver chooses the car's icon). Used for
-the controller's TEL key and the PHONE key without a call, with "Maintain Bluetooth" unticked and "TEL to CarPlay when
-BT off" / "CALL to CarPlay when BT off" ticked (`cp_tel.c`,
+the controller's TEL key, with "Maintain Bluetooth" unticked and "TEL to CarPlay when BT off" ticked (`cp_tel.c`,
 `ui_if_asked`). The package file `carplay.tel-url` (one line) replaces the URL without a new build (an empty file:
 `mobilephone:` as without it).
 
