@@ -72,9 +72,12 @@ When the iPhone is also the car's Bluetooth telephone, a call on CarPlay still m
 the io-amp input `input_stereo_4` and reads the microphone `output_multich_0` during the call (car 2026-12-01). With the
 call on CarPlay that sound is silence. nbt_carplay puts the telephony stream, 48 kHz mono, in shared memory
 `/dev/shmem/nbt-cp-call` (`cp_callshm.h`); `libnbt_a2i_shim.so`, loaded into natp in place of `liba2i_client.so`, writes it
-into natp's `input_stereo_4` buffers while it is fresh, so the call plays over `090` with the car's call volume. When natp
+into channel 2 of natp's `input_stereo_4` buffers (the downlink to the amplifier) while it is fresh, so the call plays over
+`090` with the car's call volume. Channel 1, the Bluetooth uplink to the phone's Bluetooth link, is left as natp wrote it
+(2026-12-03, not car-tested, no audible change expected; until then the call's sound went into both channels). When natp
 writes nothing there (its own capture gets no microphone buffers because ours holds the bus), a thread in the shim plays
-the call into that input with natp's handle. Everything else natp does passes to the car's library unchanged.
+the call into that input with natp's handle, channel 1 silent. Everything else natp does passes to the car's library
+unchanged.
 
 The microphone bus `/output_multich_0` gives its buffers to one reader: when natp opened it first for the call, our
 capture got nothing (car 2026-12-01; the cause of the calls without microphone). The shim copies natp's capture to
