@@ -167,3 +167,6 @@ encrypted control, auth-setup, SETUP, screen frames, audio packets, event connec
   ones.
 - No AAC is offered to the iPhone (audio type 102 is left out): the sound comes as LPCM.
 - `primaryInputDevice` is 3 (knob); xcertplay uses 1 (touch).
+- AirPlay's timing clock (the NTP-like time in the timing answers and `/feedback`) runs on `CLOCK_MONOTONIC`, started
+  at the wall clock's value, and so do the timed waits (USB transfers, lwIP, the wireless iAP2 tunnel): the car sets its
+  wall clock while running (2026-12-03, not car-tested; before, `CLOCK_REALTIME`; as the GPL fork of this code did).

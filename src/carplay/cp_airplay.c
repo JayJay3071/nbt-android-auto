@@ -28,6 +28,7 @@
 #include <time.h>
 #include "cp.h"
 #include "cp_bplist.h"
+#include "cp_clock.h"
 #include "cp_crypto.h"
 
 #define MAIN_UUID "e5f7a68d-7b0f-4305-984b-974f677a150b"
@@ -1029,7 +1030,8 @@ static struct {
     unsigned char raw[1 << 16], plain[1 << 17], q[1 << 17];
     unsigned rawn, plainn, qn;
     pthread_t t;
-} g_tun = {.m = PTHREAD_MUTEX_INITIALIZER, .c = PTHREAD_COND_INITIALIZER, .listen_s = -1, .s = -1};
+    int c_made;   /* c is made (on CLOCK_MONOTONIC) by the first tunnel_open, before anything waits on it */
+} g_tun = {.m = PTHREAD_MUTEX_INITIALIZER, .listen_s = -1, .s = -1};
 
 static int tunnel_write(void* ctx, const unsigned char* b, unsigned n)
 {
@@ -1046,13 +1048,7 @@ static int tunnel_read(void* ctx, unsigned char* b, unsigned n, unsigned ms)
     struct timespec t;
     int r;
     (void)ctx;
-    clock_gettime(CLOCK_REALTIME, &t);
-    t.tv_sec += ms / 1000;
-    t.tv_nsec += (long)(ms % 1000) * 1000000L;
-    if (t.tv_nsec >= 1000000000L) {
-        t.tv_sec++;
-        t.tv_nsec -= 1000000000L;
-    }
+    deadline_mono(&t, ms);   /* g_tun.c waits on CLOCK_MONOTONIC (tunnel_open) */
     pthread_mutex_lock(&g_tun.m);
     while (!g_tun.qn && !g_tun.ended && !g_stop)
         if (pthread_cond_timedwait(&g_tun.c, &g_tun.m, &t))
@@ -1169,6 +1165,10 @@ static int tunnel_open(const struct session* s, unsigned long long seed, unsigne
 {
     char salt[64];
     tunnel_close();
+    if (!g_tun.c_made) {
+        cond_init_mono(&g_tun.c);
+        g_tun.c_made = 1;
+    }
     g_tun.listen_s = net_tcp_listen(0, port);
     if (g_tun.listen_s < 0)
         return -1;
@@ -1192,14 +1192,26 @@ static int tunnel_open(const struct session* s, unsigned long long seed, unsigne
 static pthread_mutex_t g_clock = PTHREAD_MUTEX_INITIALIZER;
 static long long g_offset_ns;   /* the iPhone's clock minus ours */
 static int g_synced;
+static long long g_wall_ns;     /* the wall clock minus CLOCK_MONOTONIC, taken once */
+static int g_wall_taken;
 
+/* Our NTP time (timing answers, /feedback): CLOCK_MONOTONIC (2026-12-03; before, CLOCK_REALTIME: the car sets its wall
+ * clock while running, and a jump shifted every timestamp until the offset caught up), started at the wall clock's
+ * value the first time it is read, so it still reads as an NTP date and runs on without a jump. As the GPL fork of
+ * this code ("Modified by OrpheeGT") did. Not car-tested. */
 static unsigned long long ntp_now(void)
 {
     struct timespec t;
     long long ns;
-    clock_gettime(CLOCK_REALTIME, &t);
+    clock_gettime(CLOCK_MONOTONIC, &t);
     pthread_mutex_lock(&g_clock);
-    ns = (long long)t.tv_sec * 1000000000LL + t.tv_nsec + g_offset_ns;
+    if (!g_wall_taken) {
+        struct timespec w;
+        clock_gettime(CLOCK_REALTIME, &w);
+        g_wall_ns = ((long long)w.tv_sec - t.tv_sec) * 1000000000LL + (w.tv_nsec - t.tv_nsec);
+        g_wall_taken = 1;
+    }
+    ns = (long long)t.tv_sec * 1000000000LL + t.tv_nsec + g_wall_ns + g_offset_ns;
     pthread_mutex_unlock(&g_clock);
     {
         const unsigned long long sec = (unsigned long long)(ns / 1000000000LL) + 2208988800ULL;
