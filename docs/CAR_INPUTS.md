@@ -354,13 +354,12 @@ display off, then START: iDrive put its own pages in front, user 2026-12-03), an
 ## oem-icon
 
 **Unknown:** whether the iPhone shows our car icon and label in CarPlay, and whether pressing it sends `requestUI`
-(as ChairPlay's code expects). No logo is shipped: nbt_carplay draws a plain round icon unless the package holds
-`carplay.oem-icon.png` (a PNG, 16..192 px wide and high, at most 200 KB; e.g. a 120 x 120 BMW roundel of your own).
+(as ChairPlay's code expects). No picture is shipped: nbt_carplay takes, in this order, `carplay.oem-icon.png` in the
+package (a PNG, 16..192 px wide and high, at most 200 KB), the car's own logo (the NBT's iPod logo,
+`/fs/sda0/opt/mm/data/ipodlogo/bmw_310_168.logo`, RGB565 behind an 8-byte header: its round logo cut out and scaled
+to 120 x 120 at each start), a plain round icon.
 
-1. Optionally, copy your PNG to the car (from the folder it is in), then reconnect CarPlay:
-```
-%CAR% "cat > /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.oem-icon.png" < bmw.png
-```
+1. Reconnect CarPlay, look for the BMW icon in its dock / home screen.
 2. Press the BMW icon in CarPlay's dock / home screen, then:
 ```
 %CAR% "grep -e icon -e requestUI /fs/ram3/nbt-aa-native/carplay-*.log"

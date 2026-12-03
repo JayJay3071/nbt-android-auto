@@ -523,8 +523,9 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
 /* The car's own icon in CarPlay (user 2026-12-03, as Android Auto's "BMW"): oemIconVisible, oemIconLabel and oemIcons
  * (PNG data, its size, prerendered) in /info, the keys ChairPlay (GPL-3.0) sends, written here again. Pressing it, the
  * iPhone sends requestUI (enhancedRequestCarUI is declared): nbt_knob does the car's action (/fs/ram3/nbt-aa-oem; MENU,
- * or favourite 8 with "BMW to favourite 8"). The label: the package file carplay.oem-label, else "BMW". The picture:
- * carplay.oem-icon.png in the package (a PNG of at most 192 x 192 and 200 KB; none is shipped), else a plain round
+ * or favourite 8 with "BMW to favourite 8"). The label: the package file carplay.oem-label, else "BMW". The picture,
+ * the first there is: carplay.oem-icon.png in the package (a PNG of at most 192 x 192 and 200 KB); the car's own logo
+ * (oem_icon_car: the NBT's iPod logo, read from the head unit at each start; no picture is shipped); a plain round
  * one drawn here. Not car-tested. */
 #define OEM_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
 static unsigned png_crc(const unsigned char* p, unsigned n, unsigned c)
@@ -556,32 +557,24 @@ static unsigned png_chunk(unsigned char* o, unsigned at, const char* type, const
     return at + 12 + n;
 }
 
-/* a plain round icon, RGBA, the image data as one stored deflate block (size <= 120: under 64 KB) */
-static unsigned char* oem_icon_drawn(unsigned size, unsigned* out_n)
+/* a square RGBA picture (size x size, rows of 4 * size bytes) as a PNG, the image data as one stored deflate block
+ * (size <= 120: under 64 KB) */
+static unsigned char* png_rgba(unsigned size, const unsigned char* rgba, unsigned* out_n)
 {
     const unsigned row = 1 + 4 * size, raw_n = row * size;
     unsigned char* raw = (unsigned char*)calloc(1, raw_n);
     unsigned char* z = (unsigned char*)malloc(raw_n + 11);
     unsigned char* o = (unsigned char*)malloc(raw_n + 128);
     unsigned char ihdr[13];
-    unsigned x, y, a = 1, b = 0, i, at;
-    const double c = (size - 1) / 2.0, r = size / 2.0 - 1;
-    if (!raw || !z || !o) {
+    unsigned y, a = 1, b = 0, i, at;
+    if (!raw || !z || !o || raw_n > 65535) {
         free(raw);
         free(z);
         free(o);
         return 0;
     }
-    for (y = 0; y < size; ++y)
-        for (x = 0; x < size; ++x) {
-            unsigned char* p = raw + y * row + 1 + 4 * x;
-            const double d = sqrt((x - c) * (x - c) + (y - c) * (y - c));
-            double cover = r + 0.5 - d;   /* antialiased edge */
-            const int ring = d > r - 5;
-            cover = cover < 0 ? 0 : cover > 1 ? 1 : cover;
-            p[0] = p[1] = p[2] = (unsigned char)(ring ? 200 : 32);
-            p[3] = (unsigned char)(255 * cover);
-        }
+    for (y = 0; y < size; ++y)   /* filter byte 0, then the row */
+        memcpy(raw + y * row + 1, rgba + y * 4 * size, 4 * size);
     z[0] = 0x78;
     z[1] = 0x01;
     z[2] = 1;   /* the final block, stored */
@@ -610,6 +603,120 @@ static unsigned char* oem_icon_drawn(unsigned size, unsigned* out_n)
     return o;
 }
 
+/* a plain round icon */
+static unsigned char* oem_icon_drawn(unsigned size, unsigned* out_n)
+{
+    unsigned char* px = (unsigned char*)malloc(4 * size * size);
+    unsigned char* png;
+    unsigned x, y;
+    const double c = (size - 1) / 2.0, r = size / 2.0 - 1;
+    if (!px)
+        return 0;
+    for (y = 0; y < size; ++y)
+        for (x = 0; x < size; ++x) {
+            unsigned char* p = px + 4 * (y * size + x);
+            const double d = sqrt((x - c) * (x - c) + (y - c) * (y - c));
+            double cover = r + 0.5 - d;   /* antialiased edge */
+            const int ring = d > r - 5;
+            cover = cover < 0 ? 0 : cover > 1 ? 1 : cover;
+            p[0] = p[1] = p[2] = (unsigned char)(ring ? 200 : 32);
+            p[3] = (unsigned char)(255 * cover);
+        }
+    png = png_rgba(size, px, out_n);
+    free(px);
+    return png;
+}
+
+/* The car's own logo: the NBT keeps the logo it shows on an iPod in /opt/mm/data/ipodlogo (car 2026-12-03):
+ * [width u16][height u16][row bytes u32], little endian, then RGB565 (little endian) rows; bmw_310_168.logo holds a
+ * 206 x 168 picture, the round logo on a light grey ground. Its round logo is found by its dark outer ring (the
+ * bounding box of the dark pixels), cut out as a circle (outside it transparent, the edge smoothed) and scaled to
+ * size x size, 4 x 4 samples per pixel. 0 when there is no such file or no dark ring in it. */
+static unsigned char* oem_icon_car(unsigned size, unsigned* out_n)
+{
+    static const char* const files[] = {"/fs/sda0/opt/mm/data/ipodlogo/bmw_310_168.logo",
+                                        "/fs/sda0/opt/mm/data/ipodlogo/bmw_166_76.logo"};
+    unsigned char* f = (unsigned char*)malloc(160 * 1024);
+    unsigned char *px = 0, *png = 0;
+    unsigned k, w = 0, h = 0, stride = 0, x, y;
+    int n = -1, x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+    if (!f)
+        return 0;
+    for (k = 0; k < sizeof(files) / sizeof(files[0]); ++k) {
+        n = file_read(files[k], f, 160 * 1024);
+        if (n < 8)
+            continue;
+        w = get16le(f);
+        h = get16le(f + 2);
+        stride = get32le(f + 4);
+        if (w >= 32 && h >= 32 && w <= 1024 && stride >= 2 * w && (unsigned)n >= 8 + stride * h)
+            break;
+        n = -1;
+    }
+    if (n < 0) {
+        free(f);
+        return 0;
+    }
+#define LOGO_PX(xx, yy) get16le(f + 8 + (yy) * stride + 2 * (xx))
+    for (y = 0; y < h; ++y)   /* the dark outer ring's bounding box */
+        for (x = 0; x < w; ++x) {
+            const unsigned v = LOGO_PX(x, y);
+            const unsigned luma = ((v >> 11) * 8 * 3 + ((v >> 5) & 63) * 4 * 6 + (v & 31) * 8) / 10;
+            if (luma < 48) {
+                if ((int)x < x0)
+                    x0 = (int)x;
+                if ((int)x > x1)
+                    x1 = (int)x;
+                if ((int)y < y0)
+                    y0 = (int)y;
+                if ((int)y > y1)
+                    y1 = (int)y;
+            }
+        }
+    if (x1 - x0 < 24 || y1 - y0 < 24 || !(px = (unsigned char*)malloc(4 * size * size))) {
+        say("airplay: the car's logo %s: no round logo found in it", files[k]);
+        free(f);
+        return 0;
+    }
+    {
+        const double cx = (x0 + x1 + 1) / 2.0, cy = (y0 + y1 + 1) / 2.0;
+        const double r = ((x1 - x0 + 1) > (y1 - y0 + 1) ? (x1 - x0 + 1) : (y1 - y0 + 1)) / 2.0;
+        const double scale = 2 * r / size;   /* source pixels per icon pixel */
+        for (y = 0; y < size; ++y)
+            for (x = 0; x < size; ++x) {
+                unsigned sr = 0, sg = 0, sb = 0, in = 0, i, j;
+                unsigned char* p = px + 4 * (y * size + x);
+                for (j = 0; j < 4; ++j)
+                    for (i = 0; i < 4; ++i) {
+                        const double sx = cx - r + (x + (i + 0.5) / 4) * scale;
+                        const double sy = cy - r + (y + (j + 0.5) / 4) * scale;
+                        int ix = (int)sx, iy = (int)sy;
+                        unsigned v;
+                        if ((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy) > r * r)
+                            continue;   /* outside the circle: transparent */
+                        ix = ix < 0 ? 0 : ix >= (int)w ? (int)w - 1 : ix;
+                        iy = iy < 0 ? 0 : iy >= (int)h ? (int)h - 1 : iy;
+                        v = LOGO_PX(ix, iy);
+                        sr += (v >> 11) * 255 / 31;
+                        sg += ((v >> 5) & 63) * 255 / 63;
+                        sb += (v & 31) * 255 / 31;
+                        ++in;
+                    }
+                p[0] = (unsigned char)(in ? sr / in : 0);
+                p[1] = (unsigned char)(in ? sg / in : 0);
+                p[2] = (unsigned char)(in ? sb / in : 0);
+                p[3] = (unsigned char)(in * 255 / 16);
+            }
+        say("airplay: the car's logo from %s (%ux%u, its circle %.0f px across at %.0f,%.0f) as a %ux%u icon",
+            files[k], w, h, 2 * r, cx, cy, size, size);
+    }
+#undef LOGO_PX
+    png = png_rgba(size, px, out_n);
+    free(px);
+    free(f);
+    return png;
+}
+
 static void oem_icon(struct bp* d)
 {
     static unsigned char* png;
@@ -636,9 +743,11 @@ static void oem_icon(struct bp* d)
             say("airplay: /info the car's icon from carplay.oem-icon.png (%ux%u, %u bytes)", w, h, png_n);
         } else {
             if (n > 0)
-                say("airplay: carplay.oem-icon.png is no PNG of 16..192 px: the round icon instead");
+                say("airplay: carplay.oem-icon.png is no PNG of 16..192 px: the car's logo instead");
             free(f);
-            png = oem_icon_drawn(120, &png_n);
+            png = oem_icon_car(120, &png_n);
+            if (!png)
+                png = oem_icon_drawn(120, &png_n);
             w = h = 120;
         }
     }
