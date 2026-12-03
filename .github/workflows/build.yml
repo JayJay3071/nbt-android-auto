@@ -70,10 +70,20 @@ jobs:
         run: |
           echo "version=$(date -u +%Y.%m.%d).${GITHUB_RUN_NUMBER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
+      # yasm-1.3.0-win64.exe (FFmpeg's assembly for nbt_decoder, scripts/ffmpeg_qnx.py) needs the Visual C++ 2010
+      # runtime (MSVCR100.dll), which the current windows-latest image does not have (2026-12-01: exit 0xC0000135)
+      - name: Visual C++ 2010 runtime for yasm
+        run: choco install vcredist2010 --no-progress -y
+
       - name: Build
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: python scripts/build_all.py ${VERSION:+--version "$VERSION"}
+        run: |
+          python scripts/build_all.py ${VERSION:+--version "$VERSION"}
+          # build_all.py skips a program whose dependencies fail (as on a PC); here that is an error
+          for p in nbt_decoder nbt_carplay libnbt_a2i_shim.so; do
+            ls build/qnx-build-*/programs/$p >/dev/null || { echo "$p was not built"; exit 1; }
+          done
 
       - name: Upload
         uses: actions/upload-artifact@v6

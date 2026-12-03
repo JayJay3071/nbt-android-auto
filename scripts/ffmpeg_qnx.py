@@ -169,6 +169,11 @@ def yasm():
         urllib.request.urlretrieve(YASM_URL, exe)
     if hashlib.sha256(exe.read_bytes()).hexdigest() != YASM_SHA256:
         raise SystemExit("yasm: SHA-256 mismatch (%s)" % exe)
+    # it is linked against the Visual C++ 2010 runtime; without it Windows refuses to start it (0xC0000135)
+    if subprocess.run([str(exe), "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode \
+            == 0xC0000135:
+        raise SystemExit("yasm-1.3.0-win64.exe needs MSVCR100.dll: install the Visual C++ 2010 x64 runtime "
+                         "(vcredist_x64.exe 2010 SP1 from Microsoft, or: choco install vcredist2010)")
     return str(exe)
 
 

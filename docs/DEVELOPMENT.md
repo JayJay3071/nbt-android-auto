@@ -102,7 +102,9 @@ echo ts^&SK412>local\password.txt
 Once, into `local\`: NBT-AAD at commit 41975f2 (`reference-nbt-aad\`; keep it unmodified, the build applies our
 changes to a copy), Mbed TLS, FFmpeg (its compiled libraries are kept in `ffmpeg-lib-<key>\` and reused), yasm, the
 CarPlay libraries, and MinGit 2.56.1 (`mingit-2.56.1\`: Git for Windows' portable build, used for every git call of
-the build). All are pinned and checked (commit, SHA-256); nothing is installed.
+the build). All are pinned and checked (commit, SHA-256); nothing is installed. yasm (`yasm-1.3.0-win64.exe`) needs the
+Visual C++ 2010 x64 runtime (`MSVCR100.dll`); without it the build stops with that message instead of building
+`nbt_decoder` (the GitHub workflow installs it with `choco install vcredist2010`).
 
 To compile something by hand, in `cmd` (the same variables the build sets; with the toolchain in `C:\QNX650` and the
 license where the installer puts it):
