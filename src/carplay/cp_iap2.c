@@ -64,7 +64,7 @@ struct link {
 
 /* The cluster's messages (2026-12-03): StartListUpdates / ListUpdate (the iPhone's recent calls and favourites),
  * InitiateCall, EndCall and StopListUpdates. In Apple's iAP2 message catalogue (also listed by ChairPlay, GPL-3.0,
- * which does not use them); the parameters as Apple's accessory interface specification gives them, not car-tested.
+ * which does not use them). InitiateCall car-tested here (2026-12-03, redial); the lists' parameters see start_lists.
  * Should the iPhone reject the identification with them, it is sent again without them (l->basic) and CarPlay starts
  * as before. */
 static const unsigned short PHONE_SENT[] = {0x4170, 0x4172, 0x415a, 0x415c};
@@ -321,25 +321,26 @@ static const unsigned char MEDIA_REMOTE[] = {0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01,
                                              0x95, 0x04, 0x09, 0xb0, 0x09, 0xb1, 0x09, 0xb5, 0x09, 0xb6, 0x81, 0x02,
                                              0x75, 0x04, 0x95, 0x01, 0x81, 0x03, 0xc0};
 
-/* StartListUpdates (4170): 0 the recent calls' properties (index, number, name, type), 1 at most 30 of them, 3 the
- * favourites' properties (index, number, name), 4 at most 30. Car 2026-12-03: without 1 / 4 (both optional in Apple's
- * specification as known) the iPhone sent no ListUpdate; so they go too, and the request goes once more 10 s after the
- * start (iap2_run), unless a ListUpdate came. */
+/* StartListUpdates (4170), with the parameter numbers two Audi CarPlay projects use and got the iPhone's lists with,
+ * Bluetooth off (luka-dev's mib2q-carplay-rgi tel_hook.c and ProManiFest2122's mhi2-k3346-carplay-vc k3346_tel.c, both
+ * GPL-3.0; the numbers only, this code is ours): 1 the recent calls' properties (0..9: index, number, name, label,
+ * address book id, service, type, time, duration, occurrences), 3 at most 25 (iOS gives 12 in CarPlay), 4 combine
+ * (1), 6 the favourites' properties (0..5), 8 at most 0 (iOS's own limit). Car 2026-12-03: the numbering remembered
+ * from Apple's specification before (properties 0 / 3) got no answer at all. Once more 10 s after the start (iap2_run)
+ * unless a ListUpdate came. */
 static void start_lists(struct link* l)
 {
-    unsigned char b[128], g[64];
-    unsigned at, gn;
-    gn = prm(g, 0, 0, 0, 0);
-    gn = prm(g, gn, 1, 0, 0);
-    gn = prm(g, gn, 2, 0, 0);
-    gn = prm(g, gn, 6, 0, 0);
-    at = prm(b, 0, 0, g, gn);
-    at = prm_u16(b, at, 1, 30);
-    gn = prm(g, 0, 0, 0, 0);
-    gn = prm(g, gn, 1, 0, 0);
-    gn = prm(g, gn, 2, 0, 0);
-    at = prm(b, at, 3, g, gn);
-    at = prm_u16(b, at, 4, 30);
+    unsigned char b[160], g[64];
+    unsigned at, gn, i;
+    for (gn = 0, i = 0; i <= 9; ++i)
+        gn = prm(g, gn, i, 0, 0);
+    at = prm(b, 0, 1, g, gn);
+    at = prm_u16(b, at, 3, 25);
+    at = prm_u8(b, at, 4, 1);
+    for (gn = 0, i = 0; i <= 5; ++i)
+        gn = prm(g, gn, i, 0, 0);
+    at = prm(b, at, 6, g, gn);
+    at = prm_u16(b, at, 8, 0);
     csm_send(l, 0x4170, b, at);
 }
 
@@ -599,84 +600,106 @@ static void communications(struct link* l, const unsigned char* p, unsigned n)
     cluster_write("/fs/ram3/nbt-cp-signal", b);
 }
 
-/* ListUpdate (4171): 0 RecentsListAvailable, 1 a recent call (group, once per call: 0 index, 1 number, 2 name,
- * 6 type 0 incoming / 1 outgoing / 2 missed), 2 RecentsListCount, 3 FavoritesListAvailable, 4 a favourite (group:
- * 0 index, 1 number, 2 name), 5 FavoritesListCount. An update with entries or a count of a list replaces that list.
- * The first entry of each list is logged with its parameters (not car-tested: the numbering is Apple's as known). */
-static void list_entry(struct link* l, const unsigned char* e, unsigned en, int fav, char* out, unsigned size,
-                       unsigned* at, int log)
+/* ListUpdate (4171), numbered as the projects named at start_lists: 0 the recent calls available, 1 one recent call
+ * (group: 0 index u16, 1 number, 2 name, 6 type 1 received / 2 dialled / 3 missed), 2 their count (u16); 5 the
+ * favourites available, 6 one favourite (0 index, 1 number, 2 name), 7 their count. A list may come in several
+ * updates: the count sets its length, each entry goes to its index (as those projects merge it). Each list is
+ * written whole after every update that touched it; the first entry of each list is logged with its parameters. */
+enum { LIST_MAX = 30 };
+struct list_entry {
+    char number[64], name[96];
+    int type;
+};
+static struct phone_list {
+    struct list_entry e[LIST_MAX];
+    unsigned n;
+    int logged;
+} g_rec, g_fav;
+
+static void list_entry(struct link* l, struct phone_list* pl, const unsigned char* e, unsigned en, int fav)
 {
-    char number[64] = "", name[96] = "";
-    unsigned len, a = 0;
-    int type = -1;
+    unsigned len, a = 0, index = pl->n;
     const unsigned char* v;
+    struct list_entry x;
+    memset(&x, 0, sizeof(x));
+    x.type = -1;
+    if ((v = prm_find(e, en, 0, &len)) != 0 && len == 2)
+        index = get16(v);
     if ((v = prm_find(e, en, 1, &len)) != 0)
-        text_of(number, sizeof(number), v, len);
+        text_of(x.number, sizeof(x.number), v, len);
     if ((v = prm_find(e, en, 2, &len)) != 0)
-        text_of(name, sizeof(name), v, len);
+        text_of(x.name, sizeof(x.name), v, len);
     if (!fav && (v = prm_find(e, en, 6, &len)) != 0 && len >= 1)
-        type = v[0];
-    if (log) {
+        x.type = v[0];
+    if (!pl->logged++) {
         char ids[96] = "";
         unsigned k = 0;
         while (a + 4 <= en && k + 12 < sizeof(ids)) {
-            const unsigned pl = get16(e + a);
-            k += (unsigned)snprintf(ids + k, sizeof(ids) - k, " %u(%u)", get16(e + a + 2), pl >= 4 ? pl - 4 : 0);
-            if (pl < 4)
+            const unsigned p = get16(e + a);
+            k += (unsigned)snprintf(ids + k, sizeof(ids) - k, " %u(%u)", get16(e + a + 2), p >= 4 ? p - 4 : 0);
+            if (p < 4)
                 break;
-            a += pl;
+            a += p;
         }
-        say("%s: %s, first entry: parameters%s; number \"%s\", name \"%s\", type %d", l->name,
-            fav ? "favourites" : "recent calls", ids, number, name, type);
+        say("%s: %s, first entry: parameters%s; index %u, type %d", l->name, fav ? "favourites" : "recent calls", ids,
+            index, x.type);
     }
-    if (!number[0] && !name[0])
+    if (index >= LIST_MAX)
         return;
-    if (*at < size)
-        *at += (unsigned)snprintf(out + *at, size - *at, "%c\t%s\t%s\n",
-                                  fav ? 'f' : type == 0 ? 'i' : type == 1 ? 'o' : type == 2 ? 'm' : '?', number, name);
-    if (*at >= size)
-        *at = size - 1;
+    pl->e[index] = x;
+    if (pl->n <= index)
+        pl->n = index + 1;
+}
+
+static void list_file(struct phone_list* pl, int fav, const char* path)
+{
+    static char b[8192];
+    unsigned i, at = 0;
+    b[0] = 0;
+    for (i = 0; i < pl->n && at < sizeof(b) - 1; ++i) {
+        const struct list_entry* x = &pl->e[i];
+        if (!x->number[0] && !x->name[0])
+            continue;
+        at += (unsigned)snprintf(b + at, sizeof(b) - at, "%c\t%s\t%s\n",
+                                 fav ? 'f' : x->type == 1 ? 'i' : x->type == 2 ? 'o' : x->type == 3 ? 'm' : '?',
+                                 x->number, x->name);
+    }
+    if (at >= sizeof(b))
+        b[sizeof(b) - 1] = 0;
+    cluster_write(path, b);
 }
 
 static void lists(struct link* l, const unsigned char* p, unsigned n)
 {
-    static char rec[8192], fav[8192];
-    unsigned rn = 0, fn = 0, a = 0, nrec = 0, nfav = 0;
-    int have_rec = 0, have_fav = 0;
-    static int logged_rec, logged_fav;
-    rec[0] = fav[0] = 0;
+    unsigned a = 0;
+    int rec = 0, fav = 0;
     l->lists_seen = 1;
     while (a + 4 <= n) {
         const unsigned pl = get16(p + a), id = get16(p + a + 2);
         const unsigned char* v = p + a + 4;
         if (pl < 4 || a + pl > n)
             break;
-        if (id == 1) {
-            list_entry(l, v, pl - 4, 0, rec, sizeof(rec), &rn, !logged_rec++);
-            ++nrec;
-            have_rec = 1;
-        } else if (id == 4) {
-            list_entry(l, v, pl - 4, 1, fav, sizeof(fav), &fn, !logged_fav++);
-            ++nfav;
-            have_fav = 1;
-        } else if (id == 2 || id == 5) {
-            say("%s: %s count %u", l->name, id == 2 ? "recent calls" : "favourites",
-                pl - 4 == 2 ? get16(v) : pl - 4 >= 1 ? v[0] : 0);
-            if (id == 2)
-                have_rec = 1;
-            else
-                have_fav = 1;
-        } else if (id == 0 || id == 3)
-            say("%s: %s %savailable", l->name, id == 0 ? "recent calls" : "favourites", pl > 4 && v[0] ? "" : "not ");
+        if (id == 1 || id == 6)
+            list_entry(l, id == 1 ? &g_rec : &g_fav, v, pl - 4, id == 6);
+        else if ((id == 2 || id == 7) && pl - 4 == 2) {
+            struct phone_list* t = id == 2 ? &g_rec : &g_fav;
+            t->n = get16(v) < LIST_MAX ? get16(v) : LIST_MAX;
+            say("%s: %s count %u", l->name, id == 2 ? "recent calls" : "favourites", get16(v));
+        } else if ((id == 0 || id == 5) && pl > 4)
+            say("%s: %s %savailable", l->name, id == 0 ? "recent calls" : "favourites", v[0] ? "" : "not ");
+        if (id <= 2)
+            rec = 1;
+        else if (id >= 5 && id <= 7)
+            fav = 1;
         a += pl;
     }
-    if (have_rec) {
-        say("%s: recent calls: %u", l->name, nrec);
-        cluster_write("/fs/ram3/nbt-cp-recents", rec);
+    if (rec) {
+        say("%s: recent calls: %u", l->name, g_rec.n);
+        list_file(&g_rec, 0, "/fs/ram3/nbt-cp-recents");
     }
-    if (have_fav) {
-        say("%s: favourites: %u", l->name, nfav);
-        cluster_write("/fs/ram3/nbt-cp-favourites", fav);
+    if (fav) {
+        say("%s: favourites: %u", l->name, g_fav.n);
+        list_file(&g_fav, 1, "/fs/ram3/nbt-cp-favourites");
     }
 }
 
@@ -1033,6 +1056,8 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
         flag_clear("/fs/ram3/nbt-cp-call");
         flag_clear("/fs/ram3/nbt-cp-recents");
         flag_clear("/fs/ram3/nbt-cp-favourites");
+        memset(&g_rec, 0, sizeof(g_rec));
+        memset(&g_fav, 0, sizeof(g_fav));
         g_np.written[0] = 0;
     }
     r = l->authenticated ? 0 : -1;

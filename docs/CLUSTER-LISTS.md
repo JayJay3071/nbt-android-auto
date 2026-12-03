@@ -43,9 +43,14 @@ A long push again closes it. The overlay's second page is called "Vehicle" now (
 
 **Every list** closes 5 s after the last action (the track list 10 s, the call screens see above).
 
-Without a list from the iPhone (car 2026-12-03: it sent none to the first request) the phone list holds "Redial"
-(iAP2 InitiateCall, redial) and "Phone app" (CarPlay's Phone app, as the TEL option) and says the list is not
-available. nbt_carplay asks for the lists with their maximum lengths now, and once more 10 s after the start.
+Without a list from the iPhone the phone list holds "Redial" (iAP2 InitiateCall, redial; car-tested 2026-12-03) and
+"Phone app" (CarPlay's Phone app, as the TEL option) and says the list is not available; with a list they are not
+shown. Car 2026-12-03: the iPhone answered nothing to the request numbered as remembered from Apple's specification.
+It is numbered now as two Audi CarPlay projects send it and got the lists with, Bluetooth off (luka-dev's
+mib2q-carplay-rgi and ProManiFest2122's mhi2-k3346-carplay-vc, GPL-3.0; the numbers only): request 1 / 3 / 4 / 6 / 8,
+reply 0-2 recent calls (available, entry, count), 5-7 favourites, entries by index over several updates, call type
+1 received / 2 dialled / 3 missed. Those projects report empty lists from iOS 26.6-26.7 and full ones from 27.2.
+nbt_carplay asks again 10 s after the start unless a list came.
 
 The phone list opens on PHONE's release, as the HMI's own does: opened on the press (first car test) it came before
 the HMI's "Connect telephone" and lost. It is sent again 250 ms later, and 3.4 s later as long as the HMI's
@@ -98,7 +103,7 @@ roller (`80` up, `7e` down, `7f` no step), C31 push (`01` / `00`), 400 PHONE.
 |---|---|
 | `/fs/ram3/nbt-cp-call` | `status direction` (CallStateUpdate), number, name |
 | `/fs/ram3/nbt-cp-signal` | signal strength 0..5 (CommunicationsUpdate) |
-| `/fs/ram3/nbt-cp-recents` | per call: `i`/`o`/`m`/`?` TAB number TAB name |
+| `/fs/ram3/nbt-cp-recents` | per call, newest first: `i`/`o`/`m`/`?` (received / dialled / missed) TAB number TAB name |
 | `/fs/ram3/nbt-cp-favourites` | per favourite: `f` TAB number TAB name |
 | `/fs/ram3/nbt-cp-nowplaying` | title, artist, `queue index queue count` |
 | `/fs/ram3/nbt-cp-cmd` | from nbt_knob: `dial <number>` (InitiateCall), `end` (EndCall) |
