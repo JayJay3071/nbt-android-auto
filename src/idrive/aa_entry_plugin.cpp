@@ -429,6 +429,15 @@ bool g_phoneJumpDone=false;
 // BACK from our page: the hold state's full screen keeps BACK from iDrive, so the normal view first, the key 300 ms
 // later (as KeyWatch does for the driver's keys). CAR-INPUT(phone-key-jump): whether BACK lands where it should.
 const char* const kPhoneCallFlag="/fs/ram3/nbt-aa-phonecall";
+// Car 2026-12-03 (user): after a call dialled from CarPlay, iDrive went back to the screen before CarPlay. Our page
+// lost the focus as our call connection 090 ended, with no key and no BACK of ours: iDrive took the screen itself (as
+// with its call screens for a Bluetooth call; our own 090 is left out of those, kCall). nbt_knob writes kTelUp while our
+// ring / call focus is up; if CarPlay was in front when it came up, and our page loses the focus while it is up or
+// within 3 s of its end, without an iDrive key of the driver's (g_driverLeftMs), a BACK of ours (g_ownBackMs) or a
+// PHONE-key jump being handled, the show request brings CarPlay back at once. Not car-tested.
+const char* const kTelUp="/fs/ram3/nbt-cp-tel-up";
+bool g_telUpSeen=false,g_telUpOverCp=false;
+long long g_telUpEndMs=0,g_ownBackMs=-100000;
 long long g_phoneJumpVerifyAtMs=0,g_phoneStayAtMs=0,g_backKeyAtMs=0;
 bool g_telBack=false;
 long long g_telBackFromMs=0,g_telNoCallMs=0;
@@ -901,10 +910,29 @@ void TargetPoll::run() {
                 else plog("call over: CarPlay not on screen, nothing to do",0);
             }
         }
+        {   // see kTelUp
+            const bool up=access(kTelUp,F_OK)==0;
+            if(up!=g_telUpSeen){
+                g_telUpSeen=up;
+                if(up){g_telUpOverCp=running&&e->holdFocused();g_telUpEndMs=0;}
+                else g_telUpEndMs=now;
+            }
+            if(g_telUpOverCp&&!up&&g_telUpEndMs&&now-g_telUpEndMs>3000)g_telUpOverCp=false;
+            if(g_telUpOverCp&&running&&!e->holdFocused()&&!g_pdcActive&&!g_phoneJumpFromMs&&!g_phoneStayAtMs&&
+               !g_phoneBackAtMs&&!g_backKeyAtMs){
+                g_telUpOverCp=false;
+                const long long from=up?now-1000:g_telUpEndMs-1000;
+                if(g_driverLeftMs>=from||access(kLeave,F_OK)==0)plog("our call connection: the driver chose iDrive, nothing to do",0);
+                else if(now-g_ownBackMs<3000)plog("our call connection: our own BACK, nothing to do",0);
+                else{touch(kShowRequest);plog(up?"our call connection: iDrive took the screen, CarPlay back":
+                                                  "our call connection ended, iDrive took the screen: CarPlay back",0);}
+            }
+        }
         if(g_backKeyAtMs&&now>=g_backKeyAtMs){
             g_backKeyAtMs=0;
             int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
             if(fd>=0){write(fd,"02\n",3);close(fd);}
+            g_ownBackMs=now;
             plog("BACK to iDrive (nbt_knob sends it)",0);
         }
         if(g_callShowAtMs&&now>=g_callShowAtMs){g_callShowAtMs=0;touch(kShowRequest);plog("call screen: show request after the MENU",0);}

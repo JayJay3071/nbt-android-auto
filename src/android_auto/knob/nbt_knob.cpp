@@ -1349,6 +1349,16 @@ void telIfNeeded() {
     if (!wantCall) telFocusDown(g_telCall, want.empty() ? "nbt_carplay wants nothing" : "the call is not wanted");
     if (telFocusStep(g_telRing) < 0) g_telFailed = true;
     if (telFocusStep(g_telCall) < 0) g_telFailed = true;
+    {   // /fs/ram3/nbt-cp-tel-up while our ring or call focus is up (093 / 090 built): the HMI plugin brings CarPlay back
+        // when iDrive takes the screen as that connection ends (aa_entry_plugin, g_telUpOverCp)
+        static bool upShown = false;
+        const bool up = g_telRing.step == 3 || g_telRing.step == 4 || g_telCall.step == 3 || g_telCall.step == 4;
+        if (up != upShown) {
+            upShown = up;
+            if (up) { if (FILE* f = fopen("/fs/ram3/nbt-cp-tel-up", "w")) fclose(f); }
+            else unlink("/fs/ram3/nbt-cp-tel-up");
+        }
+    }
     // the order down: the call focus released and unregistered first, then the scenario
     if (!wantScenario && g_telCall.step == 0) nadRemove("the call path is down");
     if (want == "ring") {
