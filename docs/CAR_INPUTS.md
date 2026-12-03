@@ -354,8 +354,9 @@ display off, then START: iDrive put its own pages in front, user 2026-12-03), an
 ## oem-icon
 
 **Unknown:** whether the iPhone shows our car icon and label in CarPlay, and whether pressing it sends `requestUI`
-(as ChairPlay's code expects). No picture is shipped: nbt_carplay takes, in this order, `carplay.oem-icon.png` in the
-package (a PNG, 16..192 px wide and high, at most 200 KB), the car's own logo (the NBT's iPod logo,
+(as ChairPlay's code expects). No picture is committed: nbt_carplay takes, in this order, `carplay.oem-icon.png` in the
+package (a PNG, 16..192 px wide and high, at most 200 KB; the payload takes it from `local/carplay.oem-icon.png` when
+that exists, installer/make_payload.py), the car's own logo (the NBT's iPod logo,
 `/fs/sda0/opt/mm/data/ipodlogo/bmw_310_168.logo`, RGB565 behind an 8-byte header: its round logo cut out and scaled
 to 120 x 120 at each start), a plain round icon.
 

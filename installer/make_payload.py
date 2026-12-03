@@ -102,6 +102,12 @@ def main():
     if carplay and carplay.is_file():
         files = list(files) + [(carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700')]
         print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
+    # CarPlay's car icon (2026-12-03): local/carplay.oem-icon.png, the driver's own picture (local/ is not committed),
+    # goes to the package when it is there; nbt_carplay takes it before the car's own logo (cp_airplay.c, oem_icon)
+    icon = REPO / 'local' / 'carplay.oem-icon.png'
+    if icon.is_file():
+        files = list(files) + [(icon, 'rt/carplay.oem-icon.png', RT + '/carplay.oem-icon.png', '644')]
+        print('including', icon, "(CarPlay's car icon)")
     shim = args.built.resolve() / 'programs' / 'libnbt_a2i_shim.so' if args.built else None
     if shim and shim.is_file():
         files = list(files) + [(shim, 'rt/libnbt_a2i_shim.so', RT + '/libnbt_a2i_shim.so', '755')]
