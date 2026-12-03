@@ -253,6 +253,11 @@ struct session {
 };
 
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;   /* g_cur and event sends */
+/* The current session: the last one that finished pair-verify (2026-12-03; before, the last connection, also one that
+ * only asked for /info). The screen, the audio streams and the microphone belong to the whole process: only the
+ * current session sets them up (SETUP of streams), tears them down (TEARDOWN) or ends them with its own end; a SETUP of
+ * streams from an older session is refused (403), its TEARDOWN ignored, as in the GPL fork of this code ("Modified by
+ * OrpheeGT"). Before, an older session's SETUP or end closed the current one's screen and sound. */
 static struct session* g_cur;
 static int g_sessions;
 static const struct iap2_carplay* g_wireless;              /* wireless: the iAP2 tunnel's CarPlay parameters */
@@ -371,8 +376,11 @@ static unsigned char* build_response(const struct request* q, const struct respo
 {
     char head[512];
     int k = snprintf(head, sizeof(head), "%s %d %s\r\n", q->protocol, a->status,
-                     a->status == 200 ? "OK" : a->status == 400 ? "Bad Request" : a->status == 404 ? "Not Found"
-                                                                                                  : "Internal Server Error");
+                     a->status == 200   ? "OK"
+                     : a->status == 400 ? "Bad Request"
+                     : a->status == 403 ? "Forbidden"
+                     : a->status == 404 ? "Not Found"
+                                        : "Internal Server Error");
     unsigned char* out;
     if (a->type)
         k += snprintf(head + k, sizeof(head) - k, "Content-Type: %s\r\n", a->type);
@@ -769,6 +777,9 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         s->c.n_read = s->c.n_write = 0;
         s->have_shared = 1;
         s->encrypt_next = 1;   /* after this answer */
+        pthread_mutex_lock(&g_m);
+        g_cur = s;             /* the current session from now on (see g_cur) */
+        pthread_mutex_unlock(&g_m);
         tlv_byte(out, &at, T_STATE, 4);
         say("airplay: pair-verify done: iPhone %s, control connection encrypted from now on", id);
     } else {
@@ -1320,6 +1331,15 @@ static void* timing_tx(void* arg)
 
 /* ---- SETUP ---- */
 
+static int is_current(const struct session* s)
+{
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = g_cur == s;
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
 static void stream_key(const struct session* s, unsigned long long connection, const char* label, unsigned char key[32])
 {
     char salt[64];
@@ -1370,8 +1390,15 @@ static void setup_session(struct session* s, const struct bp* d, struct response
 
 static void setup_streams(struct session* s, const struct bp* list, struct response* a)
 {
-    struct bp *answer = bp_dict(), *streams = bp_set(answer, "streams", bp_array());
+    struct bp *answer, *streams;
     unsigned i;
+    if (!is_current(s)) {   /* an older session would close the current one's screen and sound */
+        say("airplay: SETUP of streams from a session that is not the current one: refused");
+        a->status = 403;
+        return;
+    }
+    answer = bp_dict();
+    streams = bp_set(answer, "streams", bp_array());
     for (i = 0; i < list->n; ++i) {
         const struct bp* st = list->items[i];
         const long long type = bp_num_or(st, "type", -1);
@@ -1452,6 +1479,10 @@ static void teardown(struct session* s, const struct bp* d)
 {
     const struct bp* list = bp_get(d, "streams");
     unsigned i;
+    if (!is_current(s)) {
+        say("airplay: TEARDOWN from a session that is not the current one: ignored");
+        return;
+    }
     if (!list || list->type != BP_ARRAY || !list->n) {
         say("airplay: TEARDOWN of everything");
         screen_close();
@@ -1613,14 +1644,18 @@ static int send_answer(struct session* s, const struct request* q, struct respon
 
 static void session_end(struct session* s)
 {
+    int current;
     s->closing = 1;
     pthread_mutex_lock(&g_m);
-    if (g_cur == s)
+    current = g_cur == s;
+    if (current)
         g_cur = 0;
     pthread_mutex_unlock(&g_m);
-    mic_stop();
-    screen_close();
-    audio_stream_close(-1);
+    if (current) {   /* only the session they belong to ends them (see g_cur) */
+        mic_stop();
+        screen_close();
+        audio_stream_close(-1);
+    }
     if (s->tunnel)
         tunnel_close();
     if (s->ev_thread_on)
@@ -1646,8 +1681,7 @@ static void* session_thread(void* arg)
     char peer[80];
     say("airplay: connection from %s", net_text(&s->peer, peer, sizeof(peer)));
     pthread_mutex_lock(&g_m);
-    g_cur = s;
-    ++g_sessions;
+    ++g_sessions;   /* g_cur: at pair-verify */
     pthread_mutex_unlock(&g_m);
     while (!g_stop) {
         struct request q;
