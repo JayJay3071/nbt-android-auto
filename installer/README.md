@@ -43,7 +43,8 @@ two installed folders. **Save diagnostic logs** downloads the logs as a zip, e.g
 
 Every file is written as `.tmp` first, read back, compared byte by byte and only then renamed. No other system file
 is changed. In memory only, gone at the next reboot: at every boot `boot.sh` links the CarPlay call library as the car's
-hands-free engine's `/opt/speech/lib/liba2i_client.so` (process manager link, docs/CARPLAY.md), and the service keeps
+hands-free engine's `/opt/speech/lib/liba2i_client.so` (process manager link, docs/CARPLAY.md; not with "Maintain
+Bluetooth" unticked in iDrive's Advanced settings), and the service keeps
 its state in `/fs/ram3` and `/dev/shmem`. After **Uninstall**, reboot the head unit: the hands-free engine keeps the
 library loaded until then (it only passes the car's audio through while no CarPlay call runs).
 

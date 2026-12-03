@@ -120,6 +120,17 @@ boot (`a2i-shim.off`); `a2i-shim.sh status` shows the link, natp's libraries and
 `/fs/ram3/nbt-a2i-shim.log`). Car-tested 2026-12-01: call sound over `090` with the radio on, the microphone in every
 call.
 
+### Maintain Bluetooth (Advanced) and the CarPlay-only call mode
+
+"Maintain Bluetooth *" in iDrive's Advanced settings (2026-12-03, not car-tested), ticked by default: everything above,
+as before (the iPhone stays the car's Bluetooth telephone with Audio unticked while CarPlay runs, its calls over `090`
+through the shim, iDrive's phone menu kept). Unticked (`maintain-bt-off` in the package): the CarPlay-only call mode,
+after the next reboot. The mode is decided once per boot by boot.sh, like the shim's link, and kept in
+`/fs/ram3/nbt-cp-bt-mode` (`on` / `off`); in the `off` mode the shim is not linked at all (`a2i-shim: not linked
+(Maintain Bluetooth off)` in `/fs/ram3/nbt-aa-boot.log`). What the mode does is built up in the following commits:
+the Bluetooth selection, the telephony rate, the ring and call paths, the call plan, the microphone, the screen and
+the keys, the safety rules.
+
 ## The car's authentication chip
 
 `dev-i2c` (`/opt/sys/etc/i2c-conf_x86.cfg`) has it on I2C bus 0 as slave `acp`, address 0x20, node
