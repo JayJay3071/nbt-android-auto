@@ -2333,9 +2333,32 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
 // HMI sends to VideoApp's VideoConnectionMaster / VideoSink when a stock video page opens. Nothing is ever sent.
 unsigned g_traced = 0;
 int g_filter[8], g_filter_n = 0;          // --filter D7,D8: only these FBlocks (plus everything to/from our device)
+// --notify CA (2026-12-03, the cluster's lists): a --trace copy subscribes to all properties of these FBlocks (instance
+// 00) at 2020..202F, the head unit's devices (which one hosts an FBlock changes between boots), and unsubscribes at
+// its end. The host then sends us what it sends its other subscribers, e.g. iDrive's HMI the cluster's list (FBlock CA,
+// KombiMiscFkts: KIListInfo / KIListContent / KIListPosition in HmiMain3D), which is otherwise only sent away from the
+// head unit, out of a tap's sight. A device without the FBlock answers with an error, nothing else.
+int g_notify[4], g_notify_n = 0;
+void notifyAll(nbt::most::Client& most, bool set) {
+    const uint16_t me = (uint16_t)most.deviceId();
+    for (int f = 0; f < g_notify_n; ++f)
+        for (unsigned dev = 0x2020; dev <= 0x202F; ++dev) {
+            nbt::most::Msg m;
+            m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
+            m.dst = (uint16_t)dev; m.src = me; m.fblock = (uint8_t)g_notify[f]; m.inst = 0x00; m.fkt = 0x001;
+            m.opType = 0x0;   // Set: control 00 SetAll / 02 ClearAll, then the device to notify
+            const uint8_t d[3] = { (uint8_t)(set ? 0x00 : 0x02), (uint8_t)(me >> 8), (uint8_t)me };
+            m.data.assign(d, d + 3);
+            most.send(m);
+            usleep(20000);
+        }
+    printf("nbt_knob: notification %s for %04X: FBlock(s)", set ? "set" : "cleared", me);
+    for (int f = 0; f < g_notify_n; ++f) printf(" %02X", g_notify[f]);
+    printf(" at 2020..202F\n");
+}
 unsigned g_mydev = 0;
 void onTap(const nbt::most::View& m, nbt::most::MsgClass, void*) {
-    char line[360]; int n;
+    char line[2048]; int n;   // 600 payload bytes (the cluster's list contents, --notify CA)
     if (g_filter_n) {
         bool hit = g_mydev && (m.dst == g_mydev || m.src == g_mydev);
         for (int i = 0; i < g_filter_n && !hit; ++i) hit = m.fblock == g_filter[i];
@@ -2345,7 +2368,7 @@ void onTap(const nbt::most::View& m, nbt::most::MsgClass, void*) {
     n = snprintf(line, sizeof(line), "%ld.%03ld %04X->%04X %02X/%02X fkt=%03X op=%X tx=%u var=%u/%u tag=%u len=%u:", (long)t.tv_sec,
                  t.tv_nsec / 1000000, m.src, m.dst, m.fblock, m.inst, m.fkt, m.op, m.txType, m.varTag, m.varVal, m.hdrTag,
                  (unsigned)m.len);
-    for (size_t i = 0; i < m.len && i < 48 && n < (int)sizeof(line) - 4; ++i) n += snprintf(line + n, sizeof(line) - n, " %02x", m.data[i]);
+    for (size_t i = 0; i < m.len && i < 600 && n < (int)sizeof(line) - 4; ++i) n += snprintf(line + n, sizeof(line) - n, " %02x", m.data[i]);
     printf("%s\n", line);
     ++g_traced;
 }
@@ -2402,6 +2425,10 @@ int main(int argc, char** argv) {
             m.opType = (uint8_t)v[4]; m.txType = v[5]; m.varTag = v[6]; m.varVal = v[7]; m.hdrTag = v[8];
             for (size_t j = 0; k == 10 && hex[j] && hex[j + 1]; j += 2) { unsigned b; sscanf(hex + j, "%2x", &b); m.data.push_back((uint8_t)b); }
             sends.push_back(m);
+        }
+        else if (!strcmp(argv[i], "--notify") && i + 1 < argc) {
+            char* s = argv[++i];
+            while (*s && g_notify_n < 4) { g_notify[g_notify_n++] = (int)strtoul(s, &s, 16); if (*s == ',') ++s; else break; }
         }
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--fifo") && i + 1 < argc) g_fifo = argv[++i];
@@ -2524,6 +2551,7 @@ int main(int argc, char** argv) {
         for (int w = 0; w < 50 && most.state() != nbt::most::kUp; ++w) usleep(100000);
         g_mydev = most.deviceId();
     }
+    if (trace && g_notify_n && most.state() == nbt::most::kUp) notifyAll(most, true);
     bool subscribed = false;
     int counterAsks = 0;
     long long nextCounterAsk = 0;
@@ -2595,6 +2623,7 @@ int main(int argc, char** argv) {
     }
     if (g_promptBuilt) { connectionCmd(most, 0x054, g_promptConn); unlink(kPromptReady); usleep(200000); }
     if (subscribed) { sourceNotification(most, false); usleep(200000); }
+    if (trace && g_notify_n) { notifyAll(most, false); usleep(200000); }
     printf("nbt_knob: end forwarded=%u dropped=%u\n", g_sent, g_dropped);
     fflush(stdout);
     _exit(0);   // the DSI library threads are not joined; leave without running their destructors
