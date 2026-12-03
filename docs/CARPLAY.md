@@ -142,7 +142,10 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   lists the car's own Bluetooth address in `bluetoothIDs` (after the bridge board's / ours; nbt_knob reads it from 204C,
   54/00 fkt 201 BD_Address, into `/fs/ram3/nbt-bt-own-addr`), so the iPhone takes the car's Bluetooth for this CarPlay
   car, as with built-in CarPlay; the package file `carplay.no-car-btid` leaves it out
-  ([CAR_INPUTS.md](CAR_INPUTS.md#bt-own-id)).
+  ([CAR_INPUTS.md](CAR_INPUTS.md#bt-own-id)). The Bluetooth unit's MOST address is not fixed (car 2026-12-03: 204B on
+  one boot, 204C on others): nbt_knob learns it from its answers on 54/00 (also to iDrive), and asks 2040..205F for
+  `BD_Address` when it has heard nothing 5 s after its start (`[BT] the Bluetooth unit is at ...`); the telephone
+  unit's (50/xx, 204E before) is learned the same way.
 - Telephony rate: the iPhone is offered telephony and its microphone at 8 kHz mono only (wired; before and with
   Maintain Bluetooth ticked: 8, 16 or 24 kHz), the rate of the car's NAD links the call runs through, so the voice is
   not resampled. `NBT_NAD_16K=1` or the package file `nad-16k` tries 16 kHz on the NAD links and offers 16 kHz instead

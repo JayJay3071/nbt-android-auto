@@ -597,6 +597,13 @@ bool telModeOff() {
     return !strncmp(b, "off", 3);
 }
 pthread_mutex_t g_btMx = PTHREAD_MUTEX_INITIALIZER;
+// The Bluetooth unit's MOST address is not fixed (car 2026-12-03, a trace: 204B on one boot, 204C on others; the other
+// head unit devices shift too). It was 204C here, so on a 204B boot every request went nowhere and every answer was
+// dropped ("204C not heard yet"), and the iPhone stayed connected. Now learned from the traffic: a message on 54/00 with
+// a server answer (status or result, op C / D; not an error, which any device without 54 may send) comes from the unit, also when it answers iDrive. Until then
+// 204C; nothing heard 5 s after the start: one Get of BD_Address to 2040..205F (read only), the one that answers is it.
+volatile unsigned g_btUnit = 0x204C;
+volatile bool g_btUnitKnown = false;
 unsigned g_btHandle = 0;              // under g_btMx: our pending request (0 = none)
 int g_btResult = 0;                   // under g_btMx: 1 done, -1 refused, 0 waiting
 bool g_btUnitSeen = false;            // under g_btMx: 204C has sent something since the start
@@ -695,7 +702,7 @@ void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel, bool off)
     const unsigned handle = btNextHandle();
     nbt::most::Msg m;
     m.txType = 0; m.varTag = 1; m.varVal = 0;
-    m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0xC13; m.opType = 0x6;
+    m.dst = (uint16_t)g_btUnit; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0xC13; m.opType = 0x6;
     m.hdrTag = 0xFFFFu;
     const uint8_t d[9] = { (uint8_t)(handle >> 8), (uint8_t)handle, a[0], a[1], a[2], a[3], a[4], a[5], (uint8_t)sel };
     m.data.assign(d, d + 9);
@@ -712,7 +719,13 @@ void btSend(nbt::most::Client& most, const uint8_t a[6], unsigned sel, bool off)
 // everything from FBlock 54 inst 00: 204C's answer to our request (ResultAck D {handle}, or an error 9 / F), any
 // other message from 204C marks it up; our own request comes back too (op 6): ignored
 void onBtUnit(const nbt::most::View& m, void*) {
-    if (m.src != 0x204C) return;
+    if ((m.op == 0xC || m.op == 0xD) && m.src >= 0x2000 && m.src <= 0x2FFF && (!g_btUnitKnown || m.src != g_btUnit)) {
+        printf("[BT] the Bluetooth unit is at %04X (54/00 fkt %03X op %X)%s\n", m.src, (unsigned)m.fkt, m.op,
+               g_btUnitKnown ? ", moved" : "");
+        g_btUnit = m.src;
+        g_btUnitKnown = true;
+    }
+    if (m.src != g_btUnit) return;
     unsigned handle = 0;
     bool ours = false;
     pthread_mutex_lock(&g_btMx);
@@ -761,14 +774,29 @@ void btOwnIfNeeded(nbt::most::Client& most) {
     const bool seen = g_btOwnSeen;
     pthread_mutex_unlock(&g_btMx);
     const long long now = nowMs();
+    static long long start = 0;
+    static bool searched = false, knownBefore = false;
+    if (!start) start = now;
+    if (g_btUnitKnown && !knownBefore) { knownBefore = true; g_btOwnAsks = 0; g_btOwnNextMs = 0; }   // ask it there
+    if (!g_btUnitKnown && !searched && now - start >= 5000) {   // nothing heard: who has 54/00?
+        searched = true;
+        printf("[BT] nothing from the Bluetooth unit at %04X in 5 s: BD_Address asked at 2040..205F\n", g_btUnit);
+        for (unsigned a = 0x2040; a <= 0x205F; ++a) {
+            nbt::most::Msg q;
+            q.txType = 0; q.varTag = 1; q.varVal = 0; q.hdrTag = 0xFFFFu;
+            q.dst = (uint16_t)a; q.src = (uint16_t)most.deviceId(); q.fblock = 0x54; q.inst = 0x00; q.fkt = 0x201;
+            q.opType = 0x1;
+            most.send(q);
+        }
+    }
     if (seen || g_btOwnAsks >= 6 || now < g_btOwnNextMs) return;
     ++g_btOwnAsks;
     g_btOwnNextMs = now + 10000;
     nbt::most::Msg m;
     m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
-    m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0x201; m.opType = 0x1;
+    m.dst = (uint16_t)g_btUnit; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0x201; m.opType = 0x1;
     const bool ok = most.send(m);
-    printf("[BT] Get 54/00 201 BD_Address -> 204C (%d): %s\n", g_btOwnAsks, ok ? "sent" : "FAILED");
+    printf("[BT] Get 54/00 201 BD_Address -> %04X (%d): %s\n", g_btUnit, g_btOwnAsks, ok ? "sent" : "FAILED");
 }
 
 // queue BTDConnectAs (connect true) / BTDDisconnectAs for `a` with the profile bits `mask` (01 telephone, 02 audio)
@@ -810,7 +838,7 @@ void btCdIfNeeded(nbt::most::Client& most) {
     const uint8_t* a = g_btCdAddr;
     nbt::most::Msg m;
     m.txType = 0; m.varTag = 1; m.varVal = 0;
-    m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = (uint16_t)g_btCdFkt;
+    m.dst = (uint16_t)g_btUnit; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = (uint16_t)g_btCdFkt;
     m.opType = 0x6;
     m.hdrTag = 0xFFFFu;
     const uint8_t d[9] = { (uint8_t)(handle >> 8), (uint8_t)handle, a[0], a[1], a[2], a[3], a[4], a[5], (uint8_t)g_btCdMask };
@@ -1560,8 +1588,14 @@ void callState(int call, bool other) {
 // only on CarPlay counts as "a phone" too: then nothing is done for the iPhone's call (not handled).
 volatile int g_telConn[3] = { -1, -1, -1 };   // per instance 1, 2: -1 no answer yet, -2 error (no such instance), else
 long long g_telAskMs = 0;
+// the telephone unit's address, learned as the Bluetooth unit's (g_btUnit): 204E until a server message on 50/xx
+volatile unsigned g_telUnit = 0x204E;
 void onTelephone(const nbt::most::View& m, void*) {
-    if (m.src != 0x204E || m.fkt != 0x700 || m.inst < 1 || m.inst > 2) return;
+    if ((m.op == 0xC || m.op == 0xD) && m.src >= 0x2000 && m.src <= 0x2FFF && m.src != g_telUnit) {
+        printf("[Tel] the telephone unit is at %04X (50/%02X fkt %03X op %X)\n", m.src, m.inst, (unsigned)m.fkt, m.op);
+        g_telUnit = m.src;
+    }
+    if (m.src != g_telUnit || m.fkt != 0x700 || m.inst < 1 || m.inst > 2) return;
     if (m.op == 0xC && m.len >= 1) g_telConn[m.inst] = m.data[0];
     else if (m.op == 0xF || m.op == 0x9) g_telConn[m.inst] = -2;
     else return;
@@ -1574,9 +1608,9 @@ void telAsk(nbt::most::Client& most) {
     for (uint8_t inst = 1; inst <= 2; ++inst) {
         nbt::most::Msg m;
         m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
-        m.dst = 0x204E; m.src = (uint16_t)most.deviceId(); m.fblock = 0x50; m.inst = inst; m.fkt = 0x700; m.opType = 0x1;
+        m.dst = (uint16_t)g_telUnit; m.src = (uint16_t)most.deviceId(); m.fblock = 0x50; m.inst = inst; m.fkt = 0x700; m.opType = 0x1;
         const bool ok = most.send(m);
-        printf("[Tel] Get 50/%02X PhoneConnectionStatus -> 204E: %s\n", inst, ok ? "sent" : "FAILED");
+        printf("[Tel] Get 50/%02X PhoneConnectionStatus -> %04X: %s\n", inst, g_telUnit, ok ? "sent" : "FAILED");
     }
 }
 // 1 only over CarPlay, 0 a phone is connected to the car's telephone, -1 not known (yet)
