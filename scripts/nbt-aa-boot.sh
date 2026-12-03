@@ -23,6 +23,9 @@ if test ! -e /fs/ram3/nbt-cp-bt-mode; then
   if test -e $P/maintain-bt-off; then echo off > /fs/ram3/nbt-cp-bt-mode; else echo on > /fs/ram3/nbt-cp-bt-mode; fi
   echo "Maintain Bluetooth: `cat /fs/ram3/nbt-cp-bt-mode` for this boot"
 fi
+# The kill switch of the CarPlay-only call mode, without reinstalling: NBT_CP_TEL=0 in the environment (nbt_knob,
+# nbt_carplay), also set from the package file cp-tel.off; Maintain Bluetooth off then behaves as on, without the shim.
+if test -e $P/cp-tel.off; then export NBT_CP_TEL=0; echo "cp-tel.off: NBT_CP_TEL=0"; fi
 if test "`cat /fs/ram3/nbt-cp-bt-mode`" = off; then
   echo "a2i-shim: not linked (Maintain Bluetooth off)"
 elif test -e $P/a2i-shim.off; then

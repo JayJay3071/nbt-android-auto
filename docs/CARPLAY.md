@@ -192,6 +192,14 @@ the keys, the safety rules.
   loses the focus within 2 s of it, sends MENU and brings CarPlay back; not back 3.5 s after the press, it gives up
   (never stuck over iDrive). Plugin log: `phone button: ...`. Whether the focus loss shows the jump:
   [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
+- Safety (each rule from a car session in the knowledge base): a client that dies keeps its focus (the radio stays
+  muted), so before every focus / scenario request nbt_knob lists what it holds in `/fs/ram3/nbt-cp-tel-held`, and a
+  nbt_knob that starts releases / removes what it finds there, then deletes it. A telephone connection of someone else
+  in 100E's table (093, 163, 090, 160, 015, 048, 065, 1e0, 1e6, 1ec, our own 093 / 090 excepted while we hold or
+  release their focus): everything down at once, nothing up while it lasts (`/fs/ram3/nbt-cp-tel-foreign`; the call
+  plays in the media mix). The kill switch, without reinstalling: `NBT_CP_TEL=0` in the environment, or the package
+  file `cp-tel.off` (boot.sh sets it): Maintain Bluetooth off then behaves as on, only without the shim (it was not
+  linked at boot). Not car-tested.
 
 ## The car's authentication chip
 

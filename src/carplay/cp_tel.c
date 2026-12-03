@@ -43,6 +43,7 @@
 #define NAD16_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nad-16k"
 #define TEL_WANT "/fs/ram3/nbt-cp-tel-want"
 #define TEL_HAVE "/fs/ram3/nbt-cp-tel-have"
+#define TEL_FOREIGN "/fs/ram3/nbt-cp-tel-foreign"   /* nbt_knob: a telephone connection of someone else (its id) */
 
 static int g_mode;
 static unsigned g_nad_rate = 8000;
@@ -55,6 +56,11 @@ void tel_init(void)
     if (n > 0) {
         b[n] = 0;
         g_mode = !strncmp(b, "off", 3);
+    }
+    if (g_mode && getenv("NBT_CP_TEL") && !strcmp(getenv("NBT_CP_TEL"), "0")) {
+        /* the kill switch: Maintain Bluetooth off behaves as on (without the shim, which boot.sh did not link) */
+        g_mode = 0;
+        say("tel: Maintain Bluetooth off, but NBT_CP_TEL=0: the CarPlay-only call mode is switched off");
     }
     if ((e && !strcmp(e, "1")) || access(NAD16_FILE, F_OK) == 0)
         g_nad_rate = 16000;
@@ -714,9 +720,15 @@ static void* worker(void* arg)
 {
     long long next_refresh = 0;
     (void)arg;
+    int foreign = 0;
     while (!g_quit) {
         int a;
+        const int f = access(TEL_FOREIGN, F_OK) == 0;
         pthread_mutex_lock(&g_m);
+        if (f != foreign) {   /* the foreign guard: everything down at once, nothing up while it lasts */
+            foreign = f;
+            add(callplan_foreign(&g_plan, f), f ? "a foreign telephone connection" : "the foreign connection gone");
+        }
         add(callplan_tick(&g_plan, tel_mic_down(), now32()), "tick");
         a = g_pending;
         g_pending = 0;

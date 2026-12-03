@@ -934,6 +934,19 @@ TelFocus g_telCall = { "call", 0x15, 0x01, 0, 0, 0, false, false, 0, 0, 0, 0 };
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
+// Safety (the knowledge base's section 7, each rule from a car session there; 2026-12-03, not car-tested here):
+// - a client that dies keeps its focus (the radio stays muted until something releases it): before every focus /
+//   scenario request kTelHeld lists what is held or asked for ("focus 0x80", "focus 0x15", "scenario
+//   AmxHandsfree_NAD"); at the next start whatever it lists is released / removed (any client may release a focus), then
+//   the file goes. RAM: a reboot takes everything down anyway.
+// - the foreign guard: a telephone connection of someone else in 100E's table (the list of isBmwMicConnection, our own
+//   093 / 090 excepted: see TelFocus::ours) = everything down at once, nothing up while it lasts; kTelForeign holds its
+//   id for nbt_carplay (its plan goes down too), kTelHave says "blocked".
+// - the kill switch NBT_CP_TEL=0 (main: g_telMode).
+const char* const kTelHeld = "/fs/ram3/nbt-cp-tel-held";
+const char* const kTelForeign = "/fs/ram3/nbt-cp-tel-foreign";
+volatile unsigned g_telForeign = 0;     // MOST thread: the first foreign telephone connection in the table (0 none)
+
 void onAmAttached(nbt::DsiClient*, void*) { printf("[Tel] audio manager (DMMAudioManagement) attached\n"); }
 void onAmData(nbt::DsiClient*, uint32_t type, uint32_t id, uint32_t seq, const uint8_t* p, uint32_t len, void*) {
     if (id < 0x80000000u || id > 0x80000007u) return;
@@ -968,6 +981,58 @@ bool amSend(uint32_t req, const TelFocus& f, bool withReg, const char* what) {
     return ok;
 }
 
+bool g_nadHeld = false;                 // natp's call scenario: added, or asked and not answered (removed on the way down)
+
+void telHeldWrite() {
+    const bool ring = g_telRing.step != 0, call = g_telCall.step != 0;
+    if (!ring && !call && !g_nadHeld) { unlink(kTelHeld); return; }
+    if (FILE* f = fopen(kTelHeld, "w")) {
+        if (ring) fputs("focus 0x80\n", f);
+        if (call) fputs("focus 0x15\n", f);
+        if (g_nadHeld) fputs("scenario AmxHandsfree_NAD\n", f);
+        fclose(f);
+    }
+}
+
+// at the start: what a nbt_knob before us left held (kTelHeld), released once the DSI clients are attached
+int g_telCleanup = 0;                   // 1 focus 0x80, 2 focus 0x15, 4 scenario
+long long g_telCleanupSince = 0;
+bool hfSendScenario(uint32_t req, const char* scenario, bool nad, const char* why);
+bool amSend(uint32_t req, const TelFocus& f, bool withReg, const char* what);
+void telCleanupLoad() {
+    char line[64];
+    FILE* f = fopen(kTelHeld, "r");
+    if (!f) return;
+    while (fgets(line, sizeof(line), f)) {
+        if (!strncmp(line, "focus 0x80", 10)) g_telCleanup |= 1;
+        else if (!strncmp(line, "focus 0x15", 10)) g_telCleanup |= 2;
+        else if (!strncmp(line, "scenario", 8)) g_telCleanup |= 4;
+    }
+    fclose(f);
+    g_telCleanupSince = nowMs();
+    printf("[Tel] left held by an earlier run: %s%s%s\n", g_telCleanup & 1 ? "ring focus " : "",
+           g_telCleanup & 2 ? "call focus " : "", g_telCleanup & 4 ? "AmxHandsfree_NAD" : "");
+}
+// true while it is still to be done (nothing new is asked meanwhile)
+bool telCleanupStep() {
+    if (!g_telCleanup) return false;
+    if (g_telCleanup & 3 && g_am.attached()) {
+        if (g_telCleanup & 1) amSend(3, g_telRing, false, "ReleaseFocus (left over)");
+        if (g_telCleanup & 2) amSend(3, g_telCall, false, "ReleaseFocus (left over)");
+        g_telCleanup &= ~3;
+    }
+    if (g_telCleanup & 4 && g_hf.attached()) {
+        hfSendScenario(4, "AmxHandsfree_NAD", true, "left over");
+        g_telCleanup &= ~4;
+    }
+    if (g_telCleanup && nowMs() - g_telCleanupSince > 30000) {
+        printf("[Tel] left-over release: the DSI clients not attached in 30 s, given up\n");
+        g_telCleanup = 0;
+    }
+    if (!g_telCleanup) unlink(kTelHeld);
+    return g_telCleanup != 0;
+}
+
 void telHave(const char* line) {
     static char last[32] = "";
     if (!strcmp(last, line)) return;
@@ -989,10 +1054,17 @@ bool telFocusUp(TelFocus& f) {
     }
     pthread_mutex_unlock(&g_amMx);
     printf("[Tel] %s: info ids 0x80000000..7 registered (id %u): %s\n", f.name, f.regId, ok ? "sent" : "FAILED");
-    if (!ok || !amSend(5, f, true, "RegisterResponses")) return false;
+    if (!ok) return false;
+    f.step = 1;                          // held from here on (kTelHeld before the requests)
+    telHeldWrite();
+    if (!amSend(5, f, true, "RegisterResponses")) { f.step = 0; telHeldWrite(); return false; }
     f.ours = true;
-    if (!amSend(2, f, false, "RequestFocus")) { amSend(8, f, true, "UnregisterResponses"); return false; }
-    f.step = 1;
+    if (!amSend(2, f, false, "RequestFocus")) {
+        amSend(8, f, true, "UnregisterResponses");
+        f.step = 0;
+        telHeldWrite();
+        return false;
+    }
     f.at = nowMs();
     return true;
 }
@@ -1013,6 +1085,7 @@ int telFocusStep(TelFocus& f) {
             printf("[Tel] %s released (%s)\n", f.name, f.stopAudio ? "StopAudio" : "no StopAudio in 1.5 s");
             amSend(8, f, true, "UnregisterResponses");
             f.step = 0;
+            telHeldWrite();
         }
         return 0;
     }
@@ -1066,7 +1139,6 @@ std::string g_telLast;
 // 5 s = added; not AmxHandsfreeRefCh_NAD (its echo reference is the external amplifier's return, flat without that
 // connection: no echo cancelling). Removed after the call focus is down, only if the add was answered 0 or never
 // answered (then it may be set).
-bool g_nadHeld = false;                 // added, or asked and not answered: removed on the way down
 bool g_nadOk = false;                   // answered 0
 long long g_nadAskedMs = 0;
 
@@ -1075,11 +1147,25 @@ void nadRemove(const char* why) {
     hfSendScenario(4, kNadScenario, true, why);
     g_nadHeld = g_nadOk = false;
     g_nadAdd = -2;
+    telHeldWrite();
 }
 
 // main thread, every loop (only in the CarPlay-only call mode)
 void telIfNeeded() {
-    const std::string want = telWant();
+    static unsigned foreignShown = 0;
+    const unsigned foreign = g_telForeign;
+    if (foreign != foreignShown) {   // kTelForeign for nbt_carplay
+        foreignShown = foreign;
+        if (foreign) {
+            if (FILE* f = fopen(kTelForeign, "w")) { fprintf(f, "%03x\n", foreign); fclose(f); }
+            printf("[Tel] foreign telephone connection %03X: everything down, nothing up while it lasts\n", foreign);
+        } else {
+            unlink(kTelForeign);
+            printf("[Tel] the foreign telephone connection is gone\n");
+        }
+    }
+    const bool cleaning = telCleanupStep();
+    const std::string want = foreign || cleaning ? std::string() : telWant();
     const bool wantCall = want == "call", wantScenario = wantCall || want == "scenario";
     if (want != g_telLast) { g_telLast = want; g_telFailed = false; }
     if (want != "ring") telFocusDown(g_telRing, want.empty() ? "nbt_carplay wants nothing" : "the call instead");
@@ -1098,11 +1184,14 @@ void telIfNeeded() {
     if (wantScenario) {
         const long long now = nowMs();
         if (!g_nadHeld && !g_telFailed && g_telRing.step == 0) {   // the ring's focus is gone first
+            g_nadHeld = true;            // kTelHeld before the request
+            telHeldWrite();
             if (!hfSendScenario(3, kNadScenario, true, "the call path")) {
                 printf("[Tel] call: handsfreed is not there\n");
+                g_nadHeld = false;
+                telHeldWrite();
                 g_telFailed = true;
             } else {
-                g_nadHeld = true;
                 g_nadOk = false;
                 g_nadAdd = -1;
                 g_nadAskedMs = now;
@@ -1131,7 +1220,11 @@ void telIfNeeded() {
             telHave(g_telFailed ? "call failed" : g_telCall.step == 3 ? "call ok" : "call waiting");
         return;
     }
-    if (g_telRing.step == 0 && g_telCall.step == 0 && !g_nadHeld) telHave("none");
+    if (foreign) {
+        char b[24];
+        snprintf(b, sizeof(b), "blocked %03x", foreign);
+        telHave(b);
+    } else if (g_telRing.step == 0 && g_telCall.step == 0 && !g_nadHeld) telHave("none");
 }
 
 // --- BMW's voice control over Android Auto music (2026-11-20) ---
@@ -1420,6 +1513,7 @@ void onSource(const nbt::most::View& m, void*) {
     // {00 00} then per connection {id hi, id lo, state}: state 00 playing, 04 muted by an interrupting connection
     int s = -2, aux = -1, other = -1, call = -1;
     bool interrupting = false, micBusy = false, ring093 = false, call090 = false;
+    unsigned foreign = 0;   // the CarPlay-only call mode's guard: a telephone connection not ours
     for (size_t i = 2; i + 2 < (size_t)m.len && i < 2 + 3 * 8; i += 3) {
         const unsigned id = (unsigned)m.data[i] << 8 | m.data[i + 1];
         // our own ring / call connection (the CarPlay-only call mode): no call of the car's own, not interrupting
@@ -1431,8 +1525,10 @@ void onSource(const nbt::most::View& m, void*) {
         if (other < 0 && !isMainSource(id)) other = (int)id;
         if (call < 0 && isCallConnection(id) && !ours) call = (int)id;
         if (isBmwMicConnection(id)) micBusy = true;
+        if (isBmwMicConnection(id) && !ours && !foreign) foreign = id;
         if (!isMainSource(id) && id != 0xb8 && id != g_auxSource && !ours) interrupting = true;
     }
+    g_telForeign = foreign;
     g_telRing.inTable = ring093;
     g_telCall.inTable = call090;
     static uint8_t lastTable[24];
@@ -2100,6 +2196,11 @@ int main(int argc, char** argv) {
     if (!most.addRoute(0x03, 0x00, 0x054, nbt::most::kAny, &onSourceResult, NULL)) printf("[Knob] no room for the remove result route\n");
     g_btAudio = wheelKey("NBT_BT_AUDIO", 1) != 0 && !trace;
     g_telMode = !trace && telModeOff();
+    if (g_telMode && getenv("NBT_CP_TEL") && !strcmp(getenv("NBT_CP_TEL"), "0")) {
+        // the kill switch (2026-12-03): Maintain Bluetooth off behaves as on (only without the shim, linked at boot)
+        g_telMode = false;
+        printf("[Tel] NBT_CP_TEL=0: Maintain Bluetooth off, but the CarPlay-only call mode is switched off\n");
+    }
     if (g_telMode) {
         g_btSelOff = 0x00;   // telephone and audio unticked while CarPlay runs (see kBtOff)
         printf("[Tel] Maintain Bluetooth off: CarPlay-only calls, Bluetooth selection 00 during CarPlay\n");
@@ -2137,6 +2238,8 @@ int main(int argc, char** argv) {
     }
     if (g_telMode) {   // the CarPlay-only call mode: the audio manager for the ring / call focus
         unlink(kTelHave);
+        unlink(kTelForeign);
+        telCleanupLoad();
         const char* reg = getenv("NBT_AM_REG");
         g_amReg = reg && !strcmp(reg, "payload") ? AM_REG_PAYLOAD : reg && !strcmp(reg, "none") ? AM_REG_NONE : AM_REG_HEADER;
         g_am.setCallbacks(&onAmAttached, &onAmData, NULL);
