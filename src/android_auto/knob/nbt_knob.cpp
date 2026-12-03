@@ -629,6 +629,10 @@ long long g_btCdSentMs = 0, g_btCdNextMs = 0;
 // adds it to /info's bluetoothIDs. Car 2026-12-03: the iPhone stayed connected to the car's Bluetooth; it only knew
 // the bridge board's address as this CarPlay car's, so to the iPhone the car's own Bluetooth was another device.
 const char* const kBtOwn = "/fs/ram3/nbt-bt-own-addr";
+// the same, kept in the package (car 2026-12-03: some boots the iPhone left the car's Bluetooth, some not; CarPlay's
+// /info can come before 204C answers, so the address is kept from the first answer on and boot.sh-independent:
+// nbt_carplay reads the RAM file, else this one). Rewritten only when it differs.
+const char* const kBtOwnKept = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-own-addr";
 bool g_btOwnSeen = false;             // under g_btMx
 int g_btOwnAsks = 0;
 long long g_btOwnNextMs = 0;
@@ -726,10 +730,13 @@ void onBtUnit(const nbt::most::View& m, void*) {
     }
     if (m.fkt == 0x201 && m.op == 0xC && m.len >= 6 && !g_btOwnSeen) {   // BD_Address: the car's own address
         g_btOwnSeen = true;
-        if (FILE* f = fopen(kBtOwn, "w")) {
-            fprintf(f, "%02X:%02X:%02X:%02X:%02X:%02X\n", m.data[0], m.data[1], m.data[2], m.data[3], m.data[4], m.data[5]);
-            fclose(f);
-        }
+        char a[24];
+        snprintf(a, sizeof(a), "%02X:%02X:%02X:%02X:%02X:%02X\n", m.data[0], m.data[1], m.data[2], m.data[3], m.data[4],
+                 m.data[5]);
+        if (FILE* f = fopen(kBtOwn, "w")) { fputs(a, f); fclose(f); }
+        char kept[24] = "";
+        if (FILE* f = fopen(kBtOwnKept, "r")) { if (!fgets(kept, sizeof(kept), f)) kept[0] = 0; fclose(f); }
+        if (strcmp(kept, a)) if (FILE* f = fopen(kBtOwnKept, "w")) { fputs(a, f); fclose(f); }
         printf("[BT] the car's own Bluetooth address %02X:%02X:%02X:%02X:%02X:%02X (for CarPlay's bluetoothIDs)\n",
                m.data[0], m.data[1], m.data[2], m.data[3], m.data[4], m.data[5]);
     }

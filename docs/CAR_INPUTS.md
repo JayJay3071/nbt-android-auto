@@ -156,7 +156,9 @@ it comes back afterwards. If it connects again, the car builds its own Bluetooth
 **Unknown:** with "Maintain Bluetooth" unticked the iPhone stayed connected to the car's Bluetooth (car 2026-12-03).
 Until then `/info` told it only the bridge board's Bluetooth address (wireless) or a made-up one (wired), so to the
 iPhone the car's own Bluetooth was another device. Now nbt_knob reads the car's own address from 204C (54/00 fkt 201
-`BD_Address`, from HmiMain3D's Bluetooth proxy) and nbt_carplay adds it to `bluetoothIDs` in this mode. Not known:
+`BD_Address`, from HmiMain3D's Bluetooth proxy) and nbt_carplay adds it to `bluetoothIDs` in this mode. Car
+2026-12-03: some boots the iPhone left the car's Bluetooth, some not; /info can come before 204C answers, so the
+address is also kept in the package (`bt-own-addr`) and used from the next boot on. Not known:
 whether the iPhone then leaves the car's Bluetooth while CarPlay runs, whether it comes back after, and whether
 wireless CarPlay still finds the bridge board at the next start. The package file `carplay.no-car-btid` leaves the
 address out again.

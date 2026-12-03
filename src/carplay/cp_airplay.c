@@ -584,9 +584,10 @@ static struct bp* info_plist(void)
          * leaves it, and whether wireless CarPlay still finds the bridge board afterwards. The package file
          * carplay.no-car-btid leaves it out. 2026-12-03, not car-tested. */
         char own[24];
-        const int n = tel_mode() && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.no-car-btid", F_OK) != 0
-                          ? file_read("/fs/ram3/nbt-bt-own-addr", own, sizeof(own) - 1)
-                          : 0;
+        const int use = tel_mode() && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.no-car-btid", F_OK) != 0;
+        int n = use ? file_read("/fs/ram3/nbt-bt-own-addr", own, sizeof(own) - 1) : 0;
+        if (use && n < 17)   /* not read yet this boot (car 2026-12-03: /info can come first): the one kept before */
+            n = file_read("/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-own-addr", own, sizeof(own) - 1);
         if (n >= 17) {
             own[17] = 0;
             if (strcmp(own, BT_ID)) {
