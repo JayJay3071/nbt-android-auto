@@ -2180,6 +2180,25 @@ void tuiKeysIfNeeded(nbt::most::Client& most) {
     sendHmiKey(most, bit, name);
 }
 
+// The car's icon (user 2026-12-03): CarPlay's BMW icon (nbt_carplay, requestUI) or Android Auto's "exit to car"
+// (aa_video_capture) writes /fs/ram3/nbt-aa-oem. By default MENU, the way the driver's MENU on our page goes (the
+// plugin lets it through the full screen page, then it goes to iDrive: iDrive's menu); with "BMW to favourite 8"
+// (Advanced, bmw-to-fav8) favourite button 8, whatever the driver has put there. Not car-tested.
+void oemIfNeeded(nbt::most::Client& most) {
+    if (unlink("/fs/ram3/nbt-aa-oem") != 0) return;
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/bmw-to-fav8", F_OK) == 0) {
+        const uint16_t dst = g_hmiDev, src = g_hmiSrc;
+        if (!dst || !src) { printf("[Knob] car icon: favourite 8, but the HMI's address is not known yet\n"); return; }
+        printf("[Knob] car icon: favourite 8 (%04X->%04X)\n", src, dst);
+        pressFavourite(most, src, dst, 8);
+        return;
+    }
+    pthread_mutex_lock(&g_backMx);
+    leaveForIdrive(0x01, "MENU");
+    pthread_mutex_unlock(&g_backMx);
+    printf("[Knob] car icon: MENU (iDrive's menu)\n");
+}
+
 // main thread: one hard key press + release to iDrive, as the controller sends it
 void sendHmiKey(nbt::most::Client& most, uint8_t bit, const char* what) {
     pthread_mutex_lock(&g_backMx);
@@ -3093,6 +3112,7 @@ int main(int argc, char** argv) {
         if (!trace) restoreSourceIfNeeded(most);       // before the play switch: sees the session start first
         playSwitchIfNeeded(most);
         if (!trace) listenIfNeeded(most);
+        if (!trace) oemIfNeeded(most);
         if (!trace) tuiKeysIfNeeded(most);
         if (!trace) { wheelLongIfNeeded(); tripIfNeeded(most); kl::step(most); }
         if (!trace) promptRouteIfNeeded(most);

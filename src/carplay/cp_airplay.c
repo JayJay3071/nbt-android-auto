@@ -20,6 +20,7 @@
  * "comm" are iAP2 bytes. Ours go back as the command iAPSendMessage {data} on the event connection. cp_iap2.c runs
  * the link (identification, authentication again) as long as the stream lasts.
  */
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -519,6 +520,141 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
  * full-screen safe area drawn over, which is what this code sent before (the iPhone's rounded default). A guessed
  * cornerRadius key, sent for "rounded" until now, did nothing (car 2026-12-03: rounded either way) and is gone. */
 
+/* The car's own icon in CarPlay (user 2026-12-03, as Android Auto's "BMW"): oemIconVisible, oemIconLabel and oemIcons
+ * (PNG data, its size, prerendered) in /info, the keys ChairPlay (GPL-3.0) sends, written here again. Pressing it, the
+ * iPhone sends requestUI (enhancedRequestCarUI is declared): nbt_knob does the car's action (/fs/ram3/nbt-aa-oem; MENU,
+ * or favourite 8 with "BMW to favourite 8"). The label: the package file carplay.oem-label, else "BMW". The picture:
+ * carplay.oem-icon.png in the package (a PNG of at most 192 x 192 and 200 KB; none is shipped), else a plain round
+ * one drawn here. Not car-tested. */
+#define OEM_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
+static unsigned png_crc(const unsigned char* p, unsigned n, unsigned c)
+{
+    static unsigned t[256];
+    static int made;
+    unsigned i, k;
+    if (!made) {
+        for (i = 0; i < 256; ++i) {
+            unsigned v = i;
+            for (k = 0; k < 8; ++k)
+                v = v & 1 ? 0xedb88320u ^ (v >> 1) : v >> 1;
+            t[i] = v;
+        }
+        made = 1;
+    }
+    for (i = 0; i < n; ++i)
+        c = t[(c ^ p[i]) & 0xff] ^ (c >> 8);
+    return c;
+}
+
+static unsigned png_chunk(unsigned char* o, unsigned at, const char* type, const unsigned char* d, unsigned n)
+{
+    put32(o + at, n);
+    memcpy(o + at + 4, type, 4);
+    if (n)
+        memcpy(o + at + 8, d, n);
+    put32(o + at + 8 + n, png_crc(o + at + 4, n + 4, 0xffffffffu) ^ 0xffffffffu);
+    return at + 12 + n;
+}
+
+/* a plain round icon, RGBA, the image data as one stored deflate block (size <= 120: under 64 KB) */
+static unsigned char* oem_icon_drawn(unsigned size, unsigned* out_n)
+{
+    const unsigned row = 1 + 4 * size, raw_n = row * size;
+    unsigned char* raw = (unsigned char*)calloc(1, raw_n);
+    unsigned char* z = (unsigned char*)malloc(raw_n + 11);
+    unsigned char* o = (unsigned char*)malloc(raw_n + 128);
+    unsigned char ihdr[13];
+    unsigned x, y, a = 1, b = 0, i, at;
+    const double c = (size - 1) / 2.0, r = size / 2.0 - 1;
+    if (!raw || !z || !o) {
+        free(raw);
+        free(z);
+        free(o);
+        return 0;
+    }
+    for (y = 0; y < size; ++y)
+        for (x = 0; x < size; ++x) {
+            unsigned char* p = raw + y * row + 1 + 4 * x;
+            const double d = sqrt((x - c) * (x - c) + (y - c) * (y - c));
+            double cover = r + 0.5 - d;   /* antialiased edge */
+            const int ring = d > r - 5;
+            cover = cover < 0 ? 0 : cover > 1 ? 1 : cover;
+            p[0] = p[1] = p[2] = (unsigned char)(ring ? 200 : 32);
+            p[3] = (unsigned char)(255 * cover);
+        }
+    z[0] = 0x78;
+    z[1] = 0x01;
+    z[2] = 1;   /* the final block, stored */
+    z[3] = (unsigned char)raw_n;
+    z[4] = (unsigned char)(raw_n >> 8);
+    z[5] = (unsigned char)~raw_n;
+    z[6] = (unsigned char)(~raw_n >> 8);
+    memcpy(z + 7, raw, raw_n);
+    for (i = 0; i < raw_n; ++i) {
+        a = (a + raw[i]) % 65521;
+        b = (b + a) % 65521;
+    }
+    put32(z + 7 + raw_n, (b << 16) | a);
+    memcpy(o, "\x89PNG\r\n\x1a\n", 8);
+    put32(ihdr, size);
+    put32(ihdr + 4, size);
+    ihdr[8] = 8;
+    ihdr[9] = 6;
+    ihdr[10] = ihdr[11] = ihdr[12] = 0;
+    at = png_chunk(o, 8, "IHDR", ihdr, 13);
+    at = png_chunk(o, at, "IDAT", z, raw_n + 11);
+    at = png_chunk(o, at, "IEND", 0, 0);
+    free(raw);
+    free(z);
+    *out_n = at;
+    return o;
+}
+
+static void oem_icon(struct bp* d)
+{
+    static unsigned char* png;
+    static unsigned png_n, w, h;
+    char label[64] = "BMW";
+    struct bp *icons, *icon;
+    int n = file_read(OEM_DIR "carplay.oem-label", label, sizeof(label) - 1);
+    if (n > 0) {
+        label[n] = 0;
+        label[strcspn(label, "\r\n")] = 0;
+        if (!label[0])
+            strcpy(label, "BMW");
+    } else
+        strcpy(label, "BMW");
+    if (!png) {
+        unsigned char* f = (unsigned char*)malloc(200 * 1024);
+        n = f ? file_read(OEM_DIR "carplay.oem-icon.png", f, 200 * 1024) : -1;
+        if (n > 24 && !memcmp(f, "\x89PNG", 4) && !memcmp(f + 12, "IHDR", 4) && get32(f + 16) >= 16 &&
+            get32(f + 16) <= 192 && get32(f + 20) >= 16 && get32(f + 20) <= 192) {
+            png = f;
+            png_n = (unsigned)n;
+            w = get32(f + 16);
+            h = get32(f + 20);
+            say("airplay: /info the car's icon from carplay.oem-icon.png (%ux%u, %u bytes)", w, h, png_n);
+        } else {
+            if (n > 0)
+                say("airplay: carplay.oem-icon.png is no PNG of 16..192 px: the round icon instead");
+            free(f);
+            png = oem_icon_drawn(120, &png_n);
+            w = h = 120;
+        }
+    }
+    if (!png)
+        return;
+    bp_set(d, "oemIconVisible", bp_bool(1));
+    bp_set(d, "oemIconLabel", bp_str(label));
+    icons = bp_set(d, "oemIcons", bp_array());
+    icon = bp_add(icons, bp_dict());
+    bp_set(icon, "imageData", bp_data(png, png_n));
+    bp_set(icon, "widthPixels", bp_int(w));
+    bp_set(icon, "heightPixels", bp_int(h));
+    bp_set(icon, "prerendered", bp_bool(1));
+    say("airplay: /info the car's icon \"%s\"", label);
+}
+
 static struct bp* info_plist(void)
 {
     struct bp* d = bp_dict();
@@ -642,6 +778,7 @@ static struct bp* info_plist(void)
     bp_add(list, hid_device(HID_KNOB, "BMW iDrive Controller", KNOB_DESCRIPTOR, sizeof(KNOB_DESCRIPTOR)));
     bp_add(list, hid_device(HID_MEDIA, "BMW Media Keys", MEDIA_DESCRIPTOR, sizeof(MEDIA_DESCRIPTOR)));
     bp_add(list, hid_device(HID_PHONE, "BMW Telephony", PHONE_DESCRIPTOR, sizeof(PHONE_DESCRIPTOR)));
+    oem_icon(d);
     return d;
 }
 
@@ -1600,6 +1737,11 @@ static void handle_command(struct session* s, const struct bp* body)
             snprintf(text, sizeof(text), "%s\n", id);
             flag_set("/fs/ram3/nbt-aa-bt-off", text);
         }
+    } else if (!strcmp(type, "requestUI")) {   /* the car's icon pressed (oem_icon): the car's action, nbt_knob */
+        const char* url = params ? bp_text(params, "url") : 0;
+        flag_set("/fs/ram3/nbt-aa-oem", "carplay\n");
+        say("airplay: the iPhone asks for the car's own screen (requestUI%s%s): the car's icon", url ? " " : "",
+            url ? url : "");
     } else if (!strcmp(type, "requestViewArea") && params) {
         struct bp* p = bp_dict();
         bp_set(p, "uuid", bp_str(MAIN_UUID));

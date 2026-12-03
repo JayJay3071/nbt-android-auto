@@ -127,7 +127,8 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //       iPhone's favourites first in the cluster, nbt_knob at each press; until 2026-12-03 "CALL to CarPlay when BT
 //       off", call-to-carplay), [ ] NAV to CarPlay / Android Auto (nav-to-phone: the controller's NAV brings the
 //       picture to the front and opens the phone's navigation, nbt_knob at each press; the text follows the phone
-//       connected, model 760), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
+//       connected, model 760), [ ] BMW to favourite 8 (bmw-to-fav8: the car's icon in CarPlay / Android Auto presses
+//       favourite 8 instead of MENU, nbt_knob at each press), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
 //       so iDrive's behaviour on our pages can be watched; 2026-11-28), Reboot (pages 33 / 34)
 //     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (BACK)
 // Checkboxes are raActions (PluginApp::addHandler(action, delegate)): the plugin flips the flag file and sets the
@@ -141,11 +142,11 @@ const unsigned kUseModel=750, kListenButton=803, kListenButton2=828, kPropEnable
 // was ignored, iDrive's OPTION took the focus.
 enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps, kFlagNoVolume,
             kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
-            kFlagNavPhone, kFlags };
+            kFlagNavPhone, kFlagBmwFav8, kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
-                                     "tel-to-carplay","favourites-first","nav-to-phone"};
+                                     "tel-to-carplay","favourites-first","nav-to-phone","bmw-to-fav8"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
 // 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
 // decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob)
@@ -176,7 +177,7 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {722,797,kFlag30,true},{723,798,kFlagFps,true},{724,799,kFlagNoVolume,false},
                     {725,789,kFlagDebug,true},{733,786,kFlagRestoreSource,false},{735,787,kFlagAltOverlay,true},
                     {736,788,kFlagRounded,true},{737,780,kFlagBtOn,true},{738,781,kFlagTelCp,true},
-                    {739,782,kFlagFavFirst,true},{740,783,kFlagNavPhone,true}};
+                    {739,782,kFlagFavFirst,true},{740,783,kFlagNavPhone,true},{741,784,kFlagBmwFav8,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
