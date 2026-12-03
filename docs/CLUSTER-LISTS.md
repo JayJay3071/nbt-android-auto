@@ -29,7 +29,7 @@ checkbox is "Favourites before Recent calls" now (`favourites-first`).
 - with no list open a turn shows the list with the focus on that direction's arrow (up: next, down: previous) and
   does not skip: a glance at the title; a push on the arrow skips (2026-12-04; until then the turn skipped at once).
 
-The title follows the phone's now playing: CarPlay's (nbt_carplay), or Android Auto's media metadata (the session
+The title follows the phone's now playing, with "|| " before it while paused (nothing while playing): CarPlay's (nbt_carplay), or Android Auto's media metadata (the session
 writes it to `/fs/ram3/nbt-aa-nowplaying`, patches/nbt-aad-aa_session-media-title.patch; 2026-12-04, not car-tested).
 An Android Auto phone that has sent no title yet keeps the old keys: a turn skips, a push plays / pauses. The overlay
 menu (a long push) works with both.
@@ -59,6 +59,8 @@ The phone list opens on PHONE's release, as the HMI's own does: opened on the pr
 the HMI's "Connect telephone" and lost. It is sent again 250 ms later, and 3.4 s later as long as the HMI's
 notifications have not come (nbt_knob asks for them every 10 s until the HMI answers).
 
+Favourites are shown as "★ name", so the list in front is clear at a glance.
+
 ## Known limits
 
 - The HMI still sends its own list for the same keys, about 100 ms after them: "Connect telephone / before using" on
@@ -68,6 +70,8 @@ notifications have not come (nbt_knob asks for them every 10 s until the HMI ans
 - The roller still reaches the HMI too. With the radio as the source the roller and the overlay menu are iDrive's
   (as the media keys always were); the phone lists and call screens work with any source.
 - The text is cut at 25 characters, as the HMI does.
+- The cluster's font (car 2026-12-04, one symbol per list): ASCII, very likely Latin-1, and of the symbols tried
+  only › ★ ☆ • ·; arrows, media signs, notes, blocks, check marks and hearts show as `?`.
 - Recent calls, favourites, dialling and rejecting use iAP2 messages nobody here had used before (InitiateCall,
   EndCall, StartListUpdates / ListUpdate). Their parameters are Apple's as known. Should the iPhone reject the
   identification with them, nbt_carplay sends it again without them (the CarPlay log says so). CarPlay then works as

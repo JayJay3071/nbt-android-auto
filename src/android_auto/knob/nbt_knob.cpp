@@ -2593,7 +2593,10 @@ void phoneList(bool favs) {
     for (size_t i = 0; i < ls.size() && g_cur.rows.size() < kMaxRows; ++i) {
         const std::vector<std::string> f = split(ls[i], '\t');   // type, number, name
         if (f.size() < 3 || (f[1].empty() && f[2].empty())) continue;
-        addText(f[2].empty() ? f[1] : f[2], f[1].empty() ? std::string("-") : "dial " + f[1]);
+        // favourites: "★ name" (user 2026-12-04: which list is up at a glance; the cluster's font has U+2605, car
+        // 2026-12-04, unlike most symbols)
+        addText(std::string(favs ? "\xe2\x98\x85 " : "") + (f[2].empty() ? f[1] : f[2]),
+                f[1].empty() ? std::string("-") : "dial " + f[1]);
     }
     if (g_cur.rows.empty()) {   // the iPhone sent no list (car 2026-12-03: none came): what works without one
         addText("Redial", "redial");
@@ -2649,6 +2652,10 @@ std::string nowTitle() {
     readText(nowFile(), s);
     return split(s, '\n')[0];
 }
+// the title as the track list shows it: "|| " before it while paused (user 2026-12-04; the cluster's font has no
+// play / pause signs, car 2026-12-04: ASCII is safe), nothing while playing; /fs/ram3/nbt-aa-media (2 playing,
+// 3 paused) comes from either phone. A change of either redraws the list (step).
+std::string shownTitle() { return (mediaState() == 3 ? "|| " : "") + nowTitle(); }
 // a track list can be shown: a session runs and its title comes (CarPlay always; Android Auto once the phone has sent
 // a title: before that, and with a phone that sends none, the roller keeps its keys)
 bool trackList() {
@@ -2657,7 +2664,7 @@ bool trackList() {
 // the track list: the cluster draws symbol 01 (top) as next, 02 (bottom) as previous (car 2026-12-03, user); 10 s
 // (user: a track change can take a while over the network)
 void mediaList(unsigned focus) {
-    g_title = nowTitle();
+    g_title = shownTitle();
     begin(kMedia, kombi::skipListInfo(), kMediaMs);
     add(kombi::symbolRow(1, 2), "next");
     add(kombi::textRow(g_title, true), "playpause");
@@ -2910,7 +2917,7 @@ void step(nbt::most::Client& most) {
     if (g_cur.until && now >= g_cur.until) { close(most, "time"); return; }
     if (g_cur.kind == kMedia && now - g_titlePollMs >= 300) {
         g_titlePollMs = now;
-        if (nowTitle() != g_title) {
+        if (shownTitle() != g_title) {
             const long long until = g_cur.until;
             mediaList(g_cur.focus);
             g_cur.until = until;
