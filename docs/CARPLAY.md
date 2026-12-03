@@ -139,6 +139,15 @@ the keys, the safety rules.
   Maintain Bluetooth ticked: 8, 16 or 24 kHz), the rate of the car's NAD links the call runs through, so the voice is
   not resampled. `NBT_NAD_16K=1` or the package file `nad-16k` tries 16 kHz on the NAD links and offers 16 kHz instead
   ([CAR_INPUTS.md](CAR_INPUTS.md#nad-16k)). The CarPlay log's first line of the mode: `tel: Maintain Bluetooth off`.
+- The call plan (`cp_callplan.c`, pure logic, host test `test_callplan_host.c`): from the iPhone's call state and its
+  telephony stream, when the ring and the call paths go up and down. Phases idle, ring prep, ringing, answered, up
+  prep, active. Ringing (incoming): our microphone and its scenario released first (at most 1.5 s), CarPlay on screen,
+  then the ring path; connecting / active: the ring stops at once; the telephony stream: the call path (after the
+  microphone, at most 1.5 s). "Disconnected" alone does not end a call whose stream is open (a second call keeps it):
+  the stream's end does, or 15 s after "disconnected"; answered without a stream for 5 s: back to idle. A second call's
+  ringing and end leave the first alone; when it becomes the call, the paths stay. A path that fails goes down and is
+  not tried again until the call is over; its sound then plays in the media mix as before (never silent). A telephone
+  connection of someone else: everything down, nothing up while it lasts. Not car-tested.
 
 ## The car's authentication chip
 
@@ -185,6 +194,7 @@ the vendor request), `lockdown`, `carkit`.
 On a PC: `src/carplay/test_ncm_host.c` (two lwIP stacks over NTB16 in random pieces: neighbour discovery, 2 MB TCP
 echo, UDP) and `src/carplay/test_airplay_host.c` with `scripts/carplay_test.py` (the iPhone's side of /info, pairing,
 encrypted control, auth-setup, SETUP, screen frames, audio packets, event connection, timing, feedback, TEARDOWN).
+`src/carplay/test_callplan_host.c` runs the call plan through the iPhone's call sequences (72 checks).
 `src/carplay/test_bplist_host.c` checks the binary property lists alone (strings with emoji both ways, a count larger
 than the data, references that expand without end); the build line is in its header.
 
