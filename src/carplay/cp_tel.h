@@ -20,5 +20,6 @@ void tel_call_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned
 /* natp's uplink while the call path runs, for the iPhone's microphone: samples since *pos (at most max), the rate in
  * *rate; 0 nothing new, -1 no uplink */
 int tel_uplink_read(unsigned* pos, short* out, unsigned max, unsigned* rate);
+int tel_mic_held(void);      /* the call plan holds the microphone: no capture of ours (cp_mic.c) */
 
 #endif

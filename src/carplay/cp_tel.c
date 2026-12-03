@@ -135,6 +135,25 @@ int tel_route(const char* audio_type)
     return r;
 }
 
+/* ---- the microphone (cp_mic.c) ---- */
+
+int tel_mic_held(void)   /* MIC_HOLD .. MIC_FREE: the plan is not idle */
+{
+    int r;
+    if (!g_on)
+        return 0;
+    pthread_mutex_lock(&g_m);
+    r = callplan_mic_held(&g_plan);
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
+/* our microphone is down: our capture closed and Siri's scenario gone (nbt_knob removes it with the want file) */
+static int tel_mic_down(void)
+{
+    return !mic_capture_open() && access("/fs/ram3/nbt-cp-siri-mic-ok", F_OK) != 0;
+}
+
 /* ---- nbt_knob: what we want, what it has ---- */
 
 static char g_want[16];
@@ -698,7 +717,7 @@ static void* worker(void* arg)
     while (!g_quit) {
         int a;
         pthread_mutex_lock(&g_m);
-        add(callplan_tick(&g_plan, 1, now32()), "tick");   /* our microphone: see the microphone commit */
+        add(callplan_tick(&g_plan, tel_mic_down(), now32()), "tick");
         a = g_pending;
         g_pending = 0;
         pthread_mutex_unlock(&g_m);

@@ -178,6 +178,13 @@ the keys, the safety rules.
   call ends. Down: `/output_mono_3` first (an eCall needs that bus), the writer, `/input_mono_3`; then nbt_knob releases
   the focus, unregisters, and removes the scenario (if it was answered 0 or not at all). Whether handsfreed accepts
   our scenario requests at all: [CAR_INPUTS.md](CAR_INPUTS.md#handsfreed-scenarios).
+- Microphone: from the ringing (or the telephony stream of a call dialled out) to the end of the call the plan holds
+  the microphone: cp_mic.c closes its own capture and does not ask for Siri's scenario (nbt_knob removes it), since a
+  capture bus is served to its first reader only and natp's call scenario needs the microphones; the ring and call
+  paths wait for that (at most 1.5 s). During the call the iPhone gets natp's uplink from `/output_mono_3`, and 20 ms of
+  silence whenever nothing came for 40 ms (a steady stream, or the far end hears nothing). Afterwards, or when the call
+  path failed (the call in the media mix), our own capture opens again; Siri asks for its scenario again at its next
+  microphone. Log lines `mic: the call plan` / `mic: natp's uplink from the call path`.
 
 ## The car's authentication chip
 
