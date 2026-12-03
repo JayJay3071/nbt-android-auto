@@ -594,8 +594,20 @@ static void* call_writer(void* arg)
     return 0;
 }
 
+static int nad_open(void** h, const char* endpoint, int capture);
+
+/* natp's uplink. A GetNotification that fails means that handle is dead: it is never called again on it. Car
+ * 2026-12-03, an outgoing call: the path came up 0.3 s after the telephony stream, and the very first GetNotification
+ * failed (150 ms, natp had not started the scenario's uplink yet), which took the whole call path down: the call went
+ * back to the media mix and the entertainment volume after a moment on the telephone volume (incoming calls are
+ * answered later, natp is running by then). So before the first sample, for CALL_UP_START_MS: the handle closed, a new
+ * one opened 200 ms later; only after that is the link dead. The capture thread owns g_call.in until call_close joins
+ * it. Not car-tested. */
+#define CALL_UP_START_MS 3000
 static void* call_capture(void* arg)
 {
+    const long long t0 = ms_now();
+    unsigned reopened = 0;
     (void)arg;
     while (!g_call.stop) {
         void* b = 0;
@@ -604,7 +616,21 @@ static void* call_capture(void* arg)
         unsigned i, k;
         uint32_t w;
         if (g_a2i.notification(g_call.in) != 0) {   /* the handle is dead: never again on it */
-            say("tel: call: /output_mono_3 GetNotification failed after %llu samples: dead", g_call.captured);
+            if (!g_call.captured && ms_now() - t0 < CALL_UP_START_MS) {
+                g_a2i.stop(g_call.in);
+                g_a2i.close(&g_call.in);
+                g_call.in = 0;
+                sleep_ms(200);
+                if (!g_call.stop && !nad_open(&g_call.in, "/output_mono_3", 1) && !g_a2i.start(g_call.in)) {
+                    if (!reopened++)
+                        say("tel: call: /output_mono_3 gave nothing yet (natp starting): opened again");
+                    continue;
+                }
+                if (g_call.stop)
+                    break;
+            }
+            say("tel: call: /output_mono_3 GetNotification failed after %llu samples%s: dead", g_call.captured,
+                reopened ? " (also opened again)" : "");
             g_call.dead = 1;
             break;
         }
@@ -619,7 +645,8 @@ static void* call_capture(void* arg)
         g_call.up_w = w + k;
         g_call.up_at = ms_now();
         if (!g_call.captured)
-            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer)", k);
+            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer, %lld ms, opened again %u times)",
+                k, ms_now() - t0, reopened);
         g_call.captured += k;
     }
     return 0;
@@ -645,10 +672,10 @@ int tel_uplink_read(unsigned* pos, short* out, unsigned max, unsigned* rate)
 static void call_close(void)
 {
     g_call.stop = 1;
+    if (g_call.ct_on)   /* the capture thread may have opened /output_mono_3 again (call_capture) */
+        pthread_join(g_call.ct, 0);
+    g_call.ct_on = 0;
     if (g_call.in) {   /* /output_mono_3 first: an eCall / telematics call needs that bus */
-        if (g_call.ct_on)
-            pthread_join(g_call.ct, 0);
-        g_call.ct_on = 0;
         g_a2i.stop(g_call.in);
         g_a2i.close(&g_call.in);
         g_call.in = 0;
