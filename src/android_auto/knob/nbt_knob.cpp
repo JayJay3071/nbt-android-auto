@@ -579,7 +579,8 @@ bool g_btOn = false;                  // Audio on is still to be done for g_btOn
 // then BTDConnectAs) while wireless CarPlay was still coming up (it waits for the bridge board). The iPhone then
 // refused the board's iAP2 channel over and over (RFCOMM connection refused, the board's log), and CarPlay only
 // came back after another NBT restart, when the leftover was gone. So at such a start Audio on waits: a CarPlay
-// session that comes keeps it off as before and gives it back when it ends; none within 5 min: given back then,
+// session that comes keeps it off as before and gives it back when it ends; none within 1 min (user 2026-12-04: the
+// board is expected to be up by then): given back then,
 // unless a phone is the car's telephone by then (the driver connected one in iDrive, maybe with other settings): the
 // car's telephone is asked (PhoneConnectionStatus, telAsk) and any connected phone leaves everything as it is (the
 // leftover is dropped, nothing sent).
@@ -925,7 +926,7 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         g_btOnHoldUntil = 0;                                                // a session ended: back now
     }
     if (g_btOn && now < g_btOnHoldUntil) return;                            // the start's leftover waits (see above)
-    if (g_btOn && g_btOnHoldUntil) {                                        // 5 min, no session: is a phone connected?
+    if (g_btOn && g_btOnHoldUntil) {                                        // 1 min, no session: is a phone connected?
         if (!g_btHoldAskMs) { g_btHoldAskMs = now; telAsk(most); return; }
         bool known = false;
         const bool connected = carPhoneConnected(&known);
@@ -935,10 +936,10 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         if (connected) {
             g_btOn = false;
             unlink(kBtRestore);
-            printf("[BT] no CarPlay session 5 min after the start, and a phone is the car's telephone: left as it is\n");
+            printf("[BT] no CarPlay session 1 min after the start, and a phone is the car's telephone: left as it is\n");
             return;
         }
-        printf("[BT] no CarPlay session 5 min after the start, no phone connected%s: Audio on again for the phone left "
+        printf("[BT] no CarPlay session 1 min after the start, no phone connected%s: Audio on again for the phone left "
                "off before\n", known ? "" : " (not known)");
     }
     if (g_btOn) btSend(most, g_btOnAddr, g_btOnSel ? g_btOnSel : g_btSelOn, false);
@@ -3073,11 +3074,11 @@ int main(int argc, char** argv) {
     }
     if (g_btAudio && readBtAddr(kBtRestore, g_btOnAddr, &g_btOnSel)) {   // Audio may still be off from before
         g_btOn = true;
-        if (g_telMode) g_btOnHoldUntil = nowMs() + 5 * 60 * 1000;          // not before CarPlay comes (see g_btOnHoldUntil)
+        if (g_telMode) g_btOnHoldUntil = nowMs() + 60 * 1000;          // not before CarPlay comes (see g_btOnHoldUntil)
         printf("[BT] Audio may have been left off for %02x:%02x:%02x:%02x:%02x:%02x: on again (selection %02X)%s\n",
                g_btOnAddr[0], g_btOnAddr[1], g_btOnAddr[2], g_btOnAddr[3], g_btOnAddr[4], g_btOnAddr[5],
                g_btOnSel ? g_btOnSel : g_btSelOn,
-               g_telMode ? ", after the next CarPlay session, or in 5 min if none comes (Maintain Bluetooth off)" : "");
+               g_telMode ? ", after the next CarPlay session, or in 1 min if none comes (Maintain Bluetooth off)" : "");
     }
     {
         const char* v = getenv("NBT_PROMPT_CONN");             // hex, 0 = no prompts over another source
