@@ -151,6 +151,34 @@ it comes back afterwards. If it connects again, the car builds its own Bluetooth
 
 **Send back:** the outputs of steps 1, 2, 4 and 5, and what steps 3 and 5 showed.
 
+## bt-own-id
+
+**Unknown:** with "Maintain Bluetooth" unticked the iPhone stayed connected to the car's Bluetooth (car 2026-12-03).
+Until then `/info` told it only the bridge board's Bluetooth address (wireless) or a made-up one (wired), so to the
+iPhone the car's own Bluetooth was another device. Now nbt_knob reads the car's own address from 204C (54/00 fkt 201
+`BD_Address`, from HmiMain3D's Bluetooth proxy) and nbt_carplay adds it to `bluetoothIDs` in this mode. Not known:
+whether the iPhone then leaves the car's Bluetooth while CarPlay runs, whether it comes back after, and whether
+wireless CarPlay still finds the bridge board at the next start. The package file `carplay.no-car-btid` leaves the
+address out again.
+
+**In the car** (Maintain Bluetooth unticked, after the reboot, CarPlay connected):
+
+1. nbt_knob: the car's address, the disconnect and its answer:
+```
+%CAR% "grep -e 'own Bluetooth' -e BD_Address -e BTDDisconnectAs -e BTDConnectAs -e 'fkt C1' /fs/ram3/nbt-aa-native/knob.log"
+```
+2. nbt_carplay: what /info listed, and whether the iPhone asked for the car's Bluetooth off:
+```
+%CAR% "grep -h -e bluetoothIDs -e disableBluetooth /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+3. On the iPhone, Settings > Bluetooth: is the car connected? In iDrive, Settings > Mobile devices: is the iPhone?
+4. If wireless CarPlay no longer starts: switch it off and reboot (then send step 1 and 2 of the run before):
+```
+%CAR% "touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.no-car-btid"
+```
+
+**Send back:** the outputs of steps 1 and 2 and what step 3 showed.
+
 ## bt-device-list-offset
 
 **Unknown:** the existing restore code (patch 0018, "the phone's own selection back") takes the phone's bits from 204C's

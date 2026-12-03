@@ -138,7 +138,11 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   (`[BT] ... Audio off, telephone off (selection 00 ...)` in knob.log). Car 2026-12-03: the iPhone stayed connected
   with `00` alone, so it is also disconnected the way iDrive's device menu does it (`BTDDisconnectAs 03`, 54/00 fkt
   C12, read from HmiMain3D) and connected again after the session (`BTDConnectAs`, C11, with its telephone / audio
-  bits): [CAR_INPUTS.md](CAR_INPUTS.md#bt-sel-00-reconnect).
+  bits): [CAR_INPUTS.md](CAR_INPUTS.md#bt-sel-00-reconnect). Car 2026-12-03 again: still connected. Also, `/info`
+  lists the car's own Bluetooth address in `bluetoothIDs` (after the bridge board's / ours; nbt_knob reads it from 204C,
+  54/00 fkt 201 BD_Address, into `/fs/ram3/nbt-bt-own-addr`), so the iPhone takes the car's Bluetooth for this CarPlay
+  car, as with built-in CarPlay; the package file `carplay.no-car-btid` leaves it out
+  ([CAR_INPUTS.md](CAR_INPUTS.md#bt-own-id)).
 - Telephony rate: the iPhone is offered telephony and its microphone at 8 kHz mono only (wired; before and with
   Maintain Bluetooth ticked: 8, 16 or 24 kHz), the rate of the car's NAD links the call runs through, so the voice is
   not resampled. `NBT_NAD_16K=1` or the package file `nad-16k` tries 16 kHz on the NAD links and offers 16 kHz instead

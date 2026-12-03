@@ -26,6 +26,7 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include "cp.h"
 #include "cp_bplist.h"
 #include "cp_clock.h"
@@ -576,6 +577,25 @@ static struct bp* info_plist(void)
     bp_set(d, "deviceID", bp_str(DEVICE_ID));
     list = bp_set(d, "bluetoothIDs", bp_array());
     bp_add(list, bp_str(BT_ID));
+    {   /* "Maintain Bluetooth" unticked: the car's own Bluetooth address too (nbt_knob reads it from 204C into
+         * /fs/ram3/nbt-bt-own-addr), after ours, so the iPhone takes the car's Bluetooth for this CarPlay car and
+         * leaves it while CarPlay runs, as with a car that has CarPlay built in (car 2026-12-03: the iPhone stayed
+         * connected to it; only the bridge board's address was listed). CAR-INPUT(bt-own-id): whether the iPhone then
+         * leaves it, and whether wireless CarPlay still finds the bridge board afterwards. The package file
+         * carplay.no-car-btid leaves it out. 2026-12-03, not car-tested. */
+        char own[24];
+        const int n = tel_mode() && access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.no-car-btid", F_OK) != 0
+                          ? file_read("/fs/ram3/nbt-bt-own-addr", own, sizeof(own) - 1)
+                          : 0;
+        if (n >= 17) {
+            own[17] = 0;
+            if (strcmp(own, BT_ID)) {
+                bp_add(list, bp_str(own));
+                say("airplay: /info bluetoothIDs: %s and the car's own %s (Maintain Bluetooth off)", BT_ID, own);
+            }
+        } else if (tel_mode())
+            say("airplay: /info bluetoothIDs: %s only (the car's own address not read yet)", BT_ID);
+    }
     bp_set(d, "name", bp_str("BMW NBT"));
     bp_set(d, "rightHandDrive", bp_bool(g_opt.right_hand_drive));   /* the dock on the driver's side (2026-12-03) */
     bp_set(d, "keepAliveLowPower", bp_bool(0));

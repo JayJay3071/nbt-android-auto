@@ -619,6 +619,14 @@ unsigned g_btCdFkt = 0, g_btCdMask = 0;
 uint8_t g_btCdAddr[6];
 int g_btCdTries = 0;
 long long g_btCdSentMs = 0, g_btCdNextMs = 0;
+// The car's own Bluetooth address (54/00 fkt 201 BD_Address, a property of 204C: HmiMain3D's Bluetooth proxy registers
+// CBD_Address there, read 2026-12-03), "Maintain Bluetooth" unticked only: written to kBtOwn for nbt_carplay, which
+// adds it to /info's bluetoothIDs. Car 2026-12-03: the iPhone stayed connected to the car's Bluetooth; it only knew
+// the bridge board's address as this CarPlay car's, so to the iPhone the car's own Bluetooth was another device.
+const char* const kBtOwn = "/fs/ram3/nbt-bt-own-addr";
+bool g_btOwnSeen = false;             // under g_btMx
+int g_btOwnAsks = 0;
+long long g_btOwnNextMs = 0;
 unsigned btNextHandle() {
     static unsigned handle = 0x0100;
     handle = (handle + 1) & 0xFFFF;
@@ -711,6 +719,15 @@ void onBtUnit(const nbt::most::View& m, void*) {
         ours = g_btHandle && handle == g_btHandle && g_btResult == 0;
         if (ours) g_btResult = m.op == 0xD ? 1 : -1;
     }
+    if (m.fkt == 0x201 && m.op == 0xC && m.len >= 6 && !g_btOwnSeen) {   // BD_Address: the car's own address
+        g_btOwnSeen = true;
+        if (FILE* f = fopen(kBtOwn, "w")) {
+            fprintf(f, "%02X:%02X:%02X:%02X:%02X:%02X\n", m.data[0], m.data[1], m.data[2], m.data[3], m.data[4], m.data[5]);
+            fclose(f);
+        }
+        printf("[BT] the car's own Bluetooth address %02X:%02X:%02X:%02X:%02X:%02X (for CarPlay's bluetoothIDs)\n",
+               m.data[0], m.data[1], m.data[2], m.data[3], m.data[4], m.data[5]);
+    }
     if ((m.fkt == 0xC11 || m.fkt == 0xC12) && m.len >= 2 && (m.op == 0xD || m.op == 0x9 || m.op == 0xF)) {
         handle = (unsigned)m.data[0] << 8 | m.data[1];
         ours = g_btCdHandle && handle == g_btCdHandle && g_btCdResult == 0;
@@ -721,6 +738,23 @@ void onBtUnit(const nbt::most::View& m, void*) {
     printf("[BT] handle %04X (fkt %03X): %s", handle, (unsigned)m.fkt, m.op == 0xD ? "done" : "refused");
     for (size_t i = 2; i < m.len && i < 9; ++i) printf(" %02x", m.data[i]);
     printf("\n");
+}
+
+// main thread: Get 54/00 fkt 201 (BD_Address) from 204C until it answers, every 10 s, six times at most
+void btOwnIfNeeded(nbt::most::Client& most) {
+    if (most.state() != nbt::most::kUp) return;
+    pthread_mutex_lock(&g_btMx);
+    const bool seen = g_btOwnSeen;
+    pthread_mutex_unlock(&g_btMx);
+    const long long now = nowMs();
+    if (seen || g_btOwnAsks >= 6 || now < g_btOwnNextMs) return;
+    ++g_btOwnAsks;
+    g_btOwnNextMs = now + 10000;
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0; m.hdrTag = 0xFFFFu;
+    m.dst = 0x204C; m.src = (uint16_t)most.deviceId(); m.fblock = 0x54; m.inst = 0x00; m.fkt = 0x201; m.opType = 0x1;
+    const bool ok = most.send(m);
+    printf("[BT] Get 54/00 201 BD_Address -> 204C (%d): %s\n", g_btOwnAsks, ok ? "sent" : "FAILED");
 }
 
 // queue BTDConnectAs (connect true) / BTDDisconnectAs for `a` with the profile bits `mask` (01 telephone, 02 audio)
@@ -2442,6 +2476,7 @@ int main(int argc, char** argv) {
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
         if (!trace && g_btAudio && g_telMode) btCdIfNeeded(most);
+        if (!trace && g_btAudio && g_telMode) btOwnIfNeeded(most);
         siriMicIfNeeded();
         if (g_telMode) telIfNeeded();
         voiceIfNeeded();
