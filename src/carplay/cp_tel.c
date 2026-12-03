@@ -65,7 +65,8 @@ void tel_init(void)
     if ((e && !strcmp(e, "1")) || access(NAD16_FILE, F_OK) == 0)
         g_nad_rate = 16000;
     if (g_mode)
-        say("tel: Maintain Bluetooth off: CarPlay-only calls, telephony at %u Hz (NAD links)", g_nad_rate);
+        say("tel: Maintain Bluetooth off: CarPlay-only calls, the NAD links at %u Hz; telephony offered %s", g_nad_rate,
+            g_opt.wireless ? "as Opus (wireless), resampled" : "at that rate (wired)");
 }
 
 int tel_mode(void)
@@ -424,6 +425,11 @@ static void ring_down(void)
 #define CALL_JB_MS 500u
 #define CALL_JB_START_MS 60u
 #define CALL_JB_TRIM_MS 200u
+/* wireless (Wi-Fi to the bridge board, then the iPhone): its packets come less evenly than over the cable. A guess, not
+ * from the car: start at the iPhone's own audioLatencyMs (80 in its SETUP) plus margin, trim above 300 ms
+ * (CAR-INPUT(jitter-values)) */
+#define CALL_JB_START_W_MS 100u
+#define CALL_JB_TRIM_W_MS 300u
 #define UPLINK_N 16384u       /* natp's uplink for the iPhone's microphone: 2 s at 8 kHz */
 
 static struct {
@@ -433,6 +439,8 @@ static struct {
     int playing;              /* taking from it (else filling up) */
     int prev;
     unsigned pos;
+    long acc;                 /* the samples summed since the last one out (rate well above the NAD rate) */
+    unsigned accn;
     unsigned long long gaps, trims, dropped;
     void *out, *in;           /* /input_mono_3, /output_mono_3 */
     pthread_t wt, ct;
@@ -444,7 +452,21 @@ static struct {
     volatile long long up_at; /* when the last ones came */
 } g_call;   /* its mutex is made by tel_start, before anything uses it */
 
-/* the voice (S16 interleaved, `channels`, `rate`) into the jitter buffer at the NAD rate */
+static void jb_put(int v)   /* g_call.m held */
+{
+    if (g_call.n == g_call.cap) {
+        g_call.rd = (g_call.rd + 1) % g_call.cap;
+        --g_call.n;
+        ++g_call.dropped;
+    }
+    g_call.jb[(g_call.rd + g_call.n) % g_call.cap] = (short)v;
+    ++g_call.n;
+}
+
+/* the voice (S16 interleaved, `channels`, `rate`) into the jitter buffer at the NAD rate. Wired it comes at the NAD
+ * rate already. Wireless it is Opus decoded at 48000 Hz (car log 2026-12-03): taking every sixth sample would fold
+ * its 4..8 kHz into the band (a harsh voice), so from twice the NAD rate up each sample out is the mean of the ones it
+ * stands for (a simple low-pass); below that, linear interpolation as before. */
 void tel_call_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned rate)
 {
     unsigned f;
@@ -454,15 +476,20 @@ void tel_call_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned
     for (f = 0; f < frames; ++f) {
         const short* s = pcm + f * channels;
         const int cur = channels > 1 ? (s[0] + s[1]) / 2 : s[0];
-        while (g_call.pos < rate) {
-            const int v = g_call.prev + (int)((long long)(cur - g_call.prev) * g_call.pos / rate);
-            if (g_call.n == g_call.cap) {
-                g_call.rd = (g_call.rd + 1) % g_call.cap;
-                --g_call.n;
-                ++g_call.dropped;
+        if (rate >= 2 * g_nad_rate) {
+            g_call.acc += cur;
+            ++g_call.accn;
+            g_call.pos += g_nad_rate;
+            if (g_call.pos >= rate) {
+                g_call.pos -= rate;
+                jb_put((int)(g_call.acc / (long)g_call.accn));
+                g_call.acc = 0;
+                g_call.accn = 0;
             }
-            g_call.jb[(g_call.rd + g_call.n) % g_call.cap] = (short)v;
-            ++g_call.n;
+            continue;
+        }
+        while (g_call.pos < rate) {
+            jb_put(g_call.prev + (int)((long long)(cur - g_call.prev) * g_call.pos / rate));
             g_call.pos += g_nad_rate;
         }
         g_call.pos -= rate;
@@ -675,8 +702,9 @@ static int call_up(void)
     void* b = 0;
     size_t size = 0;
     pthread_mutex_lock(&g_call.m);
-    g_call.rd = g_call.n = g_call.pos = 0;
+    g_call.rd = g_call.n = g_call.pos = g_call.accn = 0;
     g_call.prev = g_call.playing = 0;
+    g_call.acc = 0;
     g_call.gaps = g_call.trims = g_call.dropped = 0;
     pthread_mutex_unlock(&g_call.m);
     g_call.stop = g_call.dead = g_call.primed = 0;
@@ -796,7 +824,9 @@ static void* worker(void* arg)
 
 void tel_start(void)
 {
-    if (!g_mode || g_opt.wireless || g_on)
+    /* wired and wireless alike (car 2026-12-03: the user's CarPlay is wireless, through the bridge board, and was left
+     * out here, so its calls stayed in the media mix at the entertainment volume) */
+    if (!g_mode || g_on)
         return;
     if (a2i_load(&g_a2i)) {
         say("tel: no liba2i_client.so: the calls play in CarPlay's sound");
@@ -810,12 +840,14 @@ void tel_start(void)
         return;
     {
         const char* j = getenv("NBT_CALL_JITTER");   /* "start,trim" in ms: CAR-INPUT(jitter-values) */
-        unsigned st = CALL_JB_START_MS, tr = CALL_JB_TRIM_MS;
+        const unsigned st0 = g_opt.wireless ? CALL_JB_START_W_MS : CALL_JB_START_MS;
+        const unsigned tr0 = g_opt.wireless ? CALL_JB_TRIM_W_MS : CALL_JB_TRIM_MS;
+        unsigned st = st0, tr = tr0;
         if (j && sscanf(j, "%u,%u", &st, &tr) == 2 && st >= 8 && tr > st && tr < CALL_JB_MS)
             say("tel: jitter buffer start %u ms, trim above %u ms (NBT_CALL_JITTER)", st, tr);
         else {
-            st = CALL_JB_START_MS;
-            tr = CALL_JB_TRIM_MS;
+            st = st0;
+            tr = tr0;
         }
         g_call.start = st * g_nad_rate / 1000;
         g_call.trim = tr * g_nad_rate / 1000;

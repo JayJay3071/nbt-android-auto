@@ -141,6 +141,8 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   Maintain Bluetooth ticked: 8, 16 or 24 kHz), the rate of the car's NAD links the call runs through, so the voice is
   not resampled. `NBT_NAD_16K=1` or the package file `nad-16k` tries 16 kHz on the NAD links and offers 16 kHz instead
   ([CAR_INPUTS.md](CAR_INPUTS.md#nad-16k)). The CarPlay log's first line of the mode: `tel: Maintain Bluetooth off`.
+  Wireless CarPlay keeps its Opus formats: the voice comes decoded at 48 kHz and is brought down to the NAD rate with
+  averaging (a simple low-pass), the uplink goes up to the microphone's Opus rate.
 - The call plan (`cp_callplan.c`, pure logic, host test `test_callplan_host.c`): from the iPhone's call state and its
   telephony stream, when the ring and the call paths go up and down. Phases idle, ring prep, ringing, answered, up
   prep, active. Ringing (incoming): our microphone and its scenario released first (at most 1.5 s), CarPlay on screen,
@@ -150,7 +152,8 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
   ringing and end leave the first alone; when it becomes the call, the paths stay. A path that fails goes down and is
   not tried again until the call is over; its sound then plays in the media mix as before (never silent). A telephone
   connection of someone else: everything down, nothing up while it lasts. Not car-tested.
-- The runtime (`cp_tel.c`, wired only): the plan gets the iPhone's call state (with its CallUUID) and the telephony
+- The runtime (`cp_tel.c`, wired and wireless; wireless was left out until the car showed 2026-12-03 that the user's
+  CarPlay is wireless, its calls then stayed in the media mix at the entertainment volume): the plan gets the iPhone's call state (with its CallUUID) and the telephony
   stream's opening and end; the ringtone (`alert`) and the voice (`telephony`) go to their paths while those are up,
   nowhere while they come up, and to the media mix as before otherwise. One worker thread carries the plan's actions
   out, downs before ups. With nbt_knob, which holds the audio manager's DSI client: `/fs/ram3/nbt-cp-tel-want`

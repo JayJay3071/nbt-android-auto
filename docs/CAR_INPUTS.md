@@ -222,7 +222,9 @@ paths then fail after 3 s and the call plays in CarPlay's sound, as before.
 
 **Unknown:** the call path's jitter buffer between the iPhone's bursts and the NAD links' 8 ms clock (`cp_tel.c`):
 500 ms long, played from 60 ms on, trimmed back to 60 ms when above 200 ms. These are the knowledge base's values
-(1-2 gaps per call at its start, no trims in its car), provisional here. `NBT_CALL_JITTER="<start>,<trim>"` (ms)
+(1-2 gaps per call at its start, no trims in its car, wired), provisional here. Wireless CarPlay (through the bridge
+board) starts at 100 ms and trims above 300 ms: a guess from the iPhone's own audioLatencyMs (80), not from a car.
+`NBT_CALL_JITTER="<start>,<trim>"` (ms)
 overrides them for a run (as `NBT_AM_REG` in boot.sh, see [am-registration](#am-registration)).
 
 **In the car** (Maintain Bluetooth unticked, a call of a minute or more, both sides talking):
