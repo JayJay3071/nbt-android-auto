@@ -163,6 +163,8 @@ the vendor request), `lockdown`, `carkit`.
 On a PC: `src/carplay/test_ncm_host.c` (two lwIP stacks over NTB16 in random pieces: neighbour discovery, 2 MB TCP
 echo, UDP) and `src/carplay/test_airplay_host.c` with `scripts/carplay_test.py` (the iPhone's side of /info, pairing,
 encrypted control, auth-setup, SETUP, screen frames, audio packets, event connection, timing, feedback, TEARDOWN).
+`src/carplay/test_bplist_host.c` checks the binary property lists alone (strings with emoji both ways, a count larger
+than the data, references that expand without end); the build line is in its header.
 
 ## Notes
 
