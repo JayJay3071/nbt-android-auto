@@ -83,6 +83,9 @@
       <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
       <textIdModel id="757" textId="59" preinst="false"/>
       <textIdModel id="760" textId="64" preinst="false"/>
+      <!-- the full-screen page's status line: the status texts with leading spaces (ids 70.., make_aa_entry_resources.py
+           HOLD_STATUS; user 2026-12-04: iDrive covers the line's start there) -->
+      <textIdModel id="761" textId="70" preinst="false"/>
       <!-- the page titles: "CarPlay / Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
            button's model 3, which stays as it is: start at boot broke with model 3 changed at run time (car 2026-11-28) -->
       <textIdModel id="759" textId="1" preinst="false"/>
@@ -704,7 +707,7 @@
       <!-- textModel 759: the title of iDrive's option panel (CarPlay / Android Auto; without it the panel said "CD/DVD") -->
       <terminalUI action="726" id="13" textModel="759">
         <components>
-          <label id="41" model="4" text="Connect phone via USB"/>
+          <label id="41" model="761" text="          Connect phone via USB"/>
         </components>
         <!-- OPTION in Android Auto / CarPlay (user 2026-11-28): iDrive's option panel of this state (as hmiStates'
              optionComponents in BMW's RHMI layouts), only Settings: page 40, BACK there goes back to the picture -->

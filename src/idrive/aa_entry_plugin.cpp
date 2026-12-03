@@ -103,6 +103,15 @@ const unsigned kEvOpenApp=785, kOpenAppAction=728;
 const char* const kTuiKey="/fs/ram3/nbt-aa-tuikey";
 const char* const kRekey="/fs/ram3/nbt-aa-rekey";
 const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11, kStatusModel=4;
+// The full-screen page (13) has its own status line, model 761 (user 2026-12-04: iDrive covers the start of the line
+// there, not on page 14): the same texts with leading spaces, ids kHoldPadFirst.. in the order of kHoldPadOf
+// (make_aa_entry_resources.py, HOLD_STATUS)
+const unsigned kHoldStatusModel=761, kHoldPadFirst=70;
+const unsigned kHoldPadOf[]={2,3,4,5,6,7,8,9,46};
+unsigned holdText(unsigned text) {
+    for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
+    return text;
+}
 // --- the menu (user 2026-11-27): Multimedia -> "CarPlay / Android Auto" always opens page 10:
 //   "Use CarPlay / Use Android Auto" (button 801, model 750: by the phone's kind) -> hold state 13 while a session runs,
 //     else the status page 14 (target model 5); page 14 asks native_service for the phone (kRequest) and goes on to 13
@@ -653,7 +662,11 @@ public:
         if(stopping||!app){polling=false;return;}
         if(!statusFocused&&!holdFocused()&&!menuMask){polling=false;return;}
         unsigned text=readStatus(&running);
-        if(text!=shownText){bmw::TextID tx(text);app->updateModel(kStatusModel,tx);shownText=text;}
+        if(text!=shownText){
+            bmw::TextID tx(text);app->updateModel(kStatusModel,tx);
+            bmw::TextID th(holdText(text));app->updateModel(kHoldStatusModel,th);
+            shownText=text;
+        }
         showModels(false);
         long t=now_s();
         if(running&&statusFocused&&!holdFocused()&&t-lastAutoHold>=10){lastAutoHold=t;hold("hold (status page, retry)");}

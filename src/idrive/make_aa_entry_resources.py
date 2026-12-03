@@ -150,6 +150,15 @@ ENGLISH = {
     65: 'NAV to CarPlay',
     66: 'NAV to Android Auto',
 }
+# The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
+# element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
+# order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).
+HOLD_PAD = 10
+HOLD_FIRST = 70
+HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
+for texts in (GERMAN, ENGLISH):
+    for i, base in enumerate(HOLD_STATUS):
+        texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
     for language in languages:
