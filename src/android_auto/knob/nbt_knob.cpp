@@ -2759,7 +2759,9 @@ void act(nbt::most::Client& most, const std::string& a) {
     }
 }
 // dir +1 a step down (0x7e: the focus one row down), -1 up. In a list (the track list too, user 2026-12-03) it moves
-// the focus; with none open (or "Call ended") a track skip as before: up next, down previous.
+// the focus. With none open (or "Call ended"): CarPlay shows the track list with the focus on the arrow of that
+// direction (up: next, the top row; down: previous, the bottom one) and does NOT skip (user 2026-12-04: a turn is a
+// glance at the title; a push on the arrow skips); Android Auto (no title here) skips at once as before.
 void onTurn(nbt::most::Client& most, int dir) {
     if (g_cur.kind != kNone && g_cur.kind != kEnded) {
         if (moveFocus(dir)) position(most);
@@ -2768,6 +2770,11 @@ void onTurn(nbt::most::Client& most, int dir) {
     }
     if (callNow()) return;   // no track skips during the iPhone's call
     if (!wheelAllowed(dir > 0 ? "WHEEL_DOWN" : "WHEEL_UP")) return;
+    if (carPlaySession() && sessionRunning()) {
+        mediaList(dir > 0 ? 3 : 1);
+        show(most, "turn");
+        return;
+    }
     mediaKey(dir > 0 ? g_wheelDown : g_wheelUp, dir > 0 ? "WHEEL_DOWN" : "WHEEL_UP");
 }
 void onPush(nbt::most::Client& most) {

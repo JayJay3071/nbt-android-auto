@@ -26,7 +26,8 @@ checkbox is "Favourites before Recent calls" now (`favourites-first`).
 - a push shows the playing title between next (top) and previous (bottom), with the focus on the title;
 - in the list, turns move the focus and a push acts on it: next, play / pause, previous;
 - it closes 10 s after the last action (a track change can take a while over the network);
-- with no list open a turn skips at once: up next, down previous (the other way round until 2026-12-03).
+- with no list open a turn shows the list with the focus on that direction's arrow (up: next, down: previous) and
+  does not skip: a glance at the title; a push on the arrow skips (2026-12-04; until then the turn skipped at once).
 
 The title follows CarPlay's now playing. Android Auto: turn and push are the media keys as before (there is no title
 from Android Auto here), and the push acts at once again (no double push).
