@@ -165,6 +165,19 @@ the keys, the safety rules.
   the media mix. How the registration id goes with the DSI messages is not known:
   [CAR_INPUTS.md](CAR_INPUTS.md#am-registration). Our own 093 / 090 are no call of the car's own for nbt_knob (no
   `/fs/ram3/nbt-aa-call`, not "interrupting").
+- Call path (connection 090, with natp's echo cancelling): nbt_knob adds natp's scenario `AmxHandsfree_NAD` through
+  handsfreed (`DSCPSpeechHandsfreeAudio`, request 3, answered 0 within 5 s; not `AmxHandsfreeRefCh_NAD`, whose echo
+  reference is flat without the external amplifier's connection). Then nbt_carplay runs the NAD links at 8 kHz mono
+  (4 packages of 128 bytes, client timeout 150 ms, cookie 0x0ABABABA): `/input_mono_3` gets the far end (also natp's
+  echo reference), started after a first "no buffer", primed with 14 frames, then one 64-sample frame every 8 ms on an
+  absolute clock (the server never throttles a writer), from a jitter buffer (500 ms; played from 60 ms on, trimmed
+  back to 60 ms above 200 ms, silence for gaps: [CAR_INPUTS.md](CAR_INPUTS.md#jitter-values)); `/output_mono_3` gives
+  natp's uplink (echo cancelled, noise reduced) for the iPhone's microphone. Then nbt_knob takes the focus (0x15, 0x01):
+  the car builds 090, mutes the radio, shows its phone call volume. A capture GetNotification that fails, 50 failed
+  writes in a row, or a step not done in time: the call path goes down and the voice plays in the media mix until the
+  call ends. Down: `/output_mono_3` first (an eCall needs that bus), the writer, `/input_mono_3`; then nbt_knob releases
+  the focus, unregisters, and removes the scenario (if it was answered 0 or not at all). Whether handsfreed accepts
+  our scenario requests at all: [CAR_INPUTS.md](CAR_INPUTS.md#handsfreed-scenarios).
 
 ## The car's authentication chip
 

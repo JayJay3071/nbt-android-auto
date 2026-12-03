@@ -415,6 +415,8 @@ static void* stream_thread(void* arg)
             const short* in = s->dec ? dec : (const short*)pcm;
             if (route == CP_ROUTE_RING)
                 tel_ring_pcm(in, frames, (unsigned)s->channels, (unsigned)s->rate);
+            else if (route == CP_ROUTE_CALL)
+                tel_call_pcm(in, frames, (unsigned)s->channels, (unsigned)s->rate);
             if (route != CP_ROUTE_MIX)
                 frames = 0;   /* on its path, or dropped while the path comes up: never in the media mix */
         }

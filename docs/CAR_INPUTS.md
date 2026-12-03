@@ -218,6 +218,46 @@ paths then fail after 3 s and the call plays in CarPlay's sound, as before.
 
 **Send back:** the outputs of steps 1 and 2 (for each way tried), and whether the ring was heard and the radio muted.
 
+## jitter-values
+
+**Unknown:** the call path's jitter buffer between the iPhone's bursts and the NAD links' 8 ms clock (`cp_tel.c`):
+500 ms long, played from 60 ms on, trimmed back to 60 ms when above 200 ms. These are the knowledge base's values
+(1-2 gaps per call at its start, no trims in its car), provisional here. `NBT_CALL_JITTER="<start>,<trim>"` (ms)
+overrides them for a run (as `NBT_AM_REG` in boot.sh, see [am-registration](#am-registration)).
+
+**In the car** (Maintain Bluetooth unticked, a call of a minute or more, both sides talking):
+
+1. The call path's counts at the end of the call:
+```
+%CAR% "grep -h -e 'tel: call' /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+
+**Send back:** the output (gaps, trims, samples dropped per call) and how the far end sounded (gaps, delay).
+
+## handsfreed-scenarios
+
+**Unknown:** whether handsfreed (`DSCPSpeechHandsfreeAudio` / `Nuance_ATP_Audio_Service` 1.0) accepts our requests
+3 AddAmxAudioScenario / 4 RemoveAmxAudioScenario and answers them (0x80000003 / 0x80000004 with a u32 result, 0 = OK),
+for Siri's `AmxServerRecognition` (patch 0019) and the call's `AmxHandsfree_NAD` (the CarPlay-only call mode). From a
+reader's notes and the knowledge base, not from this car.
+
+**In the car:**
+
+1. Siri (Maintain Bluetooth either way, no call): hold the steering wheel's voice button, ask Siri something; then:
+```
+%CAR% "grep -e '\[Siri\]' /fs/ram3/nbt-aa-native/knob.log"
+```
+2. What Siri's microphone used:
+```
+%CAR% "grep -h 'mic: Siri' /fs/ram3/nbt-aa-native/carplay-*.log"
+```
+3. The call's scenario (Maintain Bluetooth unticked, after the reboot): make a call from CarPlay; then:
+```
+%CAR% "grep -e AmxHandsfree_NAD -e '\[Tel\]' /fs/ram3/nbt-aa-native/knob.log"
+```
+
+**Send back:** the outputs; for each scenario whether an "AddAmxAudioScenario(...): result" line came and its number.
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

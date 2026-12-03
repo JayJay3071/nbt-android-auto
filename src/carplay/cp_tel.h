@@ -16,5 +16,9 @@ void tel_call_state(int status, int direction, const unsigned char* uuid, unsign
 void tel_stream(const char* audio_type, int open);   /* cp_audio.c: a main stream of that type opened / closed */
 int tel_route(const char* audio_type);               /* cp_audio.c: CP_ROUTE_* (cp_callplan.h) for its frames */
 void tel_ring_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned rate);   /* the ringtone */
+void tel_call_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned rate);   /* the voice */
+/* natp's uplink while the call path runs, for the iPhone's microphone: samples since *pos (at most max), the rate in
+ * *rate; 0 nothing new, -1 no uplink */
+int tel_uplink_read(unsigned* pos, short* out, unsigned max, unsigned* rate);
 
 #endif

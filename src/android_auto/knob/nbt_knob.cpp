@@ -793,28 +793,55 @@ pthread_mutex_t g_hfMx = PTHREAD_MUTEX_INITIALIZER;
 volatile int g_hfAdd = -2;            // the add's answer: -2 none asked, -1 waiting, else handsfreed's result
 bool g_hfActive = false;              // main thread: we added the scenario (or asked to)
 long long g_hfSentMs = 0, g_hfNextMs = 0;
+// The same client asks for the CarPlay-only call mode's scenario AmxHandsfree_NAD (2026-12-03). The answers (0x80000003
+// add, 0x80000004 remove) name no scenario: each goes to the oldest request of its kind still unanswered.
+const char* const kNadScenario = "AmxHandsfree_NAD";
+volatile int g_nadAdd = -2;           // the NAD scenario's add answer: -2 none asked, -1 waiting, else the result
+struct HfAsked { uint32_t req; bool nad; };
+HfAsked g_hfAsked[8];
+int g_hfAskedN = 0;                   // under g_hfMx
 
 void onHfAttached(nbt::DsiClient*, void*) { printf("[Siri] handsfreed (DSCPSpeechHandsfreeAudio) attached\n"); }
 void onHfData(nbt::DsiClient*, uint32_t, uint32_t id, uint32_t, const uint8_t* p, uint32_t len, void*) {
     if (id != 0x80000003u && id != 0x80000004u) return;
     const bool has = p && len >= 4;
     const int r = has ? (int)((uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24) : 1;
-    printf("[Siri] %s('%s'): result %d%s\n", id == 0x80000003u ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario",
-           kSiriScenario, r, !has ? " (no result in the answer)" : r == 0 ? " (OK)" : "");
-    if (id == 0x80000003u) g_hfAdd = r == -1 || r == -2 ? 1 : r;   // -1 / -2 are ours: a refusal
+    const uint32_t req = id == 0x80000003u ? 3 : 4;
+    bool nad = false;
+    pthread_mutex_lock(&g_hfMx);
+    for (int i = 0; i < g_hfAskedN; ++i)
+        if (g_hfAsked[i].req == req) {
+            nad = g_hfAsked[i].nad;
+            for (int k = i + 1; k < g_hfAskedN; ++k) g_hfAsked[k - 1] = g_hfAsked[k];
+            --g_hfAskedN;
+            break;
+        }
+    pthread_mutex_unlock(&g_hfMx);
+    printf("[%s] %s('%s'): result %d%s\n", nad ? "Tel" : "Siri", req == 3 ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario",
+           nad ? kNadScenario : kSiriScenario, r, !has ? " (no result in the answer)" : r == 0 ? " (OK)" : "");
+    if (req == 3) {
+        if (nad) g_nadAdd = r == -1 || r == -2 ? 1 : r;
+        else g_hfAdd = r == -1 || r == -2 ? 1 : r;   // -1 / -2 are ours: a refusal
+    }
 }
 
 // from the main loop (handsfreed's connection thread only receives the answers); every send under g_hfMx
-bool hfSend(uint32_t req, const char* why) {
+bool hfSendScenario(uint32_t req, const char* scenario, bool nad, const char* why) {
     std::vector<uint8_t> p;
-    nbt::DsiClient::putString(p, kSiriScenario);
+    nbt::DsiClient::putString(p, scenario);
     pthread_mutex_lock(&g_hfMx);
     const bool ok = g_hf.attached() && g_hf.sendRequest(req, p);
+    if (ok) {
+        if (g_hfAskedN == 8) { for (int k = 1; k < 8; ++k) g_hfAsked[k - 1] = g_hfAsked[k]; --g_hfAskedN; }
+        g_hfAsked[g_hfAskedN].req = req;
+        g_hfAsked[g_hfAskedN++].nad = nad;
+    }
     pthread_mutex_unlock(&g_hfMx);
-    printf("[Siri] %s('%s') (%s): %s\n", req == 3 ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario", kSiriScenario,
-           why, ok ? "sent" : "FAILED");
+    printf("[%s] %s('%s') (%s): %s\n", nad ? "Tel" : "Siri", req == 3 ? "AddAmxAudioScenario" : "RemoveAmxAudioScenario",
+           scenario, why, ok ? "sent" : "FAILED");
     return ok;
 }
+bool hfSend(uint32_t req, const char* why) { return hfSendScenario(req, kSiriScenario, false, why); }
 
 void hfRemove(const char* why) {
     unlink(kSiriMicOk);
@@ -1027,25 +1054,76 @@ std::string telWant() {
 
 bool g_telFailed = false;               // the last want failed: nothing again until it changes
 std::string g_telLast;
+// natp's call scenario (the knowledge base's section 4): AddAmxAudioScenario("AmxHandsfree_NAD"), answered 0 within
+// 5 s = added; not AmxHandsfreeRefCh_NAD (its echo reference is the external amplifier's return, flat without that
+// connection: no echo cancelling). Removed after the call focus is down, only if the add was answered 0 or never
+// answered (then it may be set).
+bool g_nadHeld = false;                 // added, or asked and not answered: removed on the way down
+bool g_nadOk = false;                   // answered 0
+long long g_nadAskedMs = 0;
+
+void nadRemove(const char* why) {
+    if (!g_nadHeld) return;
+    hfSendScenario(4, kNadScenario, true, why);
+    g_nadHeld = g_nadOk = false;
+    g_nadAdd = -2;
+}
 
 // main thread, every loop (only in the CarPlay-only call mode)
 void telIfNeeded() {
     const std::string want = telWant();
+    const bool wantCall = want == "call", wantScenario = wantCall || want == "scenario";
     if (want != g_telLast) { g_telLast = want; g_telFailed = false; }
     if (want != "ring") telFocusDown(g_telRing, want.empty() ? "nbt_carplay wants nothing" : "the call instead");
-    const int r = telFocusStep(g_telRing);
-    if (r < 0) g_telFailed = true;
-    telFocusStep(g_telCall);
+    if (!wantCall) telFocusDown(g_telCall, want.empty() ? "nbt_carplay wants nothing" : "the call is not wanted");
+    if (telFocusStep(g_telRing) < 0) g_telFailed = true;
+    if (telFocusStep(g_telCall) < 0) g_telFailed = true;
+    // the order down: the call focus released and unregistered first, then the scenario
+    if (!wantScenario && g_telCall.step == 0) nadRemove("the call path is down");
     if (want == "ring") {
         if (g_telRing.step == 0 && !g_telFailed) {
             if (!telFocusUp(g_telRing)) { printf("[Tel] ring: the audio manager is not there\n"); g_telFailed = true; }
         }
         telHave(g_telFailed ? "ring failed" : g_telRing.step == 3 ? "ring ok" : "ring waiting");
-    } else if (want == "scenario" || want == "call") {
-        telHave(want == "call" ? "call failed" : "scenario failed");   // the call path is not built yet
-    } else if (g_telRing.step == 0 && g_telCall.step == 0) {
-        telHave("none");
+        return;
     }
+    if (wantScenario) {
+        const long long now = nowMs();
+        if (!g_nadHeld && !g_telFailed && g_telRing.step == 0) {   // the ring's focus is gone first
+            if (!hfSendScenario(3, kNadScenario, true, "the call path")) {
+                printf("[Tel] call: handsfreed is not there\n");
+                g_telFailed = true;
+            } else {
+                g_nadHeld = true;
+                g_nadOk = false;
+                g_nadAdd = -1;
+                g_nadAskedMs = now;
+            }
+        }
+        if (g_nadHeld && !g_nadOk) {
+            const int r = g_nadAdd;
+            if (r == 0) {
+                g_nadOk = true;
+                printf("[Tel] %s added after %lld ms\n", kNadScenario, now - g_nadAskedMs);
+            } else if (r > 0 || r < -1) {
+                printf("[Tel] %s refused (%d)\n", kNadScenario, r);
+                g_nadHeld = false;
+                g_telFailed = true;
+            } else if (now - g_nadAskedMs >= 5000) {
+                printf("[Tel] %s: no answer in 5 s (it may be set: removed on the way down)\n", kNadScenario);
+                g_telFailed = true;
+            }
+        }
+        if (wantCall && g_nadOk && g_telCall.step == 0 && !g_telFailed) {
+            if (!telFocusUp(g_telCall)) { printf("[Tel] call: the audio manager is not there\n"); g_telFailed = true; }
+        }
+        if (!wantCall)
+            telHave(g_telFailed ? "scenario failed" : g_nadOk ? "scenario ok" : "scenario waiting");
+        else
+            telHave(g_telFailed ? "call failed" : g_telCall.step == 3 ? "call ok" : "call waiting");
+        return;
+    }
+    if (g_telRing.step == 0 && g_telCall.step == 0 && !g_nadHeld) telHave("none");
 }
 
 // --- BMW's voice control over Android Auto music (2026-11-20) ---
@@ -2040,11 +2118,12 @@ int main(int argc, char** argv) {
     unlink(kPromptReady);
     unlink(kSiriMicOk);
     g_siriPrepro = wheelKey("NBT_SIRI_PREPRO", 1) != 0 && !trace;
-    if (g_siriPrepro) {
+    if (g_siriPrepro || g_telMode) {   // Siri's scenario, and the CarPlay-only call mode's AmxHandsfree_NAD
         g_hf.setQuiet(true);
         g_hf.setCallbacks(&onHfAttached, &onHfData, NULL);
         if (!g_hf.open("DSCPSpeechHandsfreeAudio", "Nuance_ATP_Audio_Service", 1, 0)) {
-            printf("[Siri] no DSI client for handsfreed: Siri keeps the raw microphones\n");
+            printf("[Siri] no DSI client for handsfreed: Siri keeps the raw microphones%s\n",
+                   g_telMode ? ", the calls play in CarPlay's sound" : "");
             g_siriPrepro = false;
         }
     }
