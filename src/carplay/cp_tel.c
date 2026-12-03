@@ -532,6 +532,11 @@ static void jb_take(short* o, unsigned k)
 }
 
 static int g_call_err_step, g_call_err_rc;   /* the last failure: 1 GetNotification, 2 GetBuffer, 3 Out_Write */
+/* A2I codes seen in the car (2026-12-03, liba2i_client's own texts): 21 "timeout" (nothing there yet: the same handle
+ * may be asked again, no buffer was handed over), 22 "another thread stopped the transfer" (the playback stopped,
+ * right after our capture was started: started again, as after its first "no buffer") */
+#define A2I_ERR_TIMEOUT 21
+#define A2I_ERR_STOPPED 22
 static int call_write_one(void)   /* 0 written, -1 failed */
 {
     void* b = 0;
@@ -570,7 +575,7 @@ static void* call_writer(void* arg)
 {
     const long long frame_us = (long long)CALL_FRAME * 1000000 / g_nad_rate;
     long long t0 = 0, k = 0;
-    unsigned fails = 0, streaks = 0;   /* streaks: failure runs logged (5 per call) */
+    unsigned fails = 0, streaks = 0, restarts = 0;   /* streaks: failure runs logged (5 per call) */
     (void)arg;
     {   /* priming: 4 + 10 frames as fast as they are taken (within 1 s) */
         const long long until = ms_now() + 1000;
@@ -611,6 +616,11 @@ static void* call_writer(void* arg)
         if (nrc) {
             g_call_err_step = 1;
             g_call_err_rc = nrc;
+            if (nrc == A2I_ERR_STOPPED) {   /* the transfer stopped: Start again (as after the first "no buffer") */
+                const int src = g_a2i.start(g_call.out);
+                if (restarts++ < 5)
+                    say("tel: call: /input_mono_3 stopped: started again (%d)", src);
+            }
         }
         if (nrc != 0 || call_write_one()) {
             if (!fails && streaks < 5)
@@ -639,14 +649,12 @@ static void* call_writer(void* arg)
 
 static int nad_open(void** h, const char* endpoint, int capture);
 
-/* natp's uplink. A GetNotification that fails means that handle is dead: it is never called again on it. Car
- * 2026-12-03, an outgoing call: the path came up 0.3 s after the telephony stream, and the very first GetNotification
- * failed (150 ms, natp had not started the scenario's uplink yet), which took the whole call path down: the call went
- * back to the media mix and the entertainment volume after a moment on the telephone volume (incoming calls are
- * answered later, natp is running by then). So before the first sample, until the call focus has been up for
- * CALL_DEAD_AFTER_UP_MS (call_may_die; at most CALL_UP_START_MS + 8 s from the start, the focus request's 7 s
- * included): the handle closed, a new one opened 200 ms later; only after that is the link dead. The capture thread owns g_call.in until call_close joins
- * it. Not car-tested. */
+/* natp's uplink. Car 2026-12-03: the first GetNotifications time out (A2I 21) until natp runs, which is after 090; a
+ * timeout hands over no buffer, so the same handle is asked again: before the first sample until the call focus has
+ * been up for CALL_DEAD_AFTER_UP_MS (call_may_die; at most CALL_UP_START_MS + 8 s from the start, the focus request's
+ * 7 s included), after it within 1 s of the last samples. Any other code means the handle is dead (the knowledge
+ * base): never called again on it, the call path goes down. (Closing it and opening a new one, tried before, stopped
+ * natp's call chain for good.) The capture thread owns g_call.in until call_close joins it. Not car-tested. */
 #define CALL_UP_START_MS 3000
 #define CALL_DEAD_AFTER_UP_MS 2000
 static int call_may_die(void)   /* the focus has been up long enough for a failing link to mean a dead one */
@@ -657,7 +665,7 @@ static int call_may_die(void)   /* the focus has been up long enough for a faili
 static void* call_capture(void* arg)
 {
     const long long t0 = ms_now();
-    unsigned reopened = 0;
+    unsigned timeouts = 0;
     (void)arg;
     while (!g_call.stop) {
         void* b = 0;
@@ -666,24 +674,23 @@ static void* call_capture(void* arg)
         unsigned i, k;
         uint32_t w;
         const int nrc = g_a2i.notification(g_call.in);
-        if (nrc != 0) {   /* the handle is dead: never again on it */
-            say("tel: call: /output_mono_3 GetNotification %d %s (%s, %llu samples)", nrc,
-                g_a2i.error ? g_a2i.error(nrc) : "", g_call.focus_at ? "after 090" : "before 090", g_call.captured);
-            if (!g_call.captured && !call_may_die() && ms_now() - t0 < CALL_UP_START_MS + 8000) {
-                g_a2i.stop(g_call.in);
-                g_a2i.close(&g_call.in);
-                g_call.in = 0;
-                sleep_ms(200);
-                if (!g_call.stop && !nad_open(&g_call.in, "/output_mono_3", 1) && !g_a2i.start(g_call.in)) {
-                    if (!reopened++)
-                        say("tel: call: /output_mono_3 gave nothing yet (natp starting): opened again");
-                    continue;
-                }
-                if (g_call.stop)
-                    break;
+        if (nrc != 0) {
+            if (timeouts < 3 || nrc != A2I_ERR_TIMEOUT)
+                say("tel: call: /output_mono_3 GetNotification %d %s (%s, %llu samples)", nrc,
+                    g_a2i.error ? g_a2i.error(nrc) : "", g_call.focus_at ? "after 090" : "before 090", g_call.captured);
+            /* a timeout: nothing there yet (natp not running before 090), the same handle asked again; before the
+             * first sample until the focus has been up CALL_DEAD_AFTER_UP_MS, after it for 1 s at most. Any other
+             * code: the handle is dead, never again on it */
+            if (nrc == A2I_ERR_TIMEOUT && !call_may_die() && ms_now() - t0 < CALL_UP_START_MS + 8000) {
+                ++timeouts;
+                continue;
             }
-            say("tel: call: /output_mono_3 GetNotification failed after %llu samples%s: dead", g_call.captured,
-                reopened ? " (also opened again)" : "");
+            if (nrc == A2I_ERR_TIMEOUT && g_call.captured && ms_now() - g_call.up_at < 1000) {
+                ++timeouts;
+                continue;
+            }
+            say("tel: call: /output_mono_3 GetNotification failed after %llu samples (%u timeouts): dead",
+                g_call.captured, timeouts);
             g_call.dead = 1;
             break;
         }
@@ -698,8 +705,8 @@ static void* call_capture(void* arg)
         g_call.up_w = w + k;
         g_call.up_at = ms_now();
         if (!g_call.captured)
-            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer, %lld ms, opened again %u times, "
-                "%lld ms after 090)", k, ms_now() - t0, reopened, g_call.focus_at ? ms_now() - g_call.focus_at : -1LL);
+            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer, %lld ms, %u timeouts before, "
+                "%lld ms after 090)", k, ms_now() - t0, timeouts, g_call.focus_at ? ms_now() - g_call.focus_at : -1LL);
         g_call.captured += k;
     }
     return 0;
@@ -794,6 +801,15 @@ static int call_up(void)
     r = wait_have("scenario", 6000, CPA_CALL_DOWN);
     if (r <= 0)
         return r;
+    /* the capture first, then the playback: natp's own order (the shim's log of natp, car 2026-12-01: its capture
+     * opened, its playback 10 ms after it, the same cookie). Ours the other way round (the knowledge base's order):
+     * the playback's transfer stopped the moment our capture started (A2I 22 "another thread stopped the transfer",
+     * car 2026-12-03), natp never took it again, the call went back to the media mix */
+    if (nad_open(&g_call.in, "/output_mono_3", 1) || g_a2i.start(g_call.in))
+        return -1;
+    g_call.ct_on = !pthread_create(&g_call.ct, 0, call_capture, 0);
+    if (!g_call.ct_on)
+        return -1;
     if (nad_open(&g_call.out, "/input_mono_3", 0))
         return -1;
     if (g_a2i.buffer(g_call.out, &b, &size) || !b || !size)   /* "no buffer" before the start */
@@ -808,14 +824,6 @@ static int call_up(void)
     while (!g_call.primed && !g_call.dead && ms_now() - t0 < 8000)
         sleep_ms(5);
     if (!g_call.primed)
-        return -1;
-    /* the uplink before the focus, as the knowledge base does it: car 2026-12-03, opened only after 090 was up, natp
-     * never started (every write to /input_mono_3 failed for 2 s, nothing captured), an incoming call went back to the
-     * entertainment volume */
-    if (nad_open(&g_call.in, "/output_mono_3", 1) || g_a2i.start(g_call.in))
-        return -1;
-    g_call.ct_on = !pthread_create(&g_call.ct, 0, call_capture, 0);
-    if (!g_call.ct_on)
         return -1;
     say("tel: call: the NAD links run (%u Hz), asking nbt_knob for the focus (0x15, 0x01)", g_nad_rate);
     r = wait_have("call", 7000, CPA_CALL_DOWN);
