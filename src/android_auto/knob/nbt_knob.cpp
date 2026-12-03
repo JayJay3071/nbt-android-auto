@@ -983,6 +983,17 @@ bool isBmwMicConnection(unsigned id) {   // a telephone, eCall, telematics or vo
 }
 // The iPhone's call state (nbt_carplay from iAP2: from ringing / dialling to the end, over CarPlay or Bluetooth).
 const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
+// No automatic play while the iPhone has a call (car 2026-12-03, user: CarPlay's music played during a call). In the
+// CarPlay-only call mode a call whose path failed plays in CarPlay's media mix, so the source goes to CarPlay's for it
+// (callSourceIfNeeded); arriving there, the back-on-AUX resume sent PLAY_PAUSE and the iPhone started its music in the
+// middle of the call. Every play nbt_knob sends on its own (AUX_BACK_PLAY, VOICE_RESUME, LISTEN_PLAY, CALL_RESUME)
+// asks this first; the driver's own keys are not touched. Music playing before an iPhone call comes back after it
+// through nbt_carplay (cp_audio.c, "played again after it if the iPhone does not").
+bool noPlayInCall(const char* what) {
+    if (access(kPhoneCall, F_OK) != 0) return false;
+    printf("[Call] %s: not during the iPhone's call\n", what);
+    return true;
+}
 bool telCallNow() { return g_telMode && access(kPhoneCall, F_OK) == 0; }
 bool telModeOn() { return g_telMode; }
 // The controller's TEL key ("TEL to CarPlay when BT off" ticked: kTelToCp), or the PHONE key without a call, in the
@@ -1471,7 +1482,7 @@ void voiceResume(const char* why) {
     const int st = mediaState();
     const bool play = sessionRunning() && g_lastSource == (int)g_auxSource && st != 2;
     printf("[Voice] %s: phone media state %d%s\n", why, st, play ? ", play again" : ", nothing to do");
-    if (play) { wheelKeyLine(85, 1, "VOICE_RESUME"); wheelKeyLine(85, 0, "VOICE_RESUME"); }
+    if (play && !noPlayInCall("VOICE_RESUME")) { wheelKeyLine(85, 1, "VOICE_RESUME"); wheelKeyLine(85, 0, "VOICE_RESUME"); }
 }
 
 void onVoiceButton(const nbt::most::View& m) {
@@ -1532,7 +1543,7 @@ void callOver() {
         const unsigned key = g_callCpPaused ? 126 : 85;
         g_callCpPaused = false;
         printf("[Call] call over: phone media state %d%s\n", st, play ? ", play again" : ", nothing to do");
-        if (play) { wheelKeyLine(key, 1, "CALL_RESUME"); wheelKeyLine(key, 0, "CALL_RESUME"); }
+        if (play && !noPlayInCall("CALL_RESUME")) { wheelKeyLine(key, 1, "CALL_RESUME"); wheelKeyLine(key, 0, "CALL_RESUME"); }
     } else {
         printf("[Call] call over\n");
     }
@@ -1814,7 +1825,10 @@ void onSource(const nbt::most::View& m, void*) {
         g_wePaused = false;
         const int st = mediaState();
         printf("[Source] back on the Android Auto source %02X, phone media state %d\n", g_auxSource, st);
-        if (g_auxResume && sessionRunning() && st != 2) { wheelKeyLine(85, 1, "AUX_BACK_PLAY"); wheelKeyLine(85, 0, "AUX_BACK_PLAY"); }
+        if (g_auxResume && sessionRunning() && st != 2 && !noPlayInCall("AUX_BACK_PLAY")) {
+            wheelKeyLine(85, 1, "AUX_BACK_PLAY");
+            wheelKeyLine(85, 0, "AUX_BACK_PLAY");
+        }
     }
 }
 
@@ -2049,6 +2063,7 @@ void listenIfNeeded(nbt::most::Client& most) {
     // never a pause (user 2026-11-28): CarPlay gets PLAY 126 (the media HID's play, nothing when it already plays; its
     // playback state can be unknown); Android Auto PLAY_PAUSE 85 only when not playing (126 dropped its session)
     const unsigned key = carPlaySession() ? 126 : 85;
+    if (noPlayInCall("LISTEN_PLAY")) return;
     wheelKeyLine(key, 1, "LISTEN_PLAY");
     wheelKeyLine(key, 0, "LISTEN_PLAY");
 }
