@@ -531,17 +531,37 @@ static void jb_take(short* o, unsigned k)
         o[i] = 0;
 }
 
+static int g_call_err_step, g_call_err_rc;   /* the last failure: 1 GetNotification, 2 GetBuffer, 3 Out_Write */
 static int call_write_one(void)   /* 0 written, -1 failed */
 {
     void* b = 0;
     size_t size = 0;
-    if (g_a2i.buffer(g_call.out, &b, &size) || !b || !size)
+    int rc = g_a2i.buffer(g_call.out, &b, &size);
+    if (rc || !b || !size) {
+        g_call_err_step = 2;
+        g_call_err_rc = rc;
         return -1;
+    }
     jb_take((short*)b, (unsigned)(size / 2));
-    if (g_a2i.write(g_call.out, b, size, 0))
+    rc = g_a2i.write(g_call.out, b, size, 0);
+    if (rc) {
+        g_call_err_step = 3;
+        g_call_err_rc = rc;
         return -1;
+    }
     ++g_call.written;
     return 0;
+}
+
+/* diagnostics (car 2026-12-03: the caller heard 2-3 s after the answer; calls where natp never took the playback):
+ * the first failure's step and code, and when the writes are taken again, in ms from 090 */
+static void call_fail_log(unsigned fails)
+{
+    static const char* const steps[] = {"?", "GetNotification", "GetBuffer", "Out_Write"};
+    const long long up = g_call.focus_at;
+    say("tel: call: /input_mono_3 write failing (%s %d %s), %s", steps[g_call_err_step & 3], g_call_err_rc,
+        g_a2i.error ? g_a2i.error(g_call_err_rc) : "", up ? "after 090" : "before 090");
+    (void)fails;
 }
 
 static int call_may_die(void);
@@ -550,7 +570,7 @@ static void* call_writer(void* arg)
 {
     const long long frame_us = (long long)CALL_FRAME * 1000000 / g_nad_rate;
     long long t0 = 0, k = 0;
-    unsigned fails = 0;
+    unsigned fails = 0, streaks = 0;   /* streaks: failure runs logged (5 per call) */
     (void)arg;
     {   /* priming: 4 + 10 frames as fast as they are taken (within 1 s) */
         const long long until = ms_now() + 1000;
@@ -587,15 +607,31 @@ static void* call_writer(void* arg)
             t0 = now_us;
             k = 0;
         }
-        if (g_a2i.notification(g_call.out) != 0 || call_write_one()) {
+        int nrc = g_a2i.notification(g_call.out);
+        if (nrc) {
+            g_call_err_step = 1;
+            g_call_err_rc = nrc;
+        }
+        if (nrc != 0 || call_write_one()) {
+            if (!fails && streaks < 5)
+                call_fail_log(fails);
             ++g_call.fails;
             if (++fails >= 50 && call_may_die()) {
                 say("tel: call: 50 writes failed in a row: /input_mono_3 is dead");
                 g_call.dead = 1;
                 break;
             }
-        } else
+        } else {
+            if (fails && streaks++ < 5) {
+                const long long up = g_call.focus_at;
+                if (up)
+                    say("tel: call: /input_mono_3 takes the writes again after %u failures, %lld ms after 090", fails,
+                        ms_now() - up);
+                else
+                    say("tel: call: /input_mono_3 takes the writes again after %u failures (before 090)", fails);
+            }
             fails = 0;
+        }
         ++k;
     }
     return 0;
@@ -629,7 +665,10 @@ static void* call_capture(void* arg)
         const short* s;
         unsigned i, k;
         uint32_t w;
-        if (g_a2i.notification(g_call.in) != 0) {   /* the handle is dead: never again on it */
+        const int nrc = g_a2i.notification(g_call.in);
+        if (nrc != 0) {   /* the handle is dead: never again on it */
+            say("tel: call: /output_mono_3 GetNotification %d %s (%s, %llu samples)", nrc,
+                g_a2i.error ? g_a2i.error(nrc) : "", g_call.focus_at ? "after 090" : "before 090", g_call.captured);
             if (!g_call.captured && !call_may_die() && ms_now() - t0 < CALL_UP_START_MS + 8000) {
                 g_a2i.stop(g_call.in);
                 g_a2i.close(&g_call.in);
@@ -659,8 +698,8 @@ static void* call_capture(void* arg)
         g_call.up_w = w + k;
         g_call.up_at = ms_now();
         if (!g_call.captured)
-            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer, %lld ms, opened again %u times)",
-                k, ms_now() - t0, reopened);
+            say("tel: call: natp's uplink comes (/output_mono_3, %u samples per buffer, %lld ms, opened again %u times, "
+                "%lld ms after 090)", k, ms_now() - t0, reopened, g_call.focus_at ? ms_now() - g_call.focus_at : -1LL);
         g_call.captured += k;
     }
     return 0;
