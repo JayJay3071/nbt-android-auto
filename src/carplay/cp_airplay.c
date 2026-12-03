@@ -30,6 +30,7 @@
 #include "cp_bplist.h"
 #include "cp_clock.h"
 #include "cp_crypto.h"
+#include "mbedtls/platform_util.h"
 
 #define MAIN_UUID "e5f7a68d-7b0f-4305-984b-974f677a150b"
 #define DEVICE_ID (g_opt.device_id[0] ? g_opt.device_id : "02:00:00:00:00:02")
@@ -1689,6 +1690,9 @@ static void* session_thread(void* arg)
         }
     }
     session_end(s);
+    /* the secrets (SRP, K, the shared secret, the control / event / microphone keys) are wiped before the memory goes
+     * back (2026-12-03, as the GPL fork of this code did); the buffers after them are not */
+    mbedtls_platform_zeroize(s, offsetof(struct session, raw));
     free(s);
     say("airplay: session over");
     return 0;
