@@ -525,7 +525,7 @@ static struct bp* info_plist(void)
     list = bp_set(d, "bluetoothIDs", bp_array());
     bp_add(list, bp_str(BT_ID));
     bp_set(d, "name", bp_str("BMW NBT"));
-    bp_set(d, "rightHandDrive", bp_bool(0));
+    bp_set(d, "rightHandDrive", bp_bool(g_opt.right_hand_drive));   /* the dock on the driver's side (2026-12-03) */
     bp_set(d, "keepAliveLowPower", bp_bool(0));
     bp_set(d, "keepAliveSendStatsAsBody", bp_bool(0));
     modes = bp_set(d, "modes", bp_dict());
@@ -1600,7 +1600,8 @@ static void handle(struct session* s, const struct request* q, struct response* 
     }
     if (strstr(q->path, "/info")) {
         struct bp* info = info_plist();
-        say("airplay: /info (%ux%u, %u fps)", g_opt.width, g_opt.height, g_opt.fps);
+        say("airplay: /info (%ux%u, %u fps, %s-hand drive)", g_opt.width, g_opt.height, g_opt.fps,
+            g_opt.right_hand_drive ? "right" : "left");
         plist_answer(a, info);
         return;
     }

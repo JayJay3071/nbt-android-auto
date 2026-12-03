@@ -77,6 +77,7 @@ Click **Save diagnostic logs** in the installer and attach the zip to a
 | [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md) | Development log of the Android Auto USB and TLS bring-up |
 | [src/README.md](src/README.md) | Which program on the head unit comes from which source files |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Setting up the QNX 6.5 toolchain, building, working on the car |
+| [docs/CAR_INPUTS.md](docs/CAR_INPUTS.md) | Values the code still needs from the car (`CAR-INPUT(...)`), and how to collect them |
 | [docs/WORKFLOW.md](docs/WORKFLOW.md) | Everyday build, install and debug commands |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 

@@ -130,6 +130,13 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
   the iPhone still sends of the old track, so the change is heard when the key is pressed (wired unchanged).
 - **Service log:** native_service writes to `/fs/ram3/nbt-aa-native/native.log` (before: nowhere), also in the
   installer's diagnostic zip.
+- **Driving side (2026-12-03, not car-tested):** CarPlay's dock and Android Auto's rail go to the driver's side.
+  native_service decides it before every session: `NBT_DRIVE_SIDE=left|right` in its environment, the package file
+  `drive-side` (`left` / `right`), the car (`/fs/ram3/nbt-aa-drive-side-car`, nothing writes it yet: where the car keeps
+  it is still to be found, [CAR_INPUTS.md](CAR_INPUTS.md#drive-side-source)), else left, logged as `[native] driving
+  side`. It goes to nbt_carplay (`/info` `rightHandDrive`), to the Android Auto core (service discovery field 6, the
+  driver's position, core patch `nbt-aad-sdr_builder-driver-position.patch`, `NBT_DRIVER_POSITION`; the session log
+  says `[SDR] driver position`) and to `/fs/ram3/nbt-aa-drive-side` for nbt_decoder's overlays.
 - **Service restarts:** `nbt_decoder` outlives them (its car stream works once per boot); when it has to be started
   again, iDrive's page asks for a system restart ([DECODER.md](DECODER.md)).
 - **Bluetooth audio while Android Auto runs:** `accessory_window` covers the MTP module `iofs-pfs.so` instead of
