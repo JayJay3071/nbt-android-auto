@@ -1007,16 +1007,18 @@ static struct {
  *   default: the volume popup centred as before, pushed past the bar only if it would reach it; the trip box at the
  *     edge away from the bar (the right edge as before; the left one for a bar on the right); the frame rate box in the
  *     top corner, past the bar's width when the bar is on its side
- *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): each at the edge of
- *     the picture next to the bar (right of a bar on the left, left of one on the right), ALT_OVERLAY_DROP px lower
- *     than its default place
+ *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): the trip box only
+ *     (car 2026-12-03: the user wants the volume popup and the frame rate box where they are by default). It goes
+ *     next to the bar, ALT_TRIP_INTO_BAR px into the bar's assumed width (the user placed it there in the car, 70 px
+ *     left of the bar's edge with CarPlay's 140: the dock looks narrower than assumed) and ALT_TRIP_DROP px below its
+ *     default height; mirrored with the bar on the right
  * decoder.panelx / decoder.panely still place the trip box exactly when they exist. The bar's width differs:
  * CAR-INPUT(cp-navbar-width) / CAR-INPUT(aa-navbar-width): provisional, a little wider than it looks to be, so the
  * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
  * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
- * once a second (settings_poll) and applies at once: what is in the picture moves. ALT_OVERLAY_DROP is provisional
- * too (user's request: 100 px). */
-enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_OVERLAY_DROP = 100 };
+ * once a second (settings_poll) and applies at once: what is in the picture moves. The alternative place is the user's
+ * (2026-12-03: first 100 px lower at the bar's edge, then 30 px lower and 70 px further left, seen in the car). */
+enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 130, ALT_TRIP_INTO_BAR = 70 };
 static struct {
     int right;   /* the bar is on the right (right-hand drive) */
     int bar;     /* its width now (CarPlay's or Android Auto's) */
@@ -1147,9 +1149,10 @@ static void panel_geometry(void)
     {   /* clear of the navigation bar (g_lay); decoder.panelx / decoder.panely win when they exist */
         const int fw = g_opt.width, edge = fw - (PANEL_X + PANEL_W);   /* 21 px from the right edge, as always */
         int x = g_lay.right ? edge : PANEL_X + PANEL_W - g_panel.w, y = PANEL_Y;
-        if (g_lay.alt) {
-            x = g_lay.right ? fw - g_lay.bar - g_panel.w : g_lay.bar;
-            y = PANEL_Y + ALT_OVERLAY_DROP;
+        if (g_lay.alt) {   /* the trip box only: next to the bar, partly into its assumed width */
+            const int in = g_lay.bar > ALT_TRIP_INTO_BAR ? g_lay.bar - ALT_TRIP_INTO_BAR : 0;
+            x = g_lay.right ? fw - in - g_panel.w : in;
+            y = PANEL_Y + ALT_TRIP_DROP;
         }
         g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
         g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);
@@ -1356,12 +1359,11 @@ static void vol_text(const char* t, int x, int top)
     }
 }
 
-/* centred, its middle at 2/3 of the height; clear of the navigation bar, or next to it (g_lay) */
+/* centred, its middle at 2/3 of the height; clear of the navigation bar (g_lay). "Alternative overlay position"
+ * leaves it alone (only the trip box moves). */
 static int vol_x(void)
 {
     const int x = (g_sub.fw - VOL_W) / 2;
-    if (g_lay.alt)
-        return g_lay.right ? g_sub.fw - g_lay.bar - VOL_W : g_lay.bar;
     if (!g_lay.right && x < g_lay.bar)
         return g_lay.bar;
     if (g_lay.right && x + VOL_W > g_sub.fw - g_lay.bar)
@@ -1371,10 +1373,7 @@ static int vol_x(void)
 
 static int vol_y(void)
 {
-    const int y = g_sub.fh * 2 / 3 - VOL_H / 2;
-    if (g_lay.alt)
-        return y + ALT_OVERLAY_DROP + VOL_H <= g_sub.fh ? y + ALT_OVERLAY_DROP : g_sub.fh - VOL_H;
-    return y;
+    return g_sub.fh * 2 / 3 - VOL_H / 2;
 }
 
 /* squared distance of the point from the segment a-b */
@@ -1606,17 +1605,16 @@ static void fps_draw(int value)
         }
 }
 
-/* the frame rate box's place: the top corner, past the navigation bar on its side, or next to the bar (g_lay) */
+/* the frame rate box's place: the top corner, past the navigation bar on its side (g_lay); not moved by "Alternative
+ * overlay position" */
 static int fps_x(void)
 {
-    if (g_lay.alt)
-        return g_lay.right ? g_sub.fw - g_lay.bar - FPS_W : g_lay.bar;
     return g_lay.right ? FPS_X : g_lay.bar + FPS_X;
 }
 
 static int fps_y(void)
 {
-    return g_lay.alt ? FPS_Y + ALT_OVERLAY_DROP : FPS_Y;
+    return FPS_Y;
 }
 
 /* once a second: the frame rate into the overlay while it is on and the window is shown */

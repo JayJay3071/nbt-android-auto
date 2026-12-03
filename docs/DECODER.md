@@ -23,7 +23,7 @@ Used whenever `nbt_decoder` is installed, at 60 fps; no file is needed. Optional
 | `decoder.800` | Full screen: the old 800x480 picture stretched to 1280x480. Default (without it): sharp, the phone draws 1280x720 with its interface in the top 480 rows, shown 1:1 (`--rows 480`); 2.4x the pixels to decode on the CPU |
 | `decoder.sw` | Software decoding (FFmpeg on the CPU) instead of the car's own H.264 decoder (`--hw`, see below; the default since 2026-11-27). "Use software decoder *" in iDrive's Advanced settings; applies after a reboot. (`decoder.hw` is no longer read) |
 | `decoder.panelx`, `decoder.panely` | The box's position in Android Auto's window (default: right edge at 1259, y 96; see [Overlay placement](#overlay-placement)) |
-| `decoder.altoverlay` | "Alternative overlay position" in Advanced: the overlays next to the phone's navigation bar, 100 px lower (read every second, see [Overlay placement](#overlay-placement)) |
+| `decoder.altoverlay` | "Alternative overlay position" in Advanced: the trip computer box next to the phone's navigation bar, lower (the volume popup and the frame rate box stay) (read every second, see [Overlay placement](#overlay-placement)) |
 | `decoder.cpbar`, `decoder.aabar` | Pixels: the width of CarPlay's dock / Android Auto's rail, in place of the provisional 140 / 110 while they are measured ([CAR_INPUTS.md](CAR_INPUTS.md#cp-navbar-width)) |
 | `decoder.fuelscale` | Microlitres of fuel per count of CDS `engine.consumption`, x1000 (default 1000), for the box's instantaneous consumption |
 | `decoder.panelbg` | The box's background as hex RRGGBBAA (default 000000B4, translucent black; FF = opaque). Text and icons are white on a dark background and black on a light one; the 1 px outline is derived from it (lighter on dark, darker on light). Grey is exact; with a coloured one red and blue may come out swapped (not traced) |
@@ -288,15 +288,17 @@ of the phone's navigation bar: CarPlay's dock and Android Auto's rail, which run
 
 | | Default | "Alternative overlay position" (`decoder.altoverlay`, off by default) |
 |---|---|---|
-| Volume popup | centred as before; pushed past the bar only if it would reach it | at the edge of the picture next to the bar, 100 px lower |
-| Trip computer box | the edge away from the bar (right edge as before; left edge, 21 px in, with the bar on the right) | next to the bar, at y 196 |
-| Frame rate box | the top corner, past the bar's width when the bar is on that side (x 12 + the bar's width with a left bar) | next to the bar, at y 112 |
+| Volume popup | centred as before; pushed past the bar only if it would reach it | as by default |
+| Trip computer box | the edge away from the bar (right edge as before; left edge, 21 px in, with the bar on the right) | next to the bar, 70 px into its assumed width (x 70 with CarPlay's 140 and a left bar), at y 226 |
+| Frame rate box | the top corner, past the bar's width when the bar is on that side (x 12 + the bar's width with a left bar) | as by default |
 
 "Next to the bar" is the left edge of the usable picture with the bar on the left (left-hand drive) and its right edge
 with the bar on the right. The bar's width differs: CarPlay 140 px, Android Auto 110 px, both provisional (a little
 wider than they look, so the overlays rather keep away too far; `CAR-INPUT(cp-navbar-width)` /
 `CAR-INPUT(aa-navbar-width)`), with `decoder.cpbar` / `decoder.aabar` as overrides while they are measured. The phone
-comes from `kind=` in `/fs/ram3/nbt-aa-state` (CarPlay's width until one is known). The 100 px drop is provisional too.
+comes from `kind=` in `/fs/ram3/nbt-aa-state` (CarPlay's width until one is known). The trip box's alternative place is
+the one the user chose in the car (2026-12-03: 30 px lower and 70 px further left than the first try), so the dock is
+probably narrower than the 140 px assumed.
 All of it is read once a second and applies at once: what is in the picture moves (log line `overlays:`).
 `decoder.panelx` / `decoder.panely` still place the box exactly.
 

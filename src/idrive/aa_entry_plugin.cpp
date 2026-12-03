@@ -118,7 +118,7 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //     Advanced -> page 42: [x] Full screen display * (no split800), [ ] Use software decoder * (decoder.sw), [ ] Limit frame rate * (decoder.30fps: the phone
 //       is asked for 30 fps), [ ] Show frame rate (decoder.showfps, nbt_decoder's overlay), [x] Display volume changes
 //       (no decoder.novolume), [ ] Use large info overlay (decoder.panelsize "full"), [ ] Alternative overlay position
-//       (decoder.altoverlay: nbt_decoder's overlays next to the phone's navigation bar, 100 px lower; 2026-12-03),
+//       (decoder.altoverlay: nbt_decoder's trip box next to the phone's navigation bar, lower; 2026-12-03),
 //       [ ] Prefer rounded corners (carplay.rounded: nbt_carplay asks the iPhone for rounded corners from the next
 //       connection; CarPlay only), [x] Maintain Bluetooth * (no maintain-bt-off: unticked, the CarPlay-only call mode
 //       and no natp shim, from the next boot; boot.sh), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,

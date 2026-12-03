@@ -28,7 +28,7 @@
       <!-- "Restore audio source" (Advanced, 2026-11-29): on by default, flag restore-source-off when unticked, used by nbt_knob -->
       <raAction id="733"/>
       <!-- "Alternative overlay position" (Advanced, 2026-12-03): off by default, flag decoder.altoverlay, used by
-           nbt_decoder (its overlays next to the phone's navigation bar, 100 px lower) -->
+           nbt_decoder (its trip box next to the phone's navigation bar, lower; the other overlays stay) -->
       <raAction id="735"/>
       <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default, flag carplay.rounded, read by nbt_carplay at
            each connection (CarPlay only: Android Auto has no such request here) -->
