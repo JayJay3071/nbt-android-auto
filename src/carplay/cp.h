@@ -62,6 +62,7 @@ struct cp_options {
     int pause_hidden;                  /* NBT_AA_BG_FOCUS=1: no frames to the decoder while the page is not on screen */
     char device_id[18], bt_id[18];     /* AirPlay deviceID and bluetoothIDs (wireless: the board's Wi-Fi / BT) */
     int right_hand_drive;              /* /info rightHandDrive: NBT_DRIVE_SIDE=right (native_service, the car's side) */
+    int rounded;                       /* "Prefer rounded corners" (carplay.rounded in the package): ask for them */
 };
 extern struct cp_options g_opt;
 extern volatile int g_stop;            /* the whole program ends */
