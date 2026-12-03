@@ -106,7 +106,7 @@ ENGLISH = {
     21: 'Restart system',
     22: 'Reboot head unit now?',
     23: 'Restart now',
-    24: 'Restarting ...',
+    24: 'Rebooting ...',
     25: 'Not yet: 30 s after boot',
     26: 'Restart already running',
     27: 'Open the page again',

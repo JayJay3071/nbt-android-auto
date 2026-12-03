@@ -1226,7 +1226,7 @@ public:
         }
         char buf[8]; ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd);
         int rc=n>0&&buf[0]>='0'&&buf[0]<='9'?buf[0]-'0':-1;
-        if(rc==0){plog("system restart: reset accepted",0);return;}     // the head unit restarts: "Restarting ..." stays
+        if(rc==0){plog("system restart: reset accepted",0);return;}     // the head unit restarts: "Rebooting ..." stays
         plog("system restart failed, nbt_reset exit",rc);
         sysShow(rc==2?kTxtSysRefused:rc==3?kTxtSysNoAnswer:kTxtSysNoGateway);
         g_sysLastRun=-100000;                                          // failed: a new attempt is allowed at once

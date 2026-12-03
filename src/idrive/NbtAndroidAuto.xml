@@ -694,7 +694,7 @@
       <!-- nothing selectable: reaching it starts the restart; model 85 shows the result -->
       <hmiState id="34" parentId="33" textModel="82" text="Reboot">
         <components>
-          <label id="89" model="85" text="Restarting ..."/>
+          <label id="89" model="85" text="Rebooting ..."/>
         </components>
       </hmiState>
       <!-- hold state 13 (2026-11-28: iDrive's TerminalUI page type, as the stock TerminalUIApp's state 3; the plugin
