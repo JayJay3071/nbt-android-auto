@@ -2554,11 +2554,13 @@ void phoneList(bool favs) {
         if (f.size() < 3 || (f[1].empty() && f[2].empty())) continue;
         addText(f[2].empty() ? f[1] : f[2], f[1].empty() ? std::string("-") : "dial " + f[1]);
     }
-    if (g_cur.rows.empty()) {
-        addText(favs ? "Favourites" : "Recent calls", "");
-        addText(have ? "none" : "not available", "");
-    } else
-        g_cur.focus = 1;
+    if (g_cur.rows.empty()) {   // the iPhone sent no list (car 2026-12-03: none came): what works without one
+        addText("Redial", "redial");
+        addText("Phone app", "phoneapp");
+        addText(favs ? (have ? "No favourites" : "Favourites not available")
+                     : (have ? "No recent calls" : "Recent calls not available"), "");
+    }
+    g_cur.focus = 1;
 }
 std::string callName() {
     if (!g_call.name.empty()) return g_call.name;
@@ -2653,12 +2655,14 @@ void overlaySet(int mode) {
 }
 void menuList(unsigned focus) {
     begin(kMenu, kombi::stationListInfo(), kTimeoutMs);
-    std::string avg = "Start avg speed";
+    std::string avg = "Start average";   // the texts: user 2026-12-03
     if (access("/fs/ram3/nbt-aa-avgspeed", F_OK) == 0) {
-        std::string v;   // nbt_decoder: the average so far, once a second
+        std::string v;   // nbt_decoder: the average so far, once a second ("--" before the first second)
         readText("/fs/ram3/nbt-aa-avgspeed-now", v);
         v = split(v, '\n')[0];
-        avg = "Avg speed " + (v.empty() ? std::string("--") : v) + " km/h";
+        char b[16] = "--";
+        if (!v.empty() && v[0] != '-') snprintf(b, sizeof(b), "%.0f", atof(v.c_str()));
+        avg = std::string("Average ") + b + " km/h";
     }
     add(kombi::stationRow(avg), "avg");
     add(kombi::stationRow("Trip"), "mode 0");
@@ -2682,6 +2686,8 @@ void act(nbt::most::Client& most, const std::string& a) {
     printf("[Cluster] push on \"%s\" (%s)\n", a.c_str(), kKindName[g_cur.kind]);
     if (a == "accept" || a == "hangup") mediaKey(79, a == "accept" ? "CLUSTER_ACCEPT" : "CLUSTER_HANG_UP");
     else if (a == "reject") command("end");
+    else if (a == "redial") { command("redial"); close(most, "redial"); }
+    else if (a == "phoneapp") { telPhoneApp("CLUSTER"); close(most, "Phone app"); }
     else if (!a.compare(0, 5, "dial ")) { command(a); close(most, "dialling"); }
     else if (a == "prev") mediaKey(88, "CLUSTER_PREVIOUS");
     else if (a == "next") mediaKey(87, "CLUSTER_NEXT");

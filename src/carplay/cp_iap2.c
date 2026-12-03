@@ -58,6 +58,8 @@ struct link {
     unsigned queue_n[QUEUE], queued;
     int identified, authenticated, failed, started, carplay_sent, wifi_sent, wifi_after;
     int basic;   /* the identification without the cluster's messages (PHONE_MSGS), after the iPhone rejected them */
+    long long lists_at;   /* StartListUpdates once more then (0: done) */
+    int lists_seen;       /* a ListUpdate came */
 };
 
 /* The cluster's messages (2026-12-03): StartListUpdates / ListUpdate (the iPhone's recent calls and favourites),
@@ -319,6 +321,28 @@ static const unsigned char MEDIA_REMOTE[] = {0x05, 0x0c, 0x09, 0x01, 0xa1, 0x01,
                                              0x95, 0x04, 0x09, 0xb0, 0x09, 0xb1, 0x09, 0xb5, 0x09, 0xb6, 0x81, 0x02,
                                              0x75, 0x04, 0x95, 0x01, 0x81, 0x03, 0xc0};
 
+/* StartListUpdates (4170): 0 the recent calls' properties (index, number, name, type), 1 at most 30 of them, 3 the
+ * favourites' properties (index, number, name), 4 at most 30. Car 2026-12-03: without 1 / 4 (both optional in Apple's
+ * specification as known) the iPhone sent no ListUpdate; so they go too, and the request goes once more 10 s after the
+ * start (iap2_run), unless a ListUpdate came. */
+static void start_lists(struct link* l)
+{
+    unsigned char b[128], g[64];
+    unsigned at, gn;
+    gn = prm(g, 0, 0, 0, 0);
+    gn = prm(g, gn, 1, 0, 0);
+    gn = prm(g, gn, 2, 0, 0);
+    gn = prm(g, gn, 6, 0, 0);
+    at = prm(b, 0, 0, g, gn);
+    at = prm_u16(b, at, 1, 30);
+    gn = prm(g, 0, 0, 0, 0);
+    gn = prm(g, gn, 1, 0, 0);
+    gn = prm(g, gn, 2, 0, 0);
+    at = prm(b, at, 3, g, gn);
+    at = prm_u16(b, at, 4, 30);
+    csm_send(l, 0x4170, b, at);
+}
+
 /* after authentication: power (wired), subscriptions, the HID media remote (as xcertplay's control clients) */
 static void start_control(struct link* l)
 {
@@ -359,17 +383,9 @@ static void start_control(struct link* l)
     at = prm(b, at, 4, 0, 0);
     at = prm(b, at, 11, 0, 0);
     csm_send(l, 0x4154, b, at);
-    if (!l->basic) {   /* StartListUpdates: recents (index, number, name, type), favourites (index, number, name) */
-        gn = prm(g, 0, 0, 0, 0);
-        gn = prm(g, gn, 1, 0, 0);
-        gn = prm(g, gn, 2, 0, 0);
-        gn = prm(g, gn, 6, 0, 0);
-        at = prm(b, 0, 0, g, gn);
-        gn = prm(g, 0, 0, 0, 0);
-        gn = prm(g, gn, 1, 0, 0);
-        gn = prm(g, gn, 2, 0, 0);
-        at = prm(b, at, 3, g, gn);
-        csm_send(l, 0x4170, b, at);
+    if (!l->basic) {
+        start_lists(l);
+        l->lists_at = ms_now() + 10000;
     }
     at = prm_u16(b, 0, 0, 0);
     at = prm_u16(b, at, 1, 2);
@@ -629,6 +645,7 @@ static void lists(struct link* l, const unsigned char* p, unsigned n)
     int have_rec = 0, have_fav = 0;
     static int logged_rec, logged_fav;
     rec[0] = fav[0] = 0;
+    l->lists_seen = 1;
     while (a + 4 <= n) {
         const unsigned pl = get16(p + a), id = get16(p + a + 2);
         const unsigned char* v = p + a + 4;
@@ -666,6 +683,7 @@ static void lists(struct link* l, const unsigned char* p, unsigned n)
 /* nbt_knob's commands for the iPhone (/fs/ram3/nbt-cp-cmd, one line; taken by the first link that reads it):
  *   dial <number>   InitiateCall (415a): 0 type 0 (a destination), 1 the number, 2 service 1 (telephony)
  *   end             EndCall (415c): 0 the call's UUID, 1 action 0 (end / decline)
+ *   redial          InitiateCall (415a): 0 type 2 (redial)
  * Checked every loop round (at most 300 ms) on a link that has started, never with the basic identification. */
 static void commands(struct link* l)
 {
@@ -690,6 +708,10 @@ static void commands(struct link* l)
         at = prm_str(b, at, 1, line + 5);
         at = prm_u8(b, at, 2, 1);
         say("%s: InitiateCall %s (nbt_knob, the cluster's list)", l->name, line + 5);
+        csm_send(l, 0x415a, b, at);
+    } else if (!strcmp(line, "redial")) {
+        at = prm_u8(b, 0, 0, 2);
+        say("%s: InitiateCall redial (nbt_knob, the cluster's list)", l->name);
         csm_send(l, 0x415a, b, at);
     } else if (!strcmp(line, "end")) {
         if (!g_call.uuid_n) {
@@ -980,6 +1002,13 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
             link_in(l);
         }
         commands(l);
+        if (l->lists_at && now >= l->lists_at) {
+            l->lists_at = 0;
+            if (!l->lists_seen) {
+                say("%s: no ListUpdate yet: StartListUpdates again", l->name);
+                start_lists(l);
+            }
+        }
         if (mode == IAP2_BLUETOOTH && !l->marker_seen && now - l->marker_at >= 1000) {
             l->marker_at = now;
             wire(l, marker, sizeof(marker));

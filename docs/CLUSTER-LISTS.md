@@ -33,8 +33,8 @@ from Android Auto here), and the push acts at once again (no double push).
 
 **Overlay menu.** A long push (700 ms), any session, the audio source ours:
 
-- "Start avg speed", or while it runs "Avg speed 87.4 km/h" (a push stops it; nbt_decoder computes it, as before
-  with the long push);
+- "Start average", or while it runs "Average 87 km/h" (a push stops it; nbt_decoder computes it, as before with
+  the long push);
 - Trip, Vehicle, Hidden, Large: the overlay's mode, marked like the radio's station; a push switches it and keeps it
   for the next session (`panel-at-start`, `decoder.panelsize`, `decoder.panelpage2`);
 - "Alt. position: on / off": the Advanced setting `decoder.altoverlay`.
@@ -42,6 +42,10 @@ from Android Auto here), and the push acts at once again (no double push).
 A long push again closes it. The overlay's second page is called "Vehicle" now (was "Car").
 
 **Every list** closes 5 s after the last action (the track list 10 s, the call screens see above).
+
+Without a list from the iPhone (car 2026-12-03: it sent none to the first request) the phone list holds "Redial"
+(iAP2 InitiateCall, redial) and "Phone app" (CarPlay's Phone app, as the TEL option) and says the list is not
+available. nbt_carplay asks for the lists with their maximum lengths now, and once more 10 s after the start.
 
 The phone list opens on PHONE's release, as the HMI's own does: opened on the press (first car test) it came before
 the HMI's "Connect telephone" and lost. It is sent again 250 ms later, and 3.4 s later as long as the HMI's
