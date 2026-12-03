@@ -417,6 +417,10 @@ long long g_phoneBackAtMs=0;
 // straight back to CarPlay); not back 1.5 s later: MENU and the show request. Given up 3.5 s after the press.
 long long g_phoneJumpFromMs=0,g_phoneJumpVerifyAtMs=0;
 bool g_phoneJumpDone=false;
+// the last PHONE / TEL press with CarPlay in front ("5"): a call starting within 3 s of it started in CarPlay, even
+// while iDrive's jump has the screen (car 2026-12-03: a call dialled with PHONE from the cluster's list started during
+// the jump, was taken as started in iDrive, and BACK went "back to iDrive" after it)
+long long g_phoneCpPressMs=-100000;
 // The screen around the iPhone's calls in the CarPlay-only call mode: ONE state per call (user 2026-12-03: the hooks
 // before, each added for one case, clashed with each other and with iDrive's own reactions; the result depended on
 // timing). Decided once at the call's start: where the driver was (originCp: CarPlay on screen, or iDrive).
@@ -813,7 +817,9 @@ void callScreenStep(Entry* e,long long now,bool running) {
     if(call&&!g_cs.on){
         if(!running||!telModeOff())return;
         g_cs=CallScreen();
-        g_cs.on=true;g_cs.originCp=focused;g_cs.cpShown=focused;g_cs.startMs=now;
+        const bool cpPress=!focused&&now-g_phoneCpPressMs<3000;   // iDrive's PHONE jump over CarPlay, see g_phoneCpPressMs
+        g_cs.on=true;g_cs.originCp=focused||cpPress;g_cs.cpShown=g_cs.originCp;g_cs.startMs=now;
+        if(cpPress)plog("call screen: iDrive has the screen, but PHONE was pressed over CarPlay just before",0);
         unlink(kLeave);   // an iDrive key from before the call is not a choice made during it
         plog(focused?"call screen: call started in CarPlay (CarPlay stays after it)":
                      "call screen: call started in iDrive (back to that screen after it)",0);
@@ -943,7 +949,7 @@ void TargetPoll::run() {
                     g_cs.phoneMs=now;e->showUntilMs=0;
                     plog("call screen: PHONE pressed (iDrive jumps to its Telephone menu / Bluetooth page)",0);
                 }
-                else if(pb[0]=='5'){g_phoneJumpFromMs=now;g_phoneJumpDone=false;plog("TEL / phone button, CarPlay in front: BACK after iDrive's jump",0);}
+                else if(pb[0]=='5'){g_phoneJumpFromMs=now;g_phoneCpPressMs=now;g_phoneJumpDone=false;plog("TEL / phone button, CarPlay in front: BACK after iDrive's jump",0);}
                 else if(pb[0]=='3'){g_phoneBackAtMs=now+1200;plog("TEL / phone button: CarPlay's Phone app, CarPlay to the front in 1.2 s",0);}
                 else{g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
             }

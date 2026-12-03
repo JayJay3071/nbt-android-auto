@@ -2210,6 +2210,15 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
     // BACK on the Android Auto page: short -> the phone (on the release), long -> iDrive (tuiKeysIfNeeded)
     // BACK elsewhere: iDrive's; held long -> Android Auto to the front ("Hold BACK to show", tuiKeysIfNeeded)
     if (ev.keycode == nbt::AAK_BACK && ev.kind == 1) {
+        // our own BACK (sendHmiKey, for the HMI plugin) comes back here too: iDrive's, never the phone's (car
+        // 2026-12-03: the plugin's BACK after a call also went to the iPhone as a BACK of the driver's)
+        if (nowMs() < g_ownC20Until) {
+            printf("[Knob] BACK %s: our own (HMI plugin), not for the phone\n", ev.down ? "down" : "up");
+            pthread_mutex_lock(&g_backMx);
+            g_backHeld = false;
+            pthread_mutex_unlock(&g_backMx);
+            return;
+        }
         const bool hidden = access("/fs/ram3/nbt-aa-hidden", F_OK) == 0;
         const bool mayShow = ev.down && !ev.cancel && hidden && nowMs() >= g_ownC20Until && sessionRunning() &&
                              access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hold-back-off", F_OK) != 0;
