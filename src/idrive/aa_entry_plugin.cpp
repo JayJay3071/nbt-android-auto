@@ -401,6 +401,13 @@ const long long kCallMenuAfterMs=2500;
 // focus: MENU, then the show request, as for the call screens.
 const char* const kPhoneBack="/fs/ram3/nbt-aa-phone-back";
 long long g_phoneBackAtMs=0;
+// The CarPlay-only call mode (nbt_knob writes "2" into kPhoneBack; 2026-12-03, not car-tested): iDrive jumps to its
+// Telephone menu on the steering wheel's PHONE key (HmiMain3D posts that key to its own classes, never to the active
+// screen: it cannot be blocked). That jump is not seen here as such: our page losing the focus within 2 s of the press
+// is taken for it (CAR-INPUT(phone-key-jump)); then MENU and the show request, as for the call screens, once. Not on
+// screen again 3.5 s after the press: given up (never stuck over iDrive).
+long long g_phoneJumpFromMs=0;
+bool g_phoneJumpDone=false;
 long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
 bool g_callUp=false,g_callOverAa=false;
 bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
@@ -796,7 +803,31 @@ void TargetPoll::run() {
         }
         if(running&&!e->holdFocused()){if(!g_lostSinceMs)g_lostSinceMs=now;}
         else g_lostSinceMs=0;
-        if(unlink(kPhoneBack)==0&&running){g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
+        {
+            char pb[8]={0};
+            const int pfd=open(kPhoneBack,O_RDONLY);
+            if(pfd>=0){read(pfd,pb,sizeof(pb)-1);close(pfd);}
+            if(unlink(kPhoneBack)==0&&running){
+                if(pb[0]=='2'){g_phoneJumpFromMs=now;g_phoneJumpDone=false;plog("phone button, CarPlay-only call: watching for iDrive's jump for 2 s",0);}
+                else{g_phoneBackAtMs=now+1200;plog("phone button, call only over CarPlay: back to CarPlay in 1.2 s",0);}
+            }
+        }
+        if(g_phoneJumpFromMs){
+            const long long age=now-g_phoneJumpFromMs;
+            if(!g_phoneJumpDone&&age<=2000&&running&&!e->holdFocused()&&!g_pdcActive){
+                g_phoneJumpDone=true;
+                touch(kHidden);
+                unlink(kLeave);
+                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
+                if(fd>=0){write(fd,"01\n",3);close(fd);}
+                g_callShowAtMs=now+900;
+                plog("phone button: our page lost the focus (iDrive's jump), ms after the press -> MENU, then CarPlay",(int)age);
+            }else if(age>=3500){
+                g_phoneJumpFromMs=0;
+                if(e->holdFocused())plog(g_phoneJumpDone?"phone button: CarPlay back":"phone button: no jump seen, CarPlay stayed",0);
+                else plog("phone button: CarPlay not back 3.5 s after the press: given up",0);
+            }
+        }
         if(g_phoneBackAtMs&&now>=g_phoneBackAtMs){
             g_phoneBackAtMs=0;
             if(running&&!e->holdFocused()&&!g_pdcActive){

@@ -737,6 +737,12 @@ static void* worker(void* arg)
             g_pending = 0;
             pthread_mutex_unlock(&g_m);
         }
+        if (a & CPA_SHOW) {   /* ringing: CarPlay on screen if it is hidden (the plugin's show request, no key to iDrive) */
+            if (access("/fs/ram3/nbt-aa-hidden", F_OK) == 0) {
+                flag_set("/fs/ram3/nbt-aa-show", 0);
+                say("tel: ringing: CarPlay to the front");
+            }
+        }
         if (a & CPA_RING_DOWN)
             ring_down();
         if (a & CPA_CALL_DOWN)

@@ -272,6 +272,7 @@ void overlayNextPage(const char* why) {
     }
 }
 bool g_phoneDown = false;
+bool telCallNow();   // the CarPlay-only call mode and the iPhone has a call (below, with the mode)
 // the iPhone's call is only over CarPlay: no phone connected to the car's telephone (callSourceIfNeeded keeps it)
 volatile bool g_cpOnly = false;
 void onWheel(const nbt::most::View& m, void*) {
@@ -288,10 +289,16 @@ void onWheel(const nbt::most::View& m, void*) {
     // phone of its own, opens its Bluetooth connections page (user 2026-11-30). The HMI plugin brings CarPlay back
     // (/fs/ram3/nbt-aa-phone-back: MENU, then the hold, as after iDrive's call screens), and the roller is not kept
     // for iDrive's phone list.
-    if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && g_cpOnly && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {
+    // The CarPlay-only call mode (2026-12-03): the iPhone is never the car's phone; during its call the button answers /
+    // ends over CarPlay, and iDrive jumps to its Telephone menu: "2" asks the plugin to watch for that and bring
+    // CarPlay back (aa_entry_plugin, g_phoneJumpFromMs).
+    const bool telCall = telCallNow();
+    if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && (g_cpOnly || telCall) &&
+        access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {
         if (access("/fs/ram3/nbt-aa-phone-back", F_OK) != 0) {
-            if (FILE* f = fopen("/fs/ram3/nbt-aa-phone-back", "w")) fclose(f);
-            printf("[Wheel] phone button, call only over CarPlay: back to CarPlay after iDrive's Bluetooth page\n");
+            if (FILE* f = fopen("/fs/ram3/nbt-aa-phone-back", "w")) { if (telCall) fputs("2\n", f); fclose(f); }
+            printf("[Wheel] phone button, call only over CarPlay: back to CarPlay after iDrive's %s\n",
+                   telCall ? "Telephone menu" : "Bluetooth page");
         }
         return;
     }
@@ -788,6 +795,7 @@ bool isBmwMicConnection(unsigned id) {   // a telephone, eCall, telematics or vo
 }
 // The iPhone's call state (nbt_carplay from iAP2: from ringing / dialling to the end, over CarPlay or Bluetooth).
 const char* const kPhoneCall = "/fs/ram3/nbt-aa-phonecall";
+bool telCallNow() { return g_telMode && access(kPhoneCall, F_OK) == 0; }
 nbt::DsiClient g_hf;
 pthread_mutex_t g_hfMx = PTHREAD_MUTEX_INITIALIZER;
 volatile int g_hfAdd = -2;            // the add's answer: -2 none asked, -1 waiting, else handsfreed's result

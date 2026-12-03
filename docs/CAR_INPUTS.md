@@ -258,6 +258,28 @@ reader's notes and the knowledge base, not from this car.
 
 **Send back:** the outputs; for each scenario whether an "AddAmxAudioScenario(...): result" line came and its number.
 
+## phone-key-jump
+
+**Unknown:** iDrive jumps to its Telephone menu on the steering wheel's PHONE key (the knowledge base: HMI state
+0x0cca, not offered to the active screen, cannot be blocked). This project cannot see that state; with "Maintain
+Bluetooth" unticked the plugin takes our page losing the focus within 2 s of a PHONE press during the iPhone's call for
+the jump, sends MENU and brings CarPlay back, and gives up 3.5 s after the press (`aa_entry_plugin.cpp`,
+`g_phoneJumpFromMs`). Not known: whether the jump comes that soon, whether MENU gets iDrive off its Telephone menu,
+whether the cluster's "no phone" message matters.
+
+**In the car** (Maintain Bluetooth unticked, after the reboot, CarPlay on screen):
+
+1. Call the iPhone, answer with the PHONE key, wait 5 s, end with the PHONE key. Then the plugin's lines:
+```
+%CAR% "grep -e 'phone button' -e 'call screen' -e 'show request' /fs/ram3/nbt-aa-plugin.log"
+```
+2. nbt_knob's lines for the key:
+```
+%CAR% "grep -e 'phone button' -e PHONE /fs/ram3/nbt-aa-native/knob.log"
+```
+
+**Send back:** the outputs, and what the screen did after each press (Telephone menu seen? for how long? CarPlay back?).
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

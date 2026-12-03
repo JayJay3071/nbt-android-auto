@@ -185,6 +185,13 @@ the keys, the safety rules.
   silence whenever nothing came for 40 ms (a steady stream, or the far end hears nothing). Afterwards, or when the call
   path failed (the call in the media mix), our own capture opens again; Siri asks for its scenario again at its next
   microphone. Log lines `mic: the call plan` / `mic: natp's uplink from the call path`.
+- Screen and keys: on "ringing" CarPlay comes to the front if it was hidden (the plugin's show request, no key sent to
+  iDrive). The steering wheel's PHONE key answers / ends the call over CarPlay's telephony HID as before (our own 093 /
+  090 no longer count as the car's call). iDrive also gets the key and jumps to its Telephone menu (it cannot be
+  blocked): nbt_knob marks a PHONE press during the iPhone's call with CarPlay on screen, and the plugin, when our page
+  loses the focus within 2 s of it, sends MENU and brings CarPlay back; not back 3.5 s after the press, it gives up
+  (never stuck over iDrive). Plugin log: `phone button: ...`. Whether the focus loss shows the jump:
+  [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
 
 ## The car's authentication chip
 
