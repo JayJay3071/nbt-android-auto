@@ -1017,8 +1017,8 @@ static struct {
  * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
  * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
  * once a second (settings_poll) and applies at once: what is in the picture moves. The alternative place is the user's
- * (2026-12-03, from the car: 100 px lower at the bar's edge, then 28 px lower and 30 px further left). */
-enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 128, ALT_TRIP_INTO_BAR = 30 };
+ * (2026-12-03, from the car: 100 px lower at the bar's edge, then 33 px lower and 30 px further left). */
+enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 133, ALT_TRIP_INTO_BAR = 30 };
 static struct {
     int right;   /* the bar is on the right (right-hand drive) */
     int bar;     /* its width now (CarPlay's or Android Auto's) */
@@ -1311,9 +1311,11 @@ static void box_take(void)
  * iDrive's own volume popup is behind Android Auto's / CarPlay's picture, so ours is drawn into it: the stock look
  * (photo of the car's screen, the user's, 2026-11-27: a dark translucent panel with a light top edge, a speaker, a
  * dark bar with a light outline and a cream fill with a bright end, below it the audio's name: "Entertainment"
- * (user 2026-11-27) where the photo had "Navigation"). 604 x 84, centred, its middle at 2/3 of the height. Sizes
- * measured on that photo (a camera picture of the screen, so to a pixel or two). Kept clear of the phone's navigation
- * bar, or next to it with "Alternative overlay position" (vol_x, g_lay). The name in our font (DejaVu Sans
+ * (user 2026-11-27) where the photo had "Navigation"). 540 x 84, centred, its middle at 2/3 of the height. Sizes
+ * measured on that photo (a camera picture of the screen, so to a pixel or two), but 64 px narrower than its 604
+ * (user 2026-12-03: it covered the trip box at its alternative place, 110..366 x 229..396 in a 1280 picture, and
+ * erased part of it on the way out; 540 starts at 370, the bar is shorter). Kept clear of the phone's navigation bar
+ * (vol_x, g_lay). The name in our font (DejaVu Sans
  * 22 px, made bold by drawing it twice, 1 px apart), at the bar's left edge as on the photo.
  * The level comes from /fs/ram3/nbt-aa-volume, one line "<number> <level> <maximum> <muted 0/1> <type>", written by
  * nbt_knob from the audio master's volume status (MOST 20/00 C08) on every step (the number counts up, so the same
@@ -1324,7 +1326,7 @@ static void box_take(void)
  * not measured), only while Android Auto's window is shown (otherwise iDrive's own popup is on screen).
  * decoder.novolume (file in the package): never shown. */
 #define VOL_FILE "/fs/ram3/nbt-aa-volume"
-enum { VOL_W = 604, VOL_H = 84, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
+enum { VOL_W = 540, VOL_H = 84, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
 enum { VOL_ICON_X = 48, VOL_ICON_W = 22, VOL_ICON_H = 26 };
 enum { VOL_BAR_X = 108, VOL_BAR_Y = 11, VOL_BAR_W = VOL_W - VOL_BAR_X - 50, VOL_BAR_H = 22, VOL_GLOW = 12 };
 enum { VOL_TEXT_TOP = 40 };   /* the name's glyph box (its capitals from about 5 px lower) */
