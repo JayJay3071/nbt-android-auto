@@ -125,7 +125,9 @@ const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11,
 //       (tel-to-carplay: in that mode the controller's TEL key opens CarPlay's Phone app; nbt_knob at each press),
 //       [ ] Favourites before Recent calls (favourites-first: in that mode the steering wheel's PHONE key shows the
 //       iPhone's favourites first in the cluster, nbt_knob at each press; until 2026-12-03 "CALL to CarPlay when BT
-//       off", call-to-carplay), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
+//       off", call-to-carplay), [ ] NAV to CarPlay / Android Auto (nav-to-phone: the controller's NAV brings the
+//       picture to the front and opens the phone's navigation, nbt_knob at each press; the text follows the phone
+//       connected, model 760), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
 //       so iDrive's behaviour on our pages can be watched; 2026-11-28), Reboot (pages 33 / 34)
 //     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (BACK)
 // Checkboxes are raActions (PluginApp::addHandler(action, delegate)): the plugin flips the flag file and sets the
@@ -138,11 +140,12 @@ const unsigned kUseModel=750, kListenButton=803, kListenButton2=828, kPropEnable
 // panel, titled by model 759, with only Settings (829 -> page 40). Car 2026-11-28: a focus event to page 40 on OPTION
 // was ignored, iDrive's OPTION took the focus.
 enum Flag { kFlagGate, kFlagSplit, kFlagBackOff, kFlagPanelAuto, kFlagLarge, kFlagSw, kFlag30, kFlagFps, kFlagNoVolume,
-            kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst, kFlags };
+            kFlagDebug, kFlagRestoreSource, kFlagAltOverlay, kFlagRounded, kFlagBtOn, kFlagTelCp, kFlagFavFirst,
+            kFlagNavPhone, kFlags };
 const char* const kFlagFile[kFlags]={"gate-on","split800","hold-back-off","panel-at-start","decoder.panelsize","decoder.sw",
                                      "decoder.30fps","decoder.showfps","decoder.novolume","decoder.debuginteraction",
                                      "restore-source-off","decoder.altoverlay","carplay.rounded","maintain-bt-on",
-                                     "tel-to-carplay","favourites-first"};
+                                     "tel-to-carplay","favourites-first","nav-to-phone"};
 // the files "Reset values" removes besides kFlagFile (older settings; maintain-bt-off: Maintain Bluetooth until
 // 2026-12-03, when it was on by default; call-to-carplay: "CALL to CarPlay when BT off" until 2026-12-03;
 // decoder.panelpage2: the overlay's "Vehicle" page kept by the cluster's overlay menu, nbt_knob)
@@ -173,7 +176,7 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {722,797,kFlag30,true},{723,798,kFlagFps,true},{724,799,kFlagNoVolume,false},
                     {725,789,kFlagDebug,true},{733,786,kFlagRestoreSource,false},{735,787,kFlagAltOverlay,true},
                     {736,788,kFlagRounded,true},{737,780,kFlagBtOn,true},{738,781,kFlagTelCp,true},
-                    {739,782,kFlagFavFirst,true}};
+                    {739,782,kFlagFavFirst,true},{740,783,kFlagNavPhone,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
 const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
@@ -188,12 +191,14 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtReboot=46, kTxtUseAny=47, kTxtUseCarPlay=48, kTxtUseAndroid=49,
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
-       kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63 };
+       kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63,
+       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
 // checkbox (model 757, showModels). Not the Multimedia entry (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been
 // entered by hand (car 2026-11-28: start at boot, long BACK).
 const unsigned kTitleModel=759, kListenTextModel=757;
+const unsigned kNavTextModel=760;   // "NAV to CarPlay" / "NAV to Android Auto" / both (Advanced, user 2026-12-03)
 const unsigned kOptionSettingsModel=758;   // the OPTION panel's button: "CarPlay Settings" / "Android Auto Settings"
 void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd>=0)close(fd); }
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
@@ -362,6 +367,27 @@ bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){cdsLog("contr
 bool g_pdcFromAa=false;       // the parking assistant came up over the Android Auto picture
 volatile bool g_pdcBack=false; // the parking assistant went off over Android Auto (TargetPoll: MENU, then the hold)
 bool g_pdcActive=false;       // parking assistant on: never hold, picture hidden
+// The display coming on (user 2026-12-03): with the car unlocked, the NBT starts with its display off; CarPlay /
+// Android Auto connects and is shown, and when the driver presses START, the display comes on, the picture shows for a
+// second, then iDrive puts its own pages in front. CDS driving.keyPosition (the key / terminal state) and hmi.display
+// (the display's state) are watched: their values are not known yet, so every value goes to the plugin log
+// ("CDS driving.keyPosition = ...") and ANY change of either opens a 12 s window (g_powerChangeMs). In it, if our page
+// lost the focus while the picture was the last thing the driver had (shown or focused after their last iDrive key),
+// the show request brings it back, at most 3 times, 2 s apart (TargetPoll::run). Not car-tested.
+long long g_powerChangeMs=0,g_lastWantMs=0,g_powerShowMs=0;
+int g_powerShows=0;
+void powerValue(const char* name,const char* file,const bmw::BasicString<unsigned short>& v,char* last,size_t size) {
+    char text[160];cdsText(v,text,sizeof(text));
+    const bool first=!last[0];
+    const bool changed=!first&&strcmp(text,last)!=0;
+    snprintf(last,size,"%s",text[0]?text:"(empty)");
+    cdsLog(name,file,v);
+    if(changed){g_powerChangeMs=now_ms();g_powerShows=0;plog("display / key state changed: the picture is kept in front for 12 s",0);}
+}
+bool onKeyPosition(void*,const bmw::BasicString<unsigned short>& v){
+    static char last[160]="";powerValue("driving.keyPosition","/fs/ram3/nbt-aa-keyposition",v,last,sizeof(last));return true;}
+bool onHmiDisplay(void*,const bmw::BasicString<unsigned short>& v){
+    static char last[160]="";powerValue("hmi.display","/fs/ram3/nbt-aa-hmidisplay",v,last,sizeof(last));return true;}
 long long g_pdcOffMs=-100000; // when it last went off over Android Auto
 long long g_aaLeftMs=-100000; // our page last lost the focus with the picture shown
 bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
@@ -499,17 +525,21 @@ public:
     void run() {
         if(!app)return;
         bmw::BasicString<char> g("driving.gear"),p("sensors.PDCStatus"),d("controls.headlights"),c("communication.currentCallInfo");
+        bmw::BasicString<char> kp("driving.keyPosition"),hd("hmi.display");
         bmw::CdsDelegate dg={app,&onGear},dp={app,&onPdc},dd={app,&onHeadlights},dc={app,&onCallInfo};
+        bmw::CdsDelegate dk={app,&onKeyPosition},dh={app,&onHmiDisplay};
         app->cdsAddPropertyChangedEventHandler(g,0,dg);
         app->cdsAddPropertyChangedEventHandler(p,0,dp);
         app->cdsAddPropertyChangedEventHandler(d,0,dd);
         app->cdsAddPropertyChangedEventHandler(c,0,dc);
+        app->cdsAddPropertyChangedEventHandler(kp,0,dk);
+        app->cdsAddPropertyChangedEventHandler(hd,0,dh);
         for(int i=0;i<kTrips;++i){
             bmw::BasicString<char> t(kTripNames[i]);
             bmw::CdsDelegate dt={app,kTripFns[i]};
             app->cdsAddPropertyChangedEventHandler(t,0,dt);
         }
-        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo and the trip computer registered",0);
+        plog("CDS handlers for driving.gear, sensors.PDCStatus, controls.headlights, communication.currentCallInfo, driving.keyPosition, hmi.display and the trip computer registered",0);
     }
 };
 CdsSubscribe g_cds;
@@ -530,7 +560,7 @@ public:
     bmw::PluginApp* app;
     bool stopping, polling, statusFocused, running;
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset)
-    unsigned shownText, shownUse, shownListenText, shownTitle; int shownBox[kBoxCount], shownListen, shownListenEnabled;
+    unsigned shownText, shownUse, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
     Checker checker;
     Verifier verifier;
@@ -540,7 +570,7 @@ public:
     HoldSlot slots[kHoldCount];
     Entry():back(2,"back to the settings page (BACK), there"),
             backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),statusFocused(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
-            shownText(0),shownUse(0),shownListenText(0),shownTitle(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false),openPending(false) {
+            shownText(0),shownUse(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false),openPending(false) {
         checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
@@ -595,11 +625,13 @@ public:
     }
     // the menu pages' models: each only when it changed
     void showModels(bool force) {
-        if(force){shownUse=shownListenText=0;shownListen=shownListenEnabled=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
+        if(force){shownUse=shownListenText=shownNavText=0;shownListen=shownListenEnabled=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
         const unsigned use=g_phoneKind==2?kTxtUseCarPlay:g_phoneKind==1?kTxtUseAndroid:kTxtUseAny;
         if(use!=shownUse){bmw::TextID tu(use);app->updateModel(kUseModel,tu);shownUse=use;}
         const unsigned lt=g_phoneKind==2?kTxtListenCarPlay:g_phoneKind==1?kTxtListenAndroid:kTxtListenAny;
         if(lt!=shownListenText){bmw::TextID tl(lt);app->updateModel(kListenTextModel,tl);shownListenText=lt;}
+        const unsigned nt=g_phoneKind==2?kTxtNavCarPlay:g_phoneKind==1?kTxtNavAndroid:kTxtNavAny;
+        if(nt!=shownNavText){bmw::TextID tn(nt);app->updateModel(kNavTextModel,tn);shownNavText=nt;}
         for(int i=0;i<kBoxCount;++i){
             const int v=flagSet(kBoxes[i].flag)==kBoxes[i].tickedWhenSet?1:0;
             if(v!=shownBox[i]){app->updateModel(kBoxes[i].model,v!=0);shownBox[i]=v;}
@@ -1016,6 +1048,22 @@ void TargetPoll::run() {
                 plog("call screen over Android Auto -> MENU to iDrive",0);
             }
         }
+    }
+    // the display / key state changed (see g_powerChangeMs): iDrive's pages over the picture the driver had
+    {
+    const long long now=now_ms();
+    if(running&&e->holdFocused())g_lastWantMs=now;
+    if(g_powerChangeMs){
+        if(now-g_powerChangeMs>12000){
+            g_powerChangeMs=0;
+            plog(g_powerShows?"display / key state: window over, the picture brought back this many times":"display / key state: window over, nothing to do",g_powerShows);
+        }else if(running&&!e->holdFocused()&&!g_pdcActive&&!g_cs.on&&g_lastWantMs>0&&g_lastWantMs>g_driverLeftMs&&
+                 access(kLeave,F_OK)!=0&&g_powerShows<3&&now-g_powerShowMs>=2000&&access(kShowRequest,F_OK)!=0){
+            ++g_powerShows;g_powerShowMs=now;
+            touch(kShowRequest);
+            plog("display / key state: iDrive's page over the picture the driver had -> show request",(int)(now-g_powerChangeMs));
+        }
+    }
     }
     char showWhy[8]={0};
     if(access(kShowRequest,F_OK)==0&&!showTooEarly()){
