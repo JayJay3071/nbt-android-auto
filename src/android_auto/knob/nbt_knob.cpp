@@ -624,6 +624,11 @@ unsigned g_btCdFkt = 0, g_btCdMask = 0;
 uint8_t g_btCdAddr[6];
 int g_btCdTries = 0;
 long long g_btCdSentMs = 0, g_btCdNextMs = 0;
+// Car 2026-12-03, right after a boot: 204C answered nothing for over a minute ("204C not heard yet"), and the
+// disconnect, queued only once the selection 00 was answered (or after a minute without), was not sent while CarPlay
+// started: the iPhone stayed connected. Now the disconnect goes out with the selection 00 (g_btDiscDone: answered for
+// this session), and is tried every 5 s until 204C answers, 3 minutes at most.
+bool g_btDiscDone = false;
 // The car's own Bluetooth address (54/00 fkt 201 BD_Address, a property of 204C: HmiMain3D's Bluetooth proxy registers
 // CBD_Address there, read 2026-12-03), "Maintain Bluetooth" unticked only: written to kBtOwn for nbt_carplay, which
 // adds it to /info's bluetoothIDs. Car 2026-12-03: the iPhone stayed connected to the car's Bluetooth; it only knew
@@ -791,13 +796,17 @@ void btCdIfNeeded(nbt::most::Client& most) {
     const char* what = g_btCdFkt == 0xC11 ? "BTDConnectAs" : "BTDDisconnectAs";
     if (pending) {
         if (!result && now - g_btCdSentMs < 3000) return;
-        if (result == 1) { g_btCdWant = false; return; }
-        if (++g_btCdTries >= 3) {
-            printf("[BT] %s %02X: %s 3 times, given up\n", what, g_btCdMask, result ? "refused" : "no answer");
+        if (result == 1) {
+            if (g_btCdFkt == 0xC12) g_btDiscDone = true;
             g_btCdWant = false;
             return;
         }
-        g_btCdNextMs = now + 3000;
+        if (++g_btCdTries >= 36) {
+            printf("[BT] %s %02X: %s 36 times (3 min), given up\n", what, g_btCdMask, result ? "refused" : "no answer");
+            g_btCdWant = false;
+            return;
+        }
+        g_btCdNextMs = now + 2000;   // with the 3 s wait for the answer: every 5 s
     }
     if (!g_btCdWant || now < g_btCdNextMs) return;
     const unsigned handle = btNextHandle();
@@ -833,8 +842,12 @@ void btWriteMarker(const uint8_t a[6], unsigned sel) {
 // the request is over (done, or taken as already so)
 void btDone() {
     if (g_telMode) {   // Maintain Bluetooth unticked: disconnected during the session, connected again after it
-        if (g_btReqOff) btCdQueue(g_btReqAddr, false, 0x03);
-        else if (g_btReqSel & 0x03) btCdQueue(g_btReqAddr, true, g_btReqSel & 0x03);
+        if (g_btReqOff) {
+            if (!g_btDiscDone && !(g_btCdWant && g_btCdFkt == 0xC12)) btCdQueue(g_btReqAddr, false, 0x03);
+        } else {
+            g_btDiscDone = false;   // the session is over: the next one disconnects again
+            if (g_btReqSel & 0x03) btCdQueue(g_btReqAddr, true, g_btReqSel & 0x03);
+        }
     }
     if (g_btReqOff) {
         g_btOff = true;
@@ -900,6 +913,8 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         g_btOn = false;                                                     // the same phone: off instead of on
         btWriteMarker(want, g_btOffSel);
         btSend(most, want, g_btSelOff, true);
+        if (g_telMode && !g_btDiscDone && !(g_btCdWant && g_btCdFkt == 0xC12))   // with it, not after its answer
+            btCdQueue(want, false, 0x03);
         return;
     }
     if (g_btOff) {                                                          // the session is over
