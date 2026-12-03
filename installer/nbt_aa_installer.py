@@ -1,36 +1,33 @@
 #!/usr/bin/env python3
 """NBT Android Auto installer.
 
-Writes the Android Auto / CarPlay package (service + iDrive "Android Auto / CarPlay" entry under Multimedia) to a BMW
-NBT head unit over SSH. The user only enters the head unit's IP address and the root password (and, if the search does
-not find it, the address of the car's gateway); nothing is stored on the computer.
+Writes the Android Auto package (service + iDrive "Android Auto" entry under Multimedia) to a BMW NBT head unit over
+SSH. The user only enters the head unit's IP address and the root password; nothing is stored.
 
 What it changes on the head unit (and nothing else):
-  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, iap.sh (sound as
-                                                "iPod over Bluetooth"), mfl.map (skip keys), vid.dpi, decoder.hw
-                                                (hardware decoding, first install only), gateway (the car's gateway
-                                                address for "Restart NBT", if found), logs/, journal/, snapshots/
-                                                (written by the "restart" button), carplay/ (iPhone pairing)
+  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, logs/,
+                                                snapshots/ (written by the "restart" button)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
+Optional, only when asked for (checkbox "Car Panel" / --carpanel, docs/CARPANEL.md):
+  /var/opt/hmi/data/rw/Plugins/NbtCarPanel/     second HMI plugin ("Car Panel" entry under Multimedia)
+  .../NbtAndroidAutoRT/nbt_dtc, dtc-texts.txt   the fault code reader and its texts (the texts only if the package has them)
+Installing without the Car Panel removes an earlier one, so the car ends up with what was asked for.
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
-running HMI never sees a half-written file. Uninstall removes exactly these two directories.
+running HMI never sees a half-written file. Uninstall removes exactly these directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--gateway 169.254.x.x]
-Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs [--host 169.254.199.99] [--carpanel]
+Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install "paramiko>=3.4,<4").
 """
 import argparse
 import getpass
 import hashlib
 import io
-import ipaddress
 import json
-import locale
 import os
 import queue
 import re
 import socket
-import struct
 import sys
 import threading
 import time
@@ -46,155 +43,118 @@ APP_NAME = 'NBT Android Auto Installer'
 DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
-PAYLOAD_OVERRIDE = None     # development: --payload <dir>
+CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
+CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
+# JayJay3071's sound path: boot.sh switches it on when these are in RT_DIR, so stale ones from an older install must go
+# (car 2026-11-30: leftovers of 2026-11-27 turned on the iPod mode and the head unit restarted when Android Auto started)
+SOUND_RT_FILES = ('nbt_a2i_play', 'nbt_aa_wms', 'nbt_ipod_tap', 'nbt_aa_ipod', 'iap.sh', 'nbt_bt_inject', 'bt-inject.sh')
 
 
 def payload_dir():
-    if PAYLOAD_OVERRIDE:
-        return Path(PAYLOAD_OVERRIDE)
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
     return base / 'payload'
 
 
 # --------------------------------------------------------------------------------------------------------------------
 # texts
-def _is_german():
-    names = [os.environ.get(k, '') for k in ('LC_ALL', 'LC_MESSAGES', 'LANG')]
-    try:
-        names.append(locale.getlocale()[0] or '')
-    except ValueError:
-        pass
-    if sys.platform == 'win32':
-        try:
-            import ctypes
-            if ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3ff == 0x07:
-                return True
-        except Exception:
-            pass
-    return any(n.lower().startswith(('de', 'german')) for n in names)
-
-
-GERMAN = _is_german()
 T = {
-    'host': ('IP-Adresse des NBT', 'NBT IP address'),
-    'port': ('Port', 'Port'),
-    'user': ('Benutzer', 'User'),
-    'password': ('Passwort', 'Password'),
-    'install': ('Installieren / Aktualisieren', 'Install / Update'),
-    'uninstall': ('Deinstallieren', 'Uninstall'),
-    'logs': ('Diagnose-Logs speichern', 'Save diagnostic logs'),
-    'credits': ('Credits / Lizenzen', 'Credits / licenses'),
-    'restart': ('NBT neu starten', 'Restart NBT'),
-    'confirm_restart': ('Das NBT jetzt neu starten? Der Bildschirm wird kurz schwarz, Radio und Navigation sind etwa '
-                        'eine Minute weg.',
-                        'Restart the NBT now? The screen goes black for a moment, radio and navigation are gone for '
-                        'about a minute.'),
-    'ask_restart': ('Installiert. Der Menuepunkt erscheint erst nach einem Neustart des NBT. Jetzt neu starten?',
-                    'Installed. The menu entry only appears after a restart of the NBT. Restart now?'),
-    'restart_not_installed': ('Neustart nicht moeglich: Das Programm dafuer (nbt_reset) ist nicht auf dem NBT. Zuerst '
-                              '"Installieren / Aktualisieren" ausfuehren.',
-                              'Cannot restart: the program for it (nbt_reset) is not on the NBT. Run "Install / '
-                              'Update" first.'),
-    'restart_sending': ('Sende den Neustart ueber das Gateway %s ...', 'Sending the restart through the gateway %s ...'),
-    'restart_failed': ('Das NBT hat den Neustart nicht angenommen. Stimmt die Gateway-Adresse?',
-                       'The NBT did not accept the restart. Is the gateway address right?'),
-    'restart_dropped': ('Die Verbindung ist beim Senden abgerissen: Das NBT startet vermutlich neu.',
-                        'The connection dropped while sending: the NBT is probably restarting.'),
-    'done_restart': ('Das NBT startet neu. Danach: Multimedia -> Android Auto / CarPlay.',
-                     'The NBT is restarting. Then: Multimedia -> Android Auto / CarPlay.'),
-    'version_unknown': ('unbekannt (steht nicht mehr im Systemlog; nach einem NBT-Neustart steht sie wieder drin)',
-                        'unknown (no longer in the system log; it is there again after a restart of the NBT)'),
-    'clock_wrong': ('WARNUNG: Die Uhr des NBT steht auf %s. Mit falschem Datum bricht Android Auto die Verbindung zum '
-                    'Telefon ab. Bitte Datum und Uhrzeit im iDrive einstellen.',
-                    'WARNING: the clock of the NBT is at %s. With a wrong date Android Auto drops the connection to '
-                    'the phone. Please set the date and time in iDrive.'),
-    'intro': ('Laptop per Ethernet (ENET) mit dem Auto verbinden, Zuendung an, IP und root-Passwort eingeben.',
-              'Connect the laptop to the car via Ethernet (ENET), ignition on, enter IP and root password.'),
-    'confirm_uninstall': ('Android Auto wirklich vom NBT entfernen?', 'Really remove Android Auto from the NBT?'),
-    'done_install': ('Fertig. Jetzt das NBT neu starten (Knopf "NBT neu starten"). Danach: Multimedia -> Android Auto '
-                     '/ CarPlay.',
-                     'Done. Now restart the NBT ("Restart NBT" button). Then: Multimedia -> Android Auto / CarPlay.'),
-    'done_uninstall': ('Entfernt. Nach dem naechsten iDrive-Neustart ist der Menuepunkt weg.',
-                       'Removed. The menu entry is gone after the next iDrive restart.'),
-    'busy': ('Bitte warten ...', 'Please wait ...'),
-    'sound_hint': ('Ton: Android Auto erscheint unter Multimedia als Apple-Geraet "Android Auto" (Titel, Cover, Skip). '
-                   'Dafuer das Telefon per USB anstecken und danach per Bluetooth verbinden. War Bluetooth schon vorher '
-                   'verbunden: Bluetooth am Telefon einmal aus- und wieder einschalten.',
-                   'Sound: Android Auto shows up under Multimedia as Apple device "Android Auto" (title, cover, skip). '
-                   'Plug the phone in by USB, then connect it by Bluetooth. If Bluetooth was connected before: switch '
-                   'Bluetooth on the phone off and on once.'),
-    'carplay_hint': ('CarPlay: iPhone per USB anstecken ("Vertrauen" bestaetigen). Fuer den Ton das iPhone zusaetzlich per '
-                     'Bluetooth koppeln und im Auto nur "Audio" aktivieren (Telefon 1 / Telefon 2 aus); der Ton laeuft '
-                     'dann ueber denselben Apple-Eintrag "Android Auto".',
-                     'CarPlay: plug the iPhone in by USB (confirm "Trust"). For sound, also pair the iPhone by Bluetooth '
-                     'and enable only "Audio" for it in the car (Telephone 1 / Telephone 2 off); the sound then plays '
-                     'through the same Apple entry "Android Auto".'),
-    'decoder_hint': ('Bild: 1280 Pixel breit ueber den Hardware-Decoder des Autos. Umschalten auf Software: Knopf '
-                     '"Decoder" auf der Seite, gilt nach einem NBT-Neustart.',
-                     'Picture: 1280 pixels wide through the hardware decoder of the car. Switch to software: "Decoder" '
-                     'button on the page, applies after an NBT restart.'),
-    'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "NBT neu starten"): %s',
-                      'Found and stored the gateway of the car (for "Restart NBT"): %s'),
-    'gateway_missing': ('Gateway des Autos nicht gefunden: "NBT neu starten" auf der Seite geht erst, wenn seine '
-                        'IP-Adresse eingetragen ist. Dazu die Adresse oben ins Feld "Gateway" schreiben (zeigen z. B. '
-                        'ISTA oder der SSH-Patcher an) und noch einmal installieren.',
-                        'The gateway of the car was not found: "Restart NBT" on the page only works once its IP '
-                        'address is set. Enter it in the "Gateway" field above (shown e.g. by ISTA or the SSH '
-                        'patcher) and install again.'),
-    'gateway': ('Gateway (fuer "NBT neu starten")', 'Gateway (for "Restart NBT")'),
-    'gateway_search': ('Suchen', 'Search'),
-    'gateway_searching': ('Suche das Gateway des Autos ...', 'Searching for the gateway of the car ...'),
-    'gateway_search_found': ('Gateway gefunden: %s', 'Gateway found: %s'),
-    'gateway_search_none': ('Kein Gateway gefunden. Ist das Kabel am Auto und die Zuendung an? Die Adresse kann auch '
-                            'von Hand eingetragen werden.',
-                            'No gateway found. Is the cable in the car and the ignition on? The address can also be '
-                            'entered by hand.'),
-    'gateway_bad': ('Die Gateway-Adresse ist keine IPv4-Adresse: %s', 'The gateway address is not an IPv4 address: %s'),
-    'gateway_stored': ('Gateway gespeichert (fuer "NBT neu starten"): %s', 'Stored the gateway (for "Restart NBT"): %s'),
-    'no_paramiko': ('Das Python-Paket "paramiko" fehlt: pip install paramiko',
-                    'The Python package "paramiko" is missing: pip install paramiko'),
-    'error': ('Fehler', 'Error'),
+    'host': 'NBT IP address',
+    'port': 'Port',
+    'user': 'User',
+    'password': 'Password',
+    'install': 'Install / Update',
+    'uninstall': 'Uninstall',
+    'logs': 'Save diagnostic logs',
+    'intro': 'Connect the laptop to the car via Ethernet (ENET), ignition on, enter IP and root password.',
+    'confirm_uninstall': 'Really remove Android Auto from the NBT?',
+    'done_install': 'Done. Now restart iDrive (hold the power button for about 30 s). Then: Multimedia -> Android Auto.',
+    'done_uninstall': 'Removed. The menu entry is gone after the next iDrive restart.',
+    'busy': 'Please wait ...',
+    'carpanel': 'Also install the Car Panel (optional: its own menu entry with car data and fault codes)',
+    'carpanel_missing': 'This package has no Car Panel.',
+    'carpanel_removed': 'Car Panel not selected: one installed earlier was removed.',
+    'carpanel_hint': 'Car Panel: Multimedia -> Car Panel (after the NBT restart). Reading fault codes works without a '
+                     'cable in the car for the head unit (NBT) and the engine computer (DME); every control unit only '
+                     'through the gateway.',
+    'carpanel_notexts': 'Note: this package has no fault code texts (dtc-texts.txt): codes are shown without text.',
+    'no_paramiko': 'The Python package "paramiko" is missing: pip install paramiko',
+    'error': 'Error',
+    'version_unknown': 'unknown (not in the system log)',
+    'clock_wrong': 'WARNING: the NBT clock says %s. Android Auto needs the right date: set it in iDrive first.',
+    'restart_not_installed': 'Restart NBT needs the package on the head unit (nbt_reset): install first.',
+    'restart_sending': 'Restart NBT: sending the diagnostic reset (nbt_reset) ...',
+    'restart_dropped': 'The connection dropped: the head unit is restarting.',
+    'restart_failed': 'nbt_reset failed: see the lines above.',
+    'done_restart': 'Restart sent. The head unit is back after about a minute.',
+    'restart': 'Restart NBT',
+    'confirm_restart': 'Really restart the head unit now?',
+    'sound_hint': 'Sound: Android Auto shows up under Multimedia as Apple device "Android Auto" (title, cover, skip). '
+                  'Plug the phone in by USB, then connect it by Bluetooth. If Bluetooth was connected before: switch '
+                  'Bluetooth on the phone off and on once.',
 }
 
 
 def tr(key):
-    return T[key][0 if GERMAN else 1]
-
-
-# Who wrote what. Valentin Radu's permission for binary releases wants his notice, the full text of the permission and
-# the link to the source wherever the software shows such information: at the start and under "Credits".
-SOURCE_URL = 'https://github.com/JayJay3071/nbt-android-auto'
-CREDITS = ('Sharp picture and hardware decoding (nbt_decoder), CarPlay (nbt_carplay) and the head unit reset '
-           '(nbt_reset): Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>, '
-           'https://github.com/valinet/nbt-android-auto\n'
-           'Android Auto core and controller code: NBT-AAD, Copyright (c) 2026 nanaisu, '
-           'https://github.com/Sq00ky/Supra-iDrive6-Android-Auto\n'
-           'Source of everything, licenses: ' + SOURCE_URL)
-
-
-def credits_text():
-    """CREDITS plus the full text of Valentin Radu's permission from the payload."""
-    path = payload_dir() / 'rt' / 'PERMISSION-valinet-binary-releases.txt'
-    try:
-        permission = path.read_text(encoding='utf-8')
-    except OSError:
-        permission = '(PERMISSION-valinet-binary-releases.txt is missing in the payload; see %s)' % SOURCE_URL
-    return ('%s\n\nRequired Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n\n%s\n'
-            'Source: %s (his programs in source form under GPL-3.0-only)' % (CREDITS, permission, SOURCE_URL))
+    return T[key]
 
 
 class InstallError(Exception):
     pass
 
 
+def validate_provenance(provenance, plugin_data):
+    keys = {'schema', 'toolchain', 'hmi_link', 'build_id', 'plugin_sha256'}
+    if not isinstance(provenance, dict) or set(provenance) != keys or \
+            type(provenance['schema']) is not int or provenance['schema'] != 1:
+        raise InstallError('Invalid or unsupported build provenance')
+    modes = {'qnx-sdp': ('real', 'stubs', 'missing'),
+             'open-experimental': ('real', 'stubs', 'reused', 'missing')}
+    toolchain, mode = provenance['toolchain'], provenance['hmi_link']
+    if not isinstance(toolchain, str) or not isinstance(mode, str) or \
+            toolchain not in modes or mode not in modes[toolchain] or \
+            not isinstance(provenance['build_id'], str) or not provenance['build_id'].strip():
+        raise InstallError('Invalid build provenance fields')
+    digest = provenance['plugin_sha256']
+    if mode == 'missing':
+        if digest is not None or plugin_data is not None:
+            raise InstallError('Build provenance does not match the HMI plugin')
+    elif not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest) or \
+            not plugin_data or hashlib.sha256(plugin_data).hexdigest() != digest:
+        raise InstallError('Build provenance does not match the HMI plugin')
+    return provenance
+
+
+def is_qnx_hmi_stub(manifest):
+    provenance = manifest.get('build_provenance')
+    return bool(provenance and provenance['toolchain'] == 'qnx-sdp' and provenance['hmi_link'] == 'stubs')
+
+
+def check_install_allowed(manifest, allow_qnx_hmi_stubs=False):
+    if is_qnx_hmi_stub(manifest) and not allow_qnx_hmi_stubs:
+        raise InstallError('QNX SDP HMI stub-linked payload requires --allow-qnx-hmi-stubs or GUI confirmation')
+
+
+def confirm_gui_install(manifest, confirm):
+    if is_qnx_hmi_stub(manifest):
+        return confirm('This QNX SDP payload uses HMI link stubs. '
+                       'Vehicle compatibility is not established by the build. Install anyway?')
+    return True
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # SSH access (exec channels only: the NBT's sshd has no reliable SFTP)
 class Nbt:
-    def __init__(self, host, port, user, password=None, key_file=None, log=print):
+    def __init__(self, host, port, user, password=None, key_file=None, log=print, known_hosts=None):
         self.log = log
         self.client = paramiko.SSHClient()
-        # Lay users cannot verify host keys; the link is a direct cable to the car. The fingerprint is logged.
-        self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        if known_hosts:
+            try:
+                self.client.load_host_keys(str(known_hosts))
+            except (OSError, ValueError, paramiko.SSHException) as exc:
+                raise InstallError('Cannot load SSH known-hosts file: %s' % exc) from exc
+            self.client.set_missing_host_key_policy(paramiko.RejectPolicy())
+        else:
+            self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
         try:
             pkey = paramiko.RSAKey.from_private_key_file(key_file) if key_file else None
             self.client.connect(host, port=port, username=user, password=password, pkey=pkey,
@@ -202,17 +162,20 @@ class Nbt:
                                 look_for_keys=False, allow_agent=False, timeout=20, banner_timeout=60,
                                 auth_timeout=60)
         except paramiko.AuthenticationException:
-            raise InstallError('Login failed: wrong user or password.' if not GERMAN else
-                               'Anmeldung fehlgeschlagen: Benutzer oder Passwort falsch.')
+            self.client.close()
+            raise InstallError('Login failed: wrong user or password.')
+        except paramiko.BadHostKeyException as exc:
+            self.client.close()
+            raise InstallError('SSH host key mismatch for %s.' % host) from exc
         except paramiko.SSHException as exc:
-            if 'host key' in str(exc).lower():
+            self.client.close()
+            if not known_hosts and 'host key' in str(exc).lower():
                 raise InstallError('The NBT only offers ssh-rsa host keys, which paramiko %s no longer supports. '
                                    'Use paramiko 3.x: pip install "paramiko>=3.4,<4"' % paramiko.__version__)
             raise InstallError('SSH error: %s' % exc)
         except (socket.timeout, OSError) as exc:
-            raise InstallError(('No connection to %s:%d (%s). Cable, IP address and ignition?' if not GERMAN else
-                                'Keine Verbindung zu %s:%d (%s). Kabel, IP-Adresse und Zuendung pruefen.')
-                               % (host, port, exc))
+            self.client.close()
+            raise InstallError('No connection to %s:%d (%s). Cable, IP address and ignition?' % (host, port, exc))
         key = self.client.get_transport().get_remote_server_key()
         self.log('SSH %s@%s:%d  host key %s %s' % (user, host, port, key.get_name(),
                                                    hashlib.sha256(key.asbytes()).hexdigest()[:32]))
@@ -261,17 +224,64 @@ class Nbt:
 
 
 # --------------------------------------------------------------------------------------------------------------------
+def _crc_table():
+    table = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
+        table.append(c & 0xFFFFFFFF)
+    return table
+
+
+_CRC_TABLE = _crc_table()
+
+
+def posix_cksum(data):
+    """The POSIX cksum CRC (what `cksum` prints first): CRC-32/CKSUM over the data and its length."""
+    crc = 0
+    for b in data:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[((crc >> 24) ^ b) & 0xFF]
+    n = len(data)
+    while n:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[((crc >> 24) ^ (n & 0xFF)) & 0xFF]
+        n >>= 8
+    return (~crc) & 0xFFFFFFFF
+
+
+def installed_sums(nbt, targets):
+    """{target: (crc, size)} of the files already on the head unit, from one `cksum` call. Empty when the head unit has
+    no cksum or its output is not the POSIX form: then every file is written, as before."""
+    code, out, _ = nbt.run('cksum ' + ' '.join("'%s'" % t for t in targets) + ' 2>/dev/null', check=False)
+    sums = {}
+    for line in out.decode('utf-8', 'replace').splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            sums[parts[2]] = (int(parts[0]), int(parts[1]))
+    return sums
+
+
 def load_manifest():
     directory = payload_dir()
     manifest_path = directory / 'manifest.json'
     if not manifest_path.exists():
         raise InstallError('Payload missing: ' + str(manifest_path))
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    for entry in manifest['files']:
-        data = (directory / entry['source']).read_bytes()
-        if hashlib.sha256(data).hexdigest() != entry['sha256']:
-            raise InstallError('Payload damaged: ' + entry['source'])
-        entry['data'] = data
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        if not isinstance(manifest, dict) or not isinstance(manifest.get('files'), list):
+            raise InstallError('Invalid payload manifest')
+        for entry in manifest['files']:
+            data = (directory / entry['source']).read_bytes()
+            if hashlib.sha256(data).hexdigest() != entry['sha256']:
+                raise InstallError('Payload damaged: ' + entry['source'])
+            entry['data'] = data
+        if 'build_provenance' in manifest:
+            plugins = [entry for entry in manifest['files'] if entry['source'] == 'plugin/libNbtAndroidAuto.so']
+            if len(plugins) != 1 or plugins[0]['target'] != PLUGIN_DIR + '/libNbtAndroidAuto.so':
+                raise InstallError('Build provenance requires exactly one HMI plugin at its expected target')
+            validate_provenance(manifest['build_provenance'], plugins[0]['data'])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise InstallError('Invalid payload manifest or files: %s' % exc) from exc
     return manifest
 
 
@@ -304,8 +314,7 @@ def preflight(nbt, log, root):
 
 def versions(nbt, log, root=''):
     """What the head unit is: software versions and its clock, logged and returned as text for the diagnostic zip.
-    Only reads. Most "menu entry missing" reports came without the NBT version, and a clock at 1 January 2000 (two
-    users) makes Android Auto's TLS fail."""
+    Only reads. A clock at 1 January 2000 makes Android Auto's TLS fail (JayJay3071, 2026-11-28)."""
     _, out, _ = nbt.run("echo \"@date `date`\"; echo \"@year `date +%%Y`\"; echo '--- sloginfo: Application Version'; "
                         "sloginfo 2>/dev/null | grep 'Application Version' | sed 3q; "
                         "echo '--- %s/opt/hmi/data/ro/version.txt'; cat '%s/opt/hmi/data/ro/version.txt' 2>&1; "
@@ -327,27 +336,17 @@ def versions(nbt, log, root=''):
     return '\n'.join(lines) + '\n\n' + text
 
 
-def restart(nbt, log, root='', gateway=''):
-    """Restart of the head unit as the page's "Restart NBT" does it: nbt_reset from the package sends the diagnostic
-    reset through the car's gateway. Never /sbin/shutdown: that locks the boot until the battery is disconnected."""
+def restart(nbt, log, root=''):
+    """Restart of the head unit as the page's "Restart system" does it: nbt_reset from the package sends the diagnostic
+    reset to the head unit's own diagnostic port. Never /sbin/shutdown: that locks the boot until the battery is
+    disconnected."""
     tool = RT_DIR + '/nbt_reset'
     if root or nbt.run("test -x '%s'" % tool, check=False)[0] != 0:
         raise InstallError(tr('restart_not_installed'))
-    if not gateway:
-        _, out, _ = nbt.run("cat '%s/gateway'" % RT_DIR, check=False)
-        try:
-            gateway = checked_gateway(out.decode('ascii', 'replace'))
-        except InstallError:
-            gateway = ''
-    if not gateway:
-        log(tr('gateway_searching'))
-        gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
-    if not gateway:
-        raise InstallError(tr('gateway_search_none'))
-    log(tr('restart_sending') % gateway)
+    log(tr('restart_sending'))
     try:
-        code, out, err = nbt.run("LD_LIBRARY_PATH=/lib:/usr/lib:/opt/sys/lib:/boot/lib:/opt/hmi/lib '%s' %s"
-                                 % (tool, gateway), timeout=30, check=False)
+        code, out, err = nbt.run("cd '%s' && LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_reset 127.0.0.1" % RT_DIR,
+                                 timeout=30, check=False)
     except (InstallError, paramiko.SSHException, EOFError, OSError):
         log(tr('restart_dropped'))
         return
@@ -357,82 +356,76 @@ def restart(nbt, log, root='', gateway=''):
     log(tr('done_restart'))
 
 
-def find_gateway(nbt_host, timeout=3.0):
-    """IP address of the car's gateway (ZGW), or None: HSFZ vehicle identification, a UDP broadcast to port 6811 on
-    the ENET link. The page's "Restart NBT" sends its reset through the gateway, and the head unit cannot find it
-    itself (it has no route to the broadcast address), so the installer asks from the laptop."""
-    try:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        probe.connect((nbt_host, 9))            # no packet is sent: only picks the interface towards the car
-        local = probe.getsockname()[0]
-        probe.close()
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    except OSError:
-        return None
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind((local, 0))
-        sock.sendto(struct.pack('>IH', 0, 0x0011),
-                    ('169.254.255.255' if local.startswith('169.254.') else '255.255.255.255', 6811))
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            sock.settimeout(max(0.1, deadline - time.monotonic()))
-            data, sender = sock.recvfrom(512)
-            # the answer: u32 length, u16 control, then "DIAGADR..BMWMAC..BMWVIN.."
-            if len(data) >= 6 and b'DIAGADR' in data and sender[0] != nbt_host:
-                return sender[0]
-    except OSError:                             # timeout, no route, blocked by a firewall
-        pass
-    finally:
-        sock.close()
-    return None
-
-
-def install(nbt, log, root='', gateway=''):
+def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=False, carpanel=False):
     manifest = load_manifest()
-    log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
+    check_install_allowed(manifest, allow_qnx_hmi_stubs)
+    if carpanel and not any(e.get('component') == 'carpanel' for e in manifest['files']):
+        raise InstallError(tr('carpanel_missing'))
+    manifest['files'] = [e for e in manifest['files'] if e.get('component') != 'carpanel' or carpanel]
+    log('Package %s, %d files%s' % (manifest.get('version', '?'), len(manifest['files']),
+                                   ', with the Car Panel' if carpanel else ''))
+    if 'build_provenance' in manifest:
+        provenance = manifest['build_provenance']
+        log('Build: %s, HMI link: %s (%s)' %
+            (provenance['toolchain'], provenance['hmi_link'], provenance['build_id']))
     preflight(nbt, log, root)
     versions(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
-    had_decoder = nbt.run("test -f '%s/nbt_decoder'" % (root + RT_DIR), check=False)[0] == 0
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
+    for directory in sorted({(root + e['target']).rsplit('/', 1)[0] for e in files}):
+        nbt.run("mkdir -p '%s'" % directory)     # every target directory exists before the first write
+    # files whose content is already on the head unit are not written again (same CRC and size as `cksum` reports;
+    # --force writes everything)
+    sums = {} if force else installed_sums(nbt, [root + e['target'] for e in files])
+    skipped = 0
+    plugin_updated = False
     for entry in files:
         target = root + entry['target']
-        log('  write %-46s %8d bytes' % (entry['target'].split('/')[-1], len(entry['data'])))
+        name = entry['target'].split('/')[-1]
+        if sums.get(target) == (posix_cksum(entry['data']), len(entry['data'])):
+            nbt.run("chmod %s '%s'" % (entry['mode'], target))
+            log('  same  %-46s %8d bytes' % (name, len(entry['data'])))
+            skipped += 1
+            continue
+        log('  write %-46s %8d bytes' % (name, len(entry['data'])))
         nbt.put(entry['data'], target, entry['mode'])
+        if name == 'libNbtAndroidAuto.so':
+            plugin_updated = True
+    log('  %d of %d files unchanged, not written again' % (skipped, len(files)))
+    if carpanel:
+        log(tr('carpanel_hint'))
+        if not any(e['target'].endswith('/dtc-texts.txt') for e in files):
+            log(tr('carpanel_notexts'))
+    elif not root:
+        had = nbt.run("test -e '%s'" % CARPANEL_DIR, check=False)[0] == 0
+        nbt.run("rm -rf '%s'" % CARPANEL_DIR, check=False)
+        nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in CARPANEL_RT_FILES), check=False)
+        if had:
+            log(tr('carpanel_removed'))
+    if not root:
+        shipped = {e['target'].rsplit('/', 1)[1] for e in files if e['target'].startswith(RT_DIR + '/')}
+        stale = [name for name in SOUND_RT_FILES if name not in shipped]
+        if stale:
+            nbt.run("rm -f %s" % ' '.join("'%s/%s'" % (RT_DIR, name) for name in stale), check=False)
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
     if any(e['target'].endswith('/iap.sh') for e in files):
-        # Android Auto sound as "iPod over Bluetooth": on with every install / update (off: touch iap.off on the NBT)
+        # JayJay's "iPod over Bluetooth": on with every install (off: touch iap.off on the NBT)
         nbt.run("rm -f '%s/iap.off'" % (root + RT_DIR))
         log(tr('sound_hint'))
-    if any(e['target'].endswith('/nbt_decoder') for e in files):
-        if not had_decoder:
-            # The first install of the 1280-wide picture path decodes with the car's own H.264 decoder (fluid on the
-            # developer's car; the CPU path loads the head unit fully). Later installs keep what the "Decoder" button
-            # on the page chose. nbt_decoder falls back to the CPU by itself if the car refuses the decoder.
-            nbt.run("touch '%s/decoder.hw'" % (root + RT_DIR))
-        log(tr('decoder_hint'))
-    if any(e['target'].endswith('/nbt_carplay') for e in files):
-        log(tr('carplay_hint'))
-    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
-        # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
-        gateway_file = RT_DIR + '/gateway'
-        if gateway:
-            nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-            log(tr('gateway_stored') % gateway)
-        elif nbt.run("test -s '%s'" % gateway_file, check=False)[0] != 0:
-            gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
-            if gateway:
-                nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-                log(tr('gateway_found') % gateway)
-            else:
-                log(tr('gateway_missing'))
     nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
+    if restart and not root:
+        log('  restarting Android Auto runtime (restart.sh)')
+        nbt.run("'%s/restart.sh'" % RT_DIR)
+        if plugin_updated:
+            log('  note: libNbtAndroidAuto.so changed; restart iDrive to load the updated HMI plugin')
+        else:
+            log('Done. Android Auto runtime restarted.')
+        return
     log(tr('done_install'))
 
 
@@ -449,7 +442,7 @@ def uninstall(nbt, log, root=''):
         # iPod-over-Bluetooth helpers (iap.sh ends them itself when the service is gone; this is the safety net)
         for name in ('nbt_aa_ipod', 'nbt_ipod_tap', 'nbt_a2i_play'):
             nbt.run('slay -f -Q -s KILL %s' % name, check=False)
-    for directory in (PLUGIN_DIR, RT_DIR):
+    for directory in (PLUGIN_DIR, CARPANEL_DIR, RT_DIR):
         nbt.run("rm -r '%s'" % (root + directory), check=False)
         still = nbt.run("test -e '%s'" % (root + directory), check=False)[0] == 0
         log('  %s %s' % ('NOT removed' if still else 'removed', directory))
@@ -465,11 +458,9 @@ def save_logs(nbt, log, target_zip, root=''):
         if code == 0:
             sources += [directory + '/' + name for name in out.decode('utf-8', 'replace').split()]
     sources += ['/fs/ram3/nbt-aa-plugin.log', '/fs/ram3/nbt-aa-boot.log', '/fs/ram3/nbt-aa-state', '/fs/ram3/nbt-cluster.log',
-                '/fs/ram3/nbt-aa-native/iap.log', '/fs/ram3/nbt-aa-native/btipod.log',
-                '/fs/ram3/nbt-aa-native/sound.log', root + RT_DIR + '/iap.off',
-                '/fs/ram3/nbt-aa-native/decoder.notes', '/fs/ram3/nbt-reboot.log', root + RT_DIR + '/gateway',
-                root + RT_DIR + '/VERSION', root + RT_DIR + '/vid.dpi',
-                root + RT_DIR + '/sessions.log', root + RT_DIR + '/sessions.log.1']
+                '/fs/ram3/nbt-aa-native/iap.log', '/fs/ram3/nbt-aa-native/btipod.log', '/fs/ram3/nbt-aa-native/sound.log',
+                root + RT_DIR + '/sessions.log', root + RT_DIR + '/sessions.log.1',
+                root + RT_DIR + '/VERSION', root + RT_DIR + '/vid.dpi']
     count = 0
     with zipfile.ZipFile(target_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('versions.txt', versions(nbt, log, root))
@@ -484,37 +475,28 @@ def save_logs(nbt, log, target_zip, root=''):
     log('%d files saved: %s' % (count, target_zip))
 
 
-def checked_gateway(text):
-    """The gateway field as an IPv4 address, '' if empty; InstallError if it is something else (it goes into a file
-    the head unit's page passes to a program)."""
-    text = text.strip()
-    if not text:
-        return ''
-    try:
-        return str(ipaddress.IPv4Address(text))
-    except ValueError:
-        raise InstallError(tr('gateway_bad') % text)
+ACTIONS = {'install': install, 'uninstall': uninstall, 'restart': restart}
 
 
 # --------------------------------------------------------------------------------------------------------------------
 def run_cli(args):
-    if args.cli == 'credits':
-        print(credits_text())
-        return
+    if args.cli == 'install':
+        check_install_allowed(load_manifest(), args.allow_qnx_hmi_stubs)
     if paramiko is None:
         sys.exit(tr('no_paramiko'))
     password = None if args.key else getpass.getpass('%s %s@%s: ' % (tr('password'), args.user, args.host))
-    nbt = Nbt(args.host, args.port, args.user, password=password, key_file=args.key)
+    nbt = Nbt(args.host, args.port, args.user, password=password, key_file=args.key,
+              known_hosts=args.known_hosts)
     try:
         if args.cli == 'logs':
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
-        elif args.cli == 'install':
-            install(nbt, print, args.root, checked_gateway(args.gateway))
-        elif args.cli == 'restart':
-            restart(nbt, print, args.root, checked_gateway(args.gateway))
         else:
-            uninstall(nbt, print, args.root)
+            if args.cli == 'install':
+                install(nbt, print, args.root, force=args.force, restart=args.restart,
+                        allow_qnx_hmi_stubs=args.allow_qnx_hmi_stubs, carpanel=args.carpanel)
+            else:
+                ACTIONS[args.cli](nbt, print, args.root)
     finally:
         nbt.close()
 
@@ -536,10 +518,9 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
-    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing
-    ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
-    fields['gateway'] = tk.StringVar(value=args.gateway)
-    ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
+    carpanel_var = tk.BooleanVar(value=args.carpanel)
+    carpanel_box = ttk.Checkbutton(frame, text=tr('carpanel'), variable=carpanel_var)
+    carpanel_box.grid(row=5, column=0, columnspan=4, sticky='w', pady=(6, 0))
     buttons = ttk.Frame(frame)
     buttons.grid(row=6, column=0, columnspan=4, sticky='w', pady=10)
     output = scrolledtext.ScrolledText(frame, height=16, state='disabled', font=('Courier', 9))
@@ -559,13 +540,6 @@ def run_gui(args):
                 for widget in widgets:
                     widget.configure(state='normal')
                 continue
-            if item.startswith('\0gateway '):
-                fields['gateway'].set(item.split(' ', 1)[1])
-                continue
-            if item == '\0askrestart':
-                if messagebox.askyesno(APP_NAME, tr('ask_restart')):
-                    start('restart')
-                continue
             output.configure(state='normal')
             output.insert('end', item + '\n')
             output.see('end')
@@ -573,6 +547,17 @@ def run_gui(args):
         root.after(100, pump)
 
     def start(action, extra=None):
+        allow_stubs = False
+        if action == 'install':
+            try:
+                manifest = load_manifest()
+                if not confirm_gui_install(manifest, lambda text: messagebox.askyesno(APP_NAME, text)):
+                    return
+                allow_stubs = is_qnx_hmi_stub(manifest)
+                check_install_allowed(manifest, allow_stubs)
+            except (InstallError, OSError, ValueError, KeyError) as exc:
+                messagebox.showerror(tr('error'), str(exc))
+                return
         if paramiko is None:
             messagebox.showerror(tr('error'), tr('no_paramiko'))
             return
@@ -582,29 +567,23 @@ def run_gui(args):
             messagebox.showerror(tr('error'), 'Port?')
             return
         host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
-        try:
-            gateway = checked_gateway(fields['gateway'].get())
-        except InstallError as exc:
-            messagebox.showerror(tr('error'), str(exc))
-            return
+        carpanel = bool(carpanel_var.get())
         for widget in widgets:
             widget.configure(state='disabled')
         log('--- ' + time.strftime('%H:%M:%S') + ' ' + tr('busy'))
 
         def work():
             nbt = None
-            installed = False
             try:
-                nbt = Nbt(host, port, user, password=password or None, key_file=args.key, log=log)
+                nbt = Nbt(host, port, user, password=password or None, key_file=args.key, log=log,
+                          known_hosts=args.known_hosts)
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
-                elif action == 'install':
-                    install(nbt, log, args.root, gateway)
-                    installed = not args.root
-                elif action == 'restart':
-                    restart(nbt, log, args.root, gateway)
                 else:
-                    uninstall(nbt, log, args.root)
+                    if action == 'install':
+                        install(nbt, log, args.root, allow_qnx_hmi_stubs=allow_stubs, carpanel=carpanel)
+                    else:
+                        ACTIONS[action](nbt, log, args.root)
             except InstallError as exc:
                 log('%s: %s' % (tr('error'), exc))
             except Exception as exc:  # unexpected: show it instead of dying silently
@@ -613,39 +592,12 @@ def run_gui(args):
                 if nbt:
                     nbt.close()
                 messages.put('\0done')
-                if installed:
-                    messages.put('\0askrestart')
 
         threading.Thread(target=work, daemon=True).start()
-
-    def do_search():
-        host = fields['host'].get().strip()
-        for widget in widgets:
-            widget.configure(state='disabled')
-        log(tr('gateway_searching'))
-
-        def work():
-            found = find_gateway(host)
-            if found:
-                messages.put('\0gateway ' + found)
-                log(tr('gateway_search_found') % found)
-            else:
-                log(tr('gateway_search_none'))
-            messages.put('\0done')
-
-        threading.Thread(target=work, daemon=True).start()
-
-    search = ttk.Button(frame, text=tr('gateway_search'), command=do_search)
-    search.grid(row=5, column=2, sticky='w', padx=(8, 0), pady=2)
-    widgets.append(search)
 
     def do_uninstall():
         if messagebox.askyesno(APP_NAME, tr('confirm_uninstall')):
             start('uninstall')
-
-    def do_restart():
-        if messagebox.askyesno(APP_NAME, tr('confirm_restart')):
-            start('restart')
 
     def do_logs():
         target = filedialog.asksaveasfilename(defaultextension='.zip',
@@ -653,17 +605,26 @@ def run_gui(args):
         if target:
             start('logs', target)
 
+    def do_restart():
+        if messagebox.askyesno(APP_NAME, tr('confirm_restart')):
+            start('restart')
+
     for column, (key, command) in enumerate([('install', lambda: start('install')), ('uninstall', do_uninstall),
-                                             ('restart', do_restart), ('logs', do_logs), ('credits', lambda: log(credits_text()))]):
+                                             ('logs', do_logs), ('restart', do_restart)]):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
+    widgets.append(carpanel_box)
     try:
         manifest = json.loads((payload_dir() / 'manifest.json').read_text(encoding='utf-8'))
         log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
+        if not any(e.get('component') == 'carpanel' for e in manifest['files']):
+            carpanel_var.set(False)
+            carpanel_box.configure(state='disabled')     # not built into this package
+            widgets.remove(carpanel_box)
+            log(tr('carpanel_missing'))
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
-    log(CREDITS)
     if paramiko is None:
         log(tr('no_paramiko'))
     pump()
@@ -672,20 +633,24 @@ def run_gui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart', 'credits'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')
     parser.add_argument('--output', help='logs: target zip file')
-    parser.add_argument('--gateway', default='', help='install, restart: IP address of the car\'s gateway for "Restart NBT" '
-                                                      '(default: searched)')
-    parser.add_argument('--payload', help=argparse.SUPPRESS)
+    parser.add_argument('--force', action='store_true', help='install: write every file, also the unchanged ones')
+    parser.add_argument('--restart', action='store_true',
+                        help='install: run restart.sh after verifying so runtime updates take effect immediately')
+    parser.add_argument('--allow-qnx-hmi-stubs', action='store_true',
+                        help='install: explicitly allow a QNX SDP HMI stub-linked payload')
+    parser.add_argument('--known-hosts', help='verify the SSH host key against this known_hosts file')
+    parser.add_argument('--carpanel', action='store_true',
+                        help='install: also install the optional Car Panel (menu entry with car data and fault codes); '
+                             'without it an earlier Car Panel is removed')
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
     parser.add_argument('--root', default='', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    global PAYLOAD_OVERRIDE
-    PAYLOAD_OVERRIDE = args.payload
     if args.cli:
         try:
             run_cli(args)

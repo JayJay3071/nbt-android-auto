@@ -1,127 +1,74 @@
 # NBT Android Auto
 
-Wired Android Auto and wired Apple CarPlay for the **original BMW NBT head unit** (CIC successor, 2013–2016, QNX 6.5
-on x86), with no extra hardware. The phone's picture fills the display with every pixel, you control it with the
-iDrive controller, the music shows with title and cover like a built-in source, and turn-by-turn guidance shows up in
-the instrument cluster.
+[![CI](https://github.com/mbalous/nbt-android-auto/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mbalous/nbt-android-auto/actions/workflows/ci.yml)
 
-> **Status: community prototype.** It works in the developer's car (BMW F07, 2014, OnePlus 7 Pro, iPhone 17 Air,
-> iPhone 16 Pro Max). It has not been tested on other cars, other NBT software levels (I-Stufen) or NBT Evo. CarPlay
-> and the new picture path are new in 2026.11.24.2; that version was installed with its installer and driven in this
-> car on 25 November (Android Auto and CarPlay for about an hour each, without problems). Read the [disclaimer](#disclaimer) first.
+Wired Android Auto for the original BMW NBT head unit, using its existing display, audio system and iDrive controller.
+No separate Android Auto interface is needed. NBT Evo and CIC are not supported.
 
-**Thanks to Valentin Radu ([valinet](https://github.com/valinet/nbt-android-auto)):** the sharp picture, hardware
-decoding, CarPlay and the head unit reset are his work, see [Credits](#credits).
+> **Experimental:** This merged build has had limited parked testing. Projection, knob input and wired audio worked
+> after a cable swap, but full vehicle testing is still pending. Host CI does not verify QNX compatibility or vehicle
+> safety. Read the [disclaimer](#disclaimer) before installing.
 
-🎬 **Sneak peek:** [see it running in the car (Instagram video)](https://www.instagram.com/reel/DfkW1wYsB__/)
+[Video of an earlier prototype](https://www.instagram.com/reel/DfkW1wYsB__/) ·
+[Vehicle test notes](CAR-TEST-aa-dev.md) · [Changelog](CHANGELOG.md)
 
-🇩🇪 **Deutsch:** Kurzfassung [weiter unten](#deutsch), Installationsanleitung in [installer/README.md](installer/README.md).
+## What works
 
-## Features
+- **Video:** with `nbt_decoder` installed (the default), the picture is decoded with FFmpeg and shown through the
+  car's own video path: the phone draws for the 1280×480 display, shown 1:1, up to 60 fps. CPU or the car's hardware
+  decoder (iDrive setting). Without it, 800×480 through the stock Cinemo path with full-width and 16:9 modes. See
+  [docs/DECODER.md](docs/DECODER.md).
+- **Controls:** turn, tilt and press the iDrive controller to navigate; BACK goes back. NAV short press brings Android
+  Auto forward and, when already open, switches to its audio or toggles playback.
+- **Audio:** USB audio uses the `f6` source by default. Navigation prompts and Assistant answers play over the radio,
+  which carries on afterwards. A call in iDrive pauses the phone's music and resumes it afterwards.
+  JayJay3071's alternative (optional build, see [installer/README.md](installer/README.md)): the music as an Apple
+  entry "Android Auto" under Multimedia with title, cover and skip keys ("iPod over Bluetooth", phone on USB and
+  Bluetooth).
+- **Car microphone:** Google Assistant hears the car's microphones (`NBT_MIC=0` turns it off). Long press of the
+  steering-wheel voice button starts the Assistant; a short press stays with BMW voice control.
+- **Navigation:** a compatible 6WB cluster can show Google Maps guidance, including arrows, distance and street names.
+  BMW navigation takes priority. Lane display has not yet been confirmed with a real phone.
+- **Windscreen HUD** (car with an M cluster, which shows no guidance itself): the turn arrow, distance and street
+  name of Android Auto's navigation appear in the HUD. After one route started in iDrive (it is learned), `nbt_cluster`
+  starts and stops a short route itself after every boot, so the HUD works without opening iDrive navigation.
+  Car-tested on one car (F07). Details: [docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md).
+- **Car Panel (optional):** a second entry **Multimedia → Car Panel** with the car's live data and a **fault code
+  reader** that needs no OBD or ENET adapter for the head unit and the engine computer. Off unless ticked in the
+  installer (`--carpanel`). What it can and cannot do: [docs/CARPANEL.md](docs/CARPANEL.md).
+- **Volume indicator** (decoder mode): iDrive's own volume bar is hidden behind Android Auto, so a small bar with the
+  car's volume shows at the top for 1.5 s after each change.
+- **CarPlay (experimental, not built by default):** the `nbt_carplay` code is in the repository but not part of the
+  installed package. See [docs/CARPLAY.md](docs/CARPLAY.md).
+- **iDrive menu:** **Multimedia → Android Auto** shows status, opens the session, decoder
+  settings, and offers service and system restart. An optional setting brings Android Auto forward at boot.
+- **Recovers by itself:** unplug and replug, ignition off and on, service restarts.
 
-- **Android Auto over USB**: any Android phone, no phone-specific configuration.
-- **Apple CarPlay over USB** (since 2026.11.24.2): plug in an iPhone; the NBT's own USB port and Apple chip are used, no
-  adapter. Siri and calls use the car's microphone. Details and limits: [docs/CARPLAY.md](docs/CARPLAY.md).
-- **Sharp picture** (since 2026.11.24.2): 1280x480, every display pixel is a phone pixel, 30 pictures a second, decoded by the
-  car's own H.264 decoder. A **Decoder** button on the page switches between hardware and software decoding.
-  Details: [docs/DECODER.md](docs/DECODER.md).
-- **iDrive controller**: turn = rotate, tilt = D-pad, press = OK, BACK = back. MENU / MEDIA / NAV / COM / OPTION leave
-  the phone's picture, which keeps running in the background.
-- **Menu entry** *Multimedia → Android Auto / CarPlay*: shows the status, starts the service 15 s after the HMI boots
-  and brings a running session to the front.
-- **Sound with title and cover**: the phone's music appears under Multimedia like a built-in source, with title,
-  artist, album, cover and progress, also in the instrument cluster; skip works from iDrive, the steering wheel and
-  the radio panel keys. Works for Android Auto and CarPlay; the phone has to be connected by Bluetooth as well
-  (see [Sound](#sound)). A phone that is only connected by Bluetooth plays its own music as usual.
-- **Navigation in the instrument cluster** (6WB cluster) while Google Maps or Apple Maps guides a route: arrow,
-  distance bar, street name; with Android Auto also motorway/road shields and lanes (lanes not yet confirmed with a
-  real phone); with CarPlay roundabouts with their exit and the lanes of Apple Maps. BMW navigation takes priority when it guides itself.
-- **Restart buttons** on the page: **Restart Android Auto** restarts only the service and saves a diagnostic snapshot
-  first; **Restart NBT** restarts the whole head unit after a confirmation.
+The controller has noticeable video-buffer delay. Its bridge cannot stop iDrive from receiving the same events, so
+right tilts can also affect the factory split screen. For an uninterrupted picture, turn off the factory split screen
+in iDrive's OPTION menu and select **Full width** on the Android Auto page.
 
-## Sound
-
-The phone's sound does not need an AUX cable or the phone's own Bluetooth music entry. It plays through an Apple
-entry that this project adds under Multimedia, so iDrive shows what is playing and the skip keys work:
-
-![Title, artist, album, cover and skip keys in iDrive](docs/images/now-playing-title-cover.jpg)
-
-**Android Auto:** plug the phone in by USB and connect it by Bluetooth. Since 2026.11.26 the order does not matter:
-Bluetooth may already be connected when the cable is plugged in, the session's sound then comes by itself, and after
-unplugging the phone's own Bluetooth music plays again.
-
-**CarPlay:** the iPhone is paired by Bluetooth too, but with **only "Audio" enabled**:
-
-1. Pair the iPhone with the car: Settings → Connections → Bluetooth → Add new device.
-
-   ![The iPhone in the car's Bluetooth list](docs/images/carplay-bluetooth-devices.jpg)
-2. Select the iPhone, press OPTION and choose **Configure device**.
-
-   ![OPTION menu: Configure device](docs/images/carplay-bluetooth-configure.jpg)
-3. Enable only **Audio**; Telephone 1 and Telephone 2 stay off. Calls and Siri then stay in CarPlay and use the car's
-   microphone.
-
-   ![Only Audio is enabled for the iPhone](docs/images/carplay-bluetooth-audio-only.jpg)
-4. On the iPhone, pick **CarPlay** as the audio output.
-
-**The first CarPlay connection takes 2 to 3 minutes.** Leave the iPhone plugged in and unlocked and wait: after a few
-minutes it asks whether to trust this device, confirm that with the iPhone's code. Once the iPhone is registered,
-later connections take about 10 to 20 seconds.
-
-Navigation prompts of Android Auto still come from the phone over its normal Bluetooth connection.
-
-## Known limitations
-
-- **Sound needs Bluetooth:** see [Sound](#sound). Tested with one Android phone and two iPhones.
-- **iPhone hotspot:** with the personal hotspot on, the iPhone in the developer's car kept dropping off USB about
-  every minute; with the hotspot off it ran a whole drive. Suspected, not measured: the phone then needs more power
-  than the head unit's USB port delivers.
-- **One kind of phone per start of the head unit:** after an Android phone, an iPhone only works after a restart of
-  the head unit, and the other way round. The page then shows "Restart the NBT first"; **Restart NBT** is below it.
-- **Decoder change needs a restart of the head unit** (the Decoder button says so).
-- **CPU load: not measured properly yet.** This page and the notes of 2026.11.24.2 said that CarPlay loads the head
-  unit to about 98 % CPU. That figure does not hold: it was one short sample (`aps show` without `-v`) taken during
-  testing, right after the CarPlay program had been restarted and while its picture was not even shown. Valentin Radu
-  measures about 38 % on his car with CarPlay (`aps show -v`, averaged). What is known: iDrive felt slower with CarPlay
-  on the developer's car, and this project's sound path costs more than his. Its sound device encodes the sound all
-  the time (about a tenth of one CPU core) and the head unit's own player decodes it again, which is the price for
-  title, cover and skip keys in iDrive. Proper figures, with and without sound, will follow.
-- CarPlay turn hints in the cluster: only start, left and right were seen so far.
-- **New picture path, one car:** if the picture stays away on your car, the stock player path of earlier versions
-  (800x480) is still in the package: create the file `decoder.off` in `/var/opt/hmi/data/rw/NbtAndroidAutoRT` and
-  restart the head unit. Please report it.
-- **Restart NBT** needs the address of the car's gateway. The installer has a Gateway field with a Search button and looks it up itself if the field is empty; without an address the page says
-  "Gateway not reachable" ([src/idrive/reboot/README.md](src/idrive/reboot/README.md)).
-- No map picture in the instrument cluster: the 6WB cluster shows pictures only in its top line (turn arrow, shields).
-- Switch iDrive split screen off (OPTION → split screen off): the picture uses the whole display.
-- **Wired only.** Wireless Android Auto is not built in. One user reports that an aftermarket wireless Android Auto
-  adapter on the car's USB port works in an F11, with occasional disconnects
-  ([#3](https://github.com/JayJay3071/nbt-android-auto/issues/3)); I have not tested this myself.
-- Tested with one car, one Android phone and two iPhones only.
-
-What changed between versions: [CHANGELOG.md](CHANGELOG.md).
+The optional browser audio route and source switching still need vehicle testing. USB audio failures can cause the
+next session to fall back to Bluetooth. Software volume on `f6` may be attenuated again by the car; see
+[configuration](#configuration-and-diagnostics). Phone calls still go over Bluetooth.
 
 ## Requirements
 
-- BMW with the **original NBT** (not NBT Evo, not CIC). NBT Evo uses a different DSI library and is not supported.
-- **SSH root access to the NBT** and its root password. The installer does not set this up for you, see
-  [Getting SSH access](#getting-ssh-access).
-- A laptop connected to the car with an **ENET cable** (the NBT usually answers at `169.254.199.99`).
-- A USB cable for the phone.
+- Original BMW NBT, not NBT Evo or CIC.
+- SSH root access to the head unit.
+- Linux or WSL laptop connected to the car by ENET; the usual NBT address is `169.254.199.99`.
+- Android phone and USB cable.
 
-## Getting SSH access
+### Enable SSH
 
-The stock NBT does not accept SSH logins, so SSH has to be unlocked (patched) once before you can install anything.
+Stock NBT does not accept SSH logins. The developer used FeatureInstaller to unlock it; this can take several attempts
+and may report an error even when it succeeds. Check with `ssh root@169.254.199.99`. The default root password is
+`ts&SK412`.
+Another way that worked for a community member: the
+[Enable SSH guide on Bimmerfest](https://www.bimmerfest.com/threads/enable-ssh.1495527/).
 
-- **How it was done on the developer's car:** with **FeatureInstaller**. It can take **several attempts**. The last
-  step sometimes reports **errors even though SSH access was enabled**, so try to connect (for example
-  `ssh root@169.254.199.99`) before you assume it failed.
-- **Alternative method:** the [Enable SSH guide on Bimmerfest](https://www.bimmerfest.com/threads/enable-ssh.1495527/) has also been successfully tested by a community member.
-- **Root password:** it can be looked up in this forum thread:
-  [SSH access guide (supramkv.com)](https://www.supramkv.com/threads/ssh-access-guide-supra-nbtevo-headunit.24190/).
-  The thread is about the NBT Evo in the Toyota Supra; the root password is given there.
-
-Unlocking SSH changes the head unit's configuration. As with everything here, you do it at your own risk.
+Alternatively, follow the [serial-port SSH guide](docs/SSH-ACCESS-SERIAL.md). Unlocking SSH changes the head unit's
+configuration and is at your own risk.
 
 If you type commands on the head unit yourself: do not run `/sbin/shutdown` there. On one car it left the head unit
 unable to start until the car battery was disconnected. To restart the head unit, use *Restart NBT* on the page or in the installer (see
@@ -130,89 +77,101 @@ command.
 
 ## Install
 
-1. Download the installer from [Releases](../../releases): `NBT-AndroidAuto-Installer.exe` (Windows) or the macOS app.
-   Alternatively run the Python version: `pip install "paramiko>=3.4,<4"`, then `python installer/nbt_aa_installer.py`
-   with the `payload/` folder from the release next to it.
-2. Connect the ENET cable, ignition on, enter IP address and root password, click **Install / Update**.
-3. Restart the head unit: answer the installer's question with yes, or click **Restart NBT** in the installer (new
-   in 2026.11.28, not car-tested yet). Without a restart the menu entry does not appear.
-4. Plug in the phone and choose **Multimedia → Android Auto / CarPlay**. An iPhone asks "Trust this computer?" the
-   first time.
+If upgrading from a version before the executable rename, uninstall the old package and restart iDrive first. The
+installer does not migrate old files.
 
-The installer writes only two folders (`/var/opt/hmi/data/rw/NbtAndroidAutoRT/` and
-`/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`), verifies every file byte by byte and can uninstall them again. It
-never stores your password. Details: [installer/README.md](installer/README.md).
+1. Build a payload in the QNX VM using [the development guide](docs/DEVELOPMENT.md), or unpack a matching Python
+   payload archive. Check [Releases](../../releases) for availability; older upstream releases do not contain this
+   merged version. No prebuilt release of the merged version is currently available.
+2. Connect ENET, switch on the ignition and install the Python dependency:
+   ```sh
+   pip3 install "paramiko>=3.4,<4"
+   ```
+3. With `installer/payload/` present, run the GUI or CLI:
+   ```sh
+   python3 installer/nbt_aa_installer.py
+   # or
+   python3 installer/nbt_aa_installer.py --cli install
+   ```
+4. Enter the NBT address and root password, then install. Restart iDrive, connect the phone over USB and select
+   **Multimedia → Android Auto**. Tick **Car Panel** (CLI: `--carpanel`) to also install the Car Panel; without the
+   tick, a Car Panel installed earlier is removed.
 
-**Unsigned binaries:** the Windows .exe is not code-signed yet, so Windows 11 *Smart App Control* may block it. Use the
-Python version in that case; please do not switch off Smart App Control for this. The macOS app is not notarized: open
-it with right-click → Open.
+The installer verifies uploaded files, does not store the password and can remove its two installation folders.
+See the [installer guide](installer/README.md) for WSL, host-key checking, recovery and uninstall details.
 
-## Reporting problems
+## How it fits together
 
-Use **Save diagnostic logs** in the installer and attach the ZIP to a
-[bug report](../../issues/new?template=bug_report.md). Please include car model, build year, NBT software level and
-phone model.
-
-## How it works (short)
-
+```mermaid
+flowchart LR
+    Phone["Android phone"] <-->|USB / Android Auto| AA["nbt_android_auto<br/>protocol and session"]
+    HMI["iDrive plugin<br/>menu and status"] -->|starts| Boot["boot.sh"]
+    Boot --> Supervisor["native_service<br/>session supervisor"]
+    Boot --> Cluster["nbt_cluster"]
+    Supervisor --> AA
+    Supervisor --> Knob["nbt_knob"]
+    Supervisor --> VideoSwitch["nbt_hwvideo"]
+    AA -->|H.264 / annexb.fifo| HTTP["fifo_http"]
+    HTTP -->|HTTP| Decoder["decode_runner / Cinemo"]
+    Decoder --> Display["NBT display"]
+    VideoSwitch -->|switches video layer| Display
+    Controller["iDrive controller"] --> Knob
+    Knob -->|input.fifo| AA
+    AA -->|navigation / nav.state| Cluster
+    Cluster -->|HUDTerminal| Instrument["Instrument cluster"]
+    AA -->|USB audio / f6 by default| Audio["Car audio"]
 ```
-Android phone ──USB/AOA──▶ oneplus_native (Android Auto protocol, TLS) ──┐ H.264
-iPhone ──USB (NCM, iAP2, AirPlay)──▶ nbt_carplay ────────────────────────┤ annexb.fifo
-                                                                         ▼
-                              nbt_decoder ──▶ the head unit's NVIDIA video interface (1280x480, own window)
-nbt_knob    ── watches iDrive controller events (MOST, CCS) ──▶ input.fifo ──▶ keys for the phone
-nbt_aa_wms, nbt_ipod_tap, nbt_aa_ipod ── the phone's sound, titles and cover as an Apple entry under Multimedia
-nbt_cluster ── navigation state from the phone ──▶ instrument cluster (HUDTerminal)
-NbtAndroidAuto (HMI plugin) ── menu entry, status page, buttons, autostart via boot.sh
-```
 
-More: [docs/DECODER.md](docs/DECODER.md), [docs/CARPLAY.md](docs/CARPLAY.md),
-[docs/HW-VIDEO-PATH.md](docs/HW-VIDEO-PATH.md) (the stock player path of earlier versions),
-[docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md), [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md). Older experiments (PNG pipeline, WAL sprites, first hello-world plugin)
-are kept in [docs/history/](docs/history/) for reference.
+The supervisor manages the phone session and its helper processes. The plugin provides the iDrive entry point;
+`nbt_hwvideo` switches the stock video layer to the decoded stream. See the [source map](src/README.md) for process
+and source-file details.
 
-## Repository layout
+## Configuration and diagnostics
 
-| Path | Content |
+Optional switches are files in `/var/opt/hmi/data/rw/NbtAndroidAutoRT/`. Restart the Android Auto service after
+changing them, unless noted otherwise.
+
+| File | Effect |
 |---|---|
-| `src/android_auto/` | Android Auto side: USB/AOA, TLS, video capture, service, decoder runner, test programs |
-| `src/android_auto/knob/` | iDrive controller (`nbt_knob`), hardware video switch (`nbt_hwvideo`), cluster guidance (`nbt_cluster`) |
-| `src/android_auto/decoder/` | `nbt_decoder`: the 1280-wide picture (GPLv3, from valinet's fork) |
-| `src/carplay/` | `nbt_carplay`: wired CarPlay (GPLv3, from valinet's fork) |
-| `src/idrive/` | HMI plugin (menu entry and page) and its resources; `reboot/` = `nbt_reset` (GPLv3, from valinet's fork) |
-| `installer/` | Installer app (Python/Tk, Windows/macOS/Linux) and payload builder |
-| `scripts/` | Build, test and diagnostic scripts (VM and car) |
-| `tools/` | SSH session helper for development on the car |
-| `patches/` | Small patches to the upstream NBT-AAD core |
-| `docs/` | Technical documentation; `docs/history/` = development log |
-| `experiments/` | Past experiments, not part of the product (some crashed the head unit), kept for reference |
+| `aa-audio` | Use the browser USB audio route instead of `f6`. |
+| `bt-audio` | Use Bluetooth audio instead of USB. |
+| `aa-volume-off` | Disable software media-volume adjustment. |
+| `decoder.off` | Use the old Cinemo picture path instead of `nbt_decoder`. |
+| `decoder.30fps` | Ask the phone for 30 fps in decoder mode (default 60). |
+| `decoder.800` | Decoder mode: 800×480 stretched instead of the sharp 1280×480 picture. |
+| `carplay.off` | Leave iPhones alone. |
+| `volume-osd.off` | No volume indicator over the picture. Read when iDrive starts. |
+| `prompts-off` | Disable prompts over other car audio sources. |
+| `tls-allow-date-errors` | Allow expired or not-yet-valid phone certificates; other certificate checks remain enforced. |
+| `incident-logging` | Enable bounded persistent incident snapshots and event logs. |
+| `extended-log-history` | Enable bounded persistent boot-log history, starting at the next head-unit boot. |
 
-**Where to start reading the code:** [src/README.md](src/README.md) maps every program on the head unit to its source
-files and shows how they work together.
+Baseline logs and restart snapshots are enabled without these switches. Logs can contain phone and vehicle details;
+review them before sharing. More options and the test checklist are in [CAR-TEST-aa-dev.md](CAR-TEST-aa-dev.md).
 
-## Contributing
+For a bug report, use **Save diagnostic logs** in the installer and attach the ZIP to an
+[issue](../../issues/new?template=bug_report.md). Include the car model, build year, NBT software level and phone model.
 
-Help is very welcome, especially for **sound on more phones and cars, navigation prompts** and other NBT software
-levels. Everything can be
-built from this repository with one command in a QNX 6.5.0 VM (`scripts/build_all.py`). Start with
-[CONTRIBUTING.md](CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+## Development
 
-## Support and contact
+Vehicle binaries are built in a QNX 6.5.0 VM. Start with [development](docs/DEVELOPMENT.md),
+[build and debug commands](docs/WORKFLOW.md), and [contributing](CONTRIBUTING.md). The
+[open toolchain](toolchain/README.md) is experimental and not the supported vehicle deployment path.
 
-If this project is useful to you, donations are very welcome via **PayPal** to **androidauto.nbt@proton.me**.
-The same address is also the place to reach me with questions or suggestions.
+Technical notes: [video](docs/HW-VIDEO-PATH.md), [decoder](docs/DECODER.md), [CarPlay](docs/CARPLAY.md),
+[cluster](docs/CLUSTER-HUDTERMINAL.md),
+[Android Auto](docs/ANDROID-AUTO.md), [audio](docs/AA-AUDIO-PLAN.md), and
+[fork changes](docs/FORK-CHANGES.md). Past experiments are in [experiments/](experiments/) and
+[docs/history/](docs/history/).
 
-## What's next
+## Credits and license
 
-- **Android Auto: calls, the assistant and the car's microphone through the car**, as CarPlay already does it. Today
-  calls run over the phone's normal Bluetooth connection, and the assistant (Gemini) does not work.
-- **CarPlay: better turn hints in the instrument cluster** (more manoeuvre types; roundabouts and lanes came with
-  2026.11.26).
-- **Navigation prompts through the car speakers**, for Android Auto and CarPlay.
-- **Sound without Bluetooth**, keeping the page with title, cover and skip keys.
-- **USB drop-outs** on some cars and phones ([#9](https://github.com/JayJay3071/nbt-android-auto/issues/9)).
+This fork brings together the original [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto)
+(merged up to its 2026.11.28 installer) and the [mbalous](https://github.com/mbalous/nbt-android-auto),
+[valinet](https://github.com/valinet/nbt-android-auto) and [adityadroid](https://github.com/adityadroid/nbt-android-auto)
+forks. The CarPlay USB route follows [xcertplay](https://github.com/shilapi/xcertplay).
 
-## Credits
+### Credits
 
 - **Valentin Radu** ([valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto)) wrote most of what is
   new since 2026.11.24.2:
@@ -231,7 +190,7 @@ The same address is also the place to reach me with questions or suggestions.
   protocol core and the controller code come from there. Without NBT-AAD this project would not exist. Thank you!
 - Everyone who tests, reports and explains things in the issues.
 
-## License
+### License
 
 - **The code written for this project** is licensed under the [GNU General Public License version 3](LICENSE-GPL-3.0.txt)
   (`GPL-3.0-only`), with a permission to combine it with NBT-AAD and the head unit's libraries.
@@ -252,56 +211,9 @@ Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky
 
 ## Disclaimer
 
-This is an unofficial hobby project. It is not affiliated with, endorsed by or connected to BMW AG, Google LLC or
-Harman. BMW, iDrive and Android Auto are trademarks of their respective owners.
+This unofficial hobby project is not affiliated with BMW AG, Google LLC or Harman. BMW, iDrive and Android Auto are
+trademarks of their respective owners.
 
-You modify your car's head unit **at your own risk**. There is no warranty of any kind; the authors are not liable for
-damage to your car, head unit, phone or anything else, or for warranty claims you may lose. During development, wrong
-experiments crashed and restarted the head unit; the published package avoids those paths, but it has been tested on
-one car only. Do not operate the phone or the system while driving in a way that distracts you; follow your local
-traffic laws.
-
----
-
-## Deutsch
-
-**NBT Android Auto** bringt kabelgebundenes Android Auto und kabelgebundenes Apple CarPlay auf das **originale BMW
-NBT** (QNX, x86), ohne Zusatzhardware: scharfes Vollbild mit 1280 Pixeln Breite, Bedienung mit dem iDrive-Controller,
-Musik mit Titel und Cover, Abbiegehinweise im Tacho.
-So sieht es im Auto aus: [Video auf Instagram](https://www.instagram.com/reel/DfkW1wYsB__/).
-
-- **Voraussetzungen:** originales NBT (kein NBT Evo), SSH-Root-Zugang mit Passwort, ENET-Kabel.
-- **SSH freischalten:** SSH muss zuerst einmal gepatcht werden. Beim Entwickler ging das mit dem **FeatureInstaller**.
-  Das braucht teils mehrere Anläufe, und der letzte Schritt meldet teils Fehler, obwohl SSH geklappt hat. Also einfach
-  die Verbindung testen. Das root-Passwort steht in diesem
-  [Forum-Thread](https://www.supramkv.com/threads/ssh-access-guide-supra-nbtevo-headunit.24190/).
-- **Installation:** Installer aus den [Releases](../../releases) laden und der Anleitung in
-  [installer/README.md](installer/README.md) folgen.
-- **Neu in 2026.11.26:** Das NBT startet beim Ende einer CarPlay-Sitzung nicht mehr neu (Fehler im Umgang mit dem
-  USB-Treiber des NBT behoben). Die Reihenfolge von Bluetooth und USB ist egal: Ein nur per Bluetooth verbundenes
-  Telefon spielt normal, der CarPlay-Ton kommt beim Einstecken von selbst. Kreisverkehre und Spuren von Apple Karten
-  im Kombi. Mit eingeschaltetem Hotspot fiel das iPhone im Testauto etwa jede Minute vom USB, ohne Hotspot nicht.
-- **Neu in 2026.11.24.2:** CarPlay (iPhone per USB, Siri und Anrufe über das Mikrofon des Autos), scharfes Bild über den
-  Hardware-Decoder des Autos, Knöpfe „Android Auto neu starten“ und „NBT neu starten“. Decoder, CarPlay und der
-  Neustart stammen von Valentin Radu ([valinet](https://github.com/valinet/nbt-android-auto)).
-- **Ton:** Die Musik des Telefons läuft über die Lautsprecher und erscheint unter Multimedia mit Titel, Cover und Skip.
-  Dafür muss das Telefon zusätzlich per Bluetooth verbunden sein (die Reihenfolge ist seit 2026.11.26 egal). Beim **iPhone** im Auto
-  unter Einstellungen → Verbindungen → Bluetooth → OPTION → „Gerät einrichten“ **nur „Audio“** aktivieren (Telefon 1
-  und 2 aus) und am iPhone CarPlay als Tonausgabe wählen. Bilder dazu: [Sound](#sound).
-- **Erste CarPlay-Verbindung:** dauert 2 bis 3 Minuten. iPhone eingesteckt und entsperrt lassen; nach ein paar Minuten
-  fragt es, ob dem Gerät vertraut werden soll (mit dem Code des iPhones bestätigen). Danach dauert das Verbinden etwa
-  10 bis 20 Sekunden.
-- **Einschränkungen:** pro NBT-Start nur eine Art Telefon (Android oder iPhone, sonst „NBT neu starten“),
-  Navi-Ansagen von Android Auto weiter über das Telefon per Bluetooth, getestet mit einem Auto (F07, 2014), einem
-  Android-Telefon und zwei iPhones.
-- **CPU-Last:** noch nicht sauber gemessen. Die frühere Angabe „etwa 98 % bei CarPlay“ war eine einzelne
-  Kurzmessung in einem Sondermoment und gilt nicht. Der Ton mit Titel und Cover kostet zusätzliche Rechenzeit.
-- **Nutzung auf eigene Gefahr**, keine Gewähr.
-- **Lizenz:** Der eigene Code des Projekts steht unter GPLv3, ebenso die Programme von Valentin Radu. Die Teile aus
-  NBT-AAD und die fertigen Releases stehen unter PolyForm Noncommercial 1.0.0, also keine kommerzielle Nutzung.
-- **Als Nächstes:** Telefon, Assistent und Mikrofon bei Android Auto über das Auto (wie bei CarPlay), bessere
-  Abbiegehinweise bei CarPlay, Navi-Ansagen über die Lautsprecher, Ton ohne Bluetooth.
-- Mitmachen ist ausdrücklich erwünscht: [CONTRIBUTING.md](CONTRIBUTING.md). Issues und Pull Requests gern auf Deutsch
-  oder Englisch.
-- **Spenden und Kontakt:** Wer das Projekt unterstützen möchte, kann gern per **PayPal** an
-  **androidauto.nbt@proton.me** spenden. Über dieselbe Adresse erreichst du mich auch bei Fragen oder Vorschlägen.
+You modify your head unit at your own risk. There is no warranty; the authors are not liable for damage or warranty
+claims. Experiments have crashed and restarted the head unit, and limited parked testing does not establish safety.
+Follow local traffic laws and do not operate the phone or system in a way that distracts you while driving.
