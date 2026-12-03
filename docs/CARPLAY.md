@@ -209,8 +209,9 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
     the press (back to the screen the driver was on).
   - The controller's TEL key (bit 40, "MAP" in `ccs_decoder.hpp`'s names; on this car's controller the key after NAV is
     TEL and "COM" is RADIO) with "TEL to CarPlay when BT off" ticked (Advanced, `tel-to-carplay`, off by default), and
-    the PHONE key without a call: CarPlay's Phone app instead of iDrive's Telephone menu, which has no phone in this
-    mode. nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with `mobilephone:` (the
+    the steering wheel's PHONE key without a call with "CALL to CarPlay when BT off" ticked (`call-to-carplay`, off by
+    default): CarPlay's Phone app instead of iDrive's Telephone menu, which has no phone in this mode. Unticked, each
+    key is iDrive's. nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with `mobilephone:` (the
     package file `carplay.tel-url` replaces the URL). iDrive still jumps to its Telephone menu: with CarPlay in front
     the plugin sends BACK as soon as our page loses the focus (straight back to CarPlay), with CarPlay hidden MENU and
     then the show request. [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).

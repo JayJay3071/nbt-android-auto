@@ -275,6 +275,10 @@ bool g_phoneDown = false;
 bool telCallNow();   // the CarPlay-only call mode and the iPhone has a call (below, with the mode)
 bool telPhoneApp(const char* key);   // the CarPlay-only call mode: CarPlay's Phone app for TEL / PHONE (below)
 bool telModeOn();    // the CarPlay-only call mode (below, with the mode)
+// "CALL to CarPlay when BT off" (Advanced, off by default, user 2026-12-03): the PHONE key without a call opens
+// CarPlay's Phone app in the CarPlay-only call mode, as "TEL to CarPlay when BT off" does for the controller's TEL key;
+// unticked it is iDrive's (its Telephone menu). Read at each press.
+const char* const kCallToCp = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/call-to-carplay";
 // the iPhone's call is only over CarPlay: no phone connected to the car's telephone (callSourceIfNeeded keeps it)
 volatile bool g_cpOnly = false;
 void onWheel(const nbt::most::View& m, void*) {
@@ -299,7 +303,8 @@ void onWheel(const nbt::most::View& m, void*) {
     // with CarPlay hidden). One press arrives once per HMI receiver: the first one counts.
     //   during the iPhone's call, CarPlay on screen: "2", the plugin sends BACK after iDrive's jump (back to CarPlay)
     //   during the iPhone's call, CarPlay hidden: "4", the plugin sends BACK after the jump (the screen you were on)
-    //   no call: CarPlay's Phone app, as the controller's TEL key (telPhoneApp; there is no iDrive phone list here)
+    //   no call, "CALL to CarPlay when BT off" ticked (kCallToCp): CarPlay's Phone app, as the controller's TEL key
+    //   (telPhoneApp); unticked: iDrive's, as before this mode
     if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && telModeOn() && sessionRunning()) {
         static long long last = 0;
         const long long now = nowMs();
@@ -312,7 +317,7 @@ void onWheel(const nbt::most::View& m, void*) {
                    hidden ? "the screen you were on" : "back to CarPlay");
             return;
         }
-        if (telPhoneApp("PHONE")) return;
+        if (access(kCallToCp, F_OK) == 0 && telPhoneApp("PHONE")) return;
     }
     if (m.fkt == 0x400 && m.len >= 1 && m.data[0] == 1 && (g_cpOnly || telCall) &&
         access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {
