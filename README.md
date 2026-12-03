@@ -38,7 +38,8 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
 
 - Off-the-shelf wired-to-wireless CarPlay adapters do not work: they need a USB role switch the NBT cannot do
   ([docs/WIRELESS.md](docs/WIRELESS.md)). Wireless CarPlay needs the bridge board instead.
-- Phone calls still go over Bluetooth, as before.
+- Phone calls still go over Bluetooth, as before. "Maintain Bluetooth" unticked (Advanced) tries CarPlay's calls
+  without Bluetooth, through the car's own call audio ([docs/CARPLAY.md](docs/CARPLAY.md); not car-tested yet).
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
 

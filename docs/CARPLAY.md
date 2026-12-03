@@ -127,9 +127,11 @@ as before (the iPhone stays the car's Bluetooth telephone with Audio unticked wh
 through the shim, iDrive's phone menu kept). Unticked (`maintain-bt-off` in the package): the CarPlay-only call mode,
 after the next reboot. The mode is decided once per boot by boot.sh, like the shim's link, and kept in
 `/fs/ram3/nbt-cp-bt-mode` (`on` / `off`); in the `off` mode the shim is not linked at all (`a2i-shim: not linked
-(Maintain Bluetooth off)` in `/fs/ram3/nbt-aa-boot.log`). What the mode does is built up in the following commits:
-the Bluetooth selection, the telephony rate, the ring and call paths, the call plan, the microphone, the screen and
-the keys, the safety rules.
+(Maintain Bluetooth off)` in `/fs/ram3/nbt-aa-boot.log`). In the `off` mode the iPhone is no Bluetooth telephone of the
+car during CarPlay, and its calls are played the car's own way: the ring over the car's ring connection 093, the call
+over natp's NAD links (echo cancelled) and the call connection 090, iDrive's call volume. It follows the knowledge base
+shared with us (car-proven there, written anew here; nothing of it is car-tested in this car yet). Values still to
+collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
 
 - Bluetooth selection: while CarPlay runs, nbt_knob sets the iPhone's selection to `00` (telephone and audio unticked)
   instead of `01`, so the car builds no Bluetooth call for it; afterwards the phone's own selection comes back as above
@@ -153,7 +155,8 @@ the keys, the safety rules.
   nowhere while they come up, and to the media mix as before otherwise. One worker thread carries the plan's actions
   out, downs before ups. With nbt_knob, which holds the audio manager's DSI client: `/fs/ram3/nbt-cp-tel-want`
   (`ring` / `scenario` / `call` and a counter, rewritten every second; nbt_knob lets go when it stops) and
-  `/fs/ram3/nbt-cp-tel-have` (`<what> waiting / ok / failed`, or `none`). Log lines `tel:` in the CarPlay log, `[Tel]` in
+  `/fs/ram3/nbt-cp-tel-have` (`<what> waiting / ok / failed`, or `none`, with the counter of the want it answers, so an
+  answer left from an earlier call is never taken). Log lines `tel:` in the CarPlay log, `[Tel]` in
   knob.log.
 - Ring path (connection 093): `/input_stereo_4` (44100 Hz, 2 channels) opened first (the focus wakes the car's ring
   player, which opens the same input, and the router serves its first writer only), then nbt_knob takes the audio
