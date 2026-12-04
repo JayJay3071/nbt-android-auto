@@ -3,8 +3,12 @@
 #ifndef MOST_CLIENT_HPP
 #define MOST_CLIENT_HPP
 
-// The daemon's one client on MOSTSubSystem.DSYSMOSTServer 4.5. It observes: consumers add routes for the messages they
-// want, and nothing is ever sent to a function block. There is no public send; the private DsiClient only registers.
+// The daemon's one client on MOSTSubSystem.DSYSMOSTServer 4.5. It registers there, subscribes to notifications, and routes
+// received messages to consumers that added routes. It can also transmit: send() (request 0x2, processMessage) is public,
+// and is used by nbt_cluster and nbt_hwvideo, and by nbt_knob only when started with --send. The opt-in diagnostics
+// (setDiag) only observe and send nothing. It sends only requests 0x1 (RegisterDevCtrls, when keys are registered),
+// 0x2 (ProcessMessage, send()) and 0xF (RegisterClient); 0x0, 0xD, 0x6 and 0xC have no constant on purpose and are
+// never sent (ids.hpp).
 // This folder is the library: no Android Auto code, no environment reads, no consumer names.
 //
 // What reaches a route depends on the message class (most/msg.hpp): normal and noinfo messages as they are, segments only
@@ -63,7 +67,7 @@ struct ClientStats {
 
 class Client {
 public:
-    enum { kMaxKeys = 16, kMaxLinkListeners = 4 };
+    enum { kMaxKeys = 16, kMaxLinkListeners = 4, kMaxDiagLines = 64, kMaxDiagCleanupLines = 16 };
 
     Client();
 
@@ -78,6 +82,11 @@ public:
     unsigned deviceId() const;
     bool setInfoTap(InfoTapCb cb, void* user);
     void setRawLog(bool on);                  // log every raw DSI event (very noisy)
+    // Opt-in passive diagnostics, observation only (see docs/NBT-LIFECYCLE-DIAGNOSTICS.md). Logs at most kMaxDiagLines
+    // comm/link lines and kMaxDiagCleanupLines CleanUp lines (separate budgets), each budget followed by one cap line.
+    // Timestamps are 64-bit milliseconds. The diagnostics send nothing and change no behaviour.
+    // Call before start() only; ignored once started.
+    void setDiag(bool on);
 
     // Opens the DSI connection. With no consumer attached it does nothing and returns true. False: DSI open failed.
     bool start(const char* clientName);
@@ -99,6 +108,7 @@ private:
     void noteFirst(const View& m, MsgClass c, bool wanted);
     LinkState deriveStateLocked() const;
     void updateStateLocked();         // call with lock_ held: unlocks it, then tells the listeners about a change
+    void diagLine(bool cleanup, const char* fmt, ...) __attribute__((format(printf, 3, 4)));   // callback thread only, bounded
 
     DsiClient dsi_;
     Router router_;
@@ -113,9 +123,12 @@ private:
     void* infoTapUser_;
     bool started_;
     bool rawLog_;
+    bool diag_;                       // set before start(), read only afterwards
     char name_[32];
 
     // Callback thread only.
+    unsigned diagLines_;              // comm/link diag lines so far; only the DSI callback thread touches it, so no lock
+    unsigned diagCleanupLines_;       // CleanUp diag lines so far (separate budget); callback thread only
     int stage_;                       // 0 init, 1 name sent, 2 devctrls sent
     Reassembler reassembler_;
     unsigned firstSeen_[kNoInfo + 1];

@@ -293,6 +293,7 @@ int main(int argc, char** argv) {
     if (!most.addRoute(0x15, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onWheel, NULL))
         printf("[Wheel] no room on the MOST client: steering wheel keys are not observed\n");
     if (trace && !most.setTap(&onTap, NULL)) return 3;
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/diag.extra", F_OK) == 0) { most.setDiag(true); printf("[MOST] diag.extra on: passive lifecycle diagnostics\n"); }
     if (!most.start("NBTPROJ_KNOB")) return 3;
     printf("nbt_knob: observing the iDrive controller, forwarding to %s%s\n", g_fifo, seconds ? "" : " until SIGTERM");
     struct timespec t0, t;
