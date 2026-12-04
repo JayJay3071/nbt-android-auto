@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Stuck greyed parking screen:** when the parking assistant (PDC) came up while iDrive was on the Android Auto menu
+  page (no picture on screen), iDrive stayed on its greyed parking screen after PDC went off, and only MENU got you out.
+  The plugin now asks `nbt_knob` for that MENU itself (`/fs/ram3/nbt-aa-hmi-menu`), like it already sends NAV when
+  PDC came up over the Android Auto picture. Show logs says "PDC off: MENU pressed to leave the parking screen".
 - **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
   unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
   not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.

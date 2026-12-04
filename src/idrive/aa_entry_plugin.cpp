@@ -323,9 +323,11 @@ bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){cdsLog("contr
 //   one NAV (/fs/ram3/nbt-aa-hmi-nav), handled like the driver's: show request, and the Checker takes the focus back
 //   from iDrive's navigation.
 bool g_pdcFromAa=false;       // the parking assistant came up over the Android Auto picture
+bool g_pdcFromPage=false;     // ... over our menu / hold page without the picture (iDrive does not return to it either)
 bool g_pdcActive=false;       // parking assistant on: never hold, picture hidden
 long long g_pdcOffMs=-100000; // when it last went off over Android Auto
 long long g_aaLeftMs=-100000; // our page last lost the focus with the picture shown
+long long g_pageLeftMs=-100000; // our menu or hold page last lost the focus
 bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     cdsLog("sensors.PDCStatus","/fs/ram3/nbt-aa-pdc",v);
     char text[160];cdsText(v,text,sizeof(text));
@@ -334,7 +336,9 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
     if(st==1){
         if(!g_pdcActive){
             g_pdcFromAa=access(kHidden,F_OK)!=0||now_ms()-g_aaLeftMs<3000||now_ms()-g_pdcOffMs<3000;
+            g_pdcFromPage=!g_pdcFromAa&&now_ms()-g_pageLeftMs<3000;
             plog("parking assistant on, Android Auto was on screen",g_pdcFromAa?1:0);
+            if(g_pdcFromPage)plog("parking assistant on, over our page (no picture)",0);
         }
         g_pdcActive=true;
         touch(kHidden);
@@ -347,6 +351,12 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
             unlink(kLeave);
             touch("/fs/ram3/nbt-aa-hmi-nav");                // nbt_knob: NAV, as the driver would press it
             plog("parking assistant off: NAV -> back to Android Auto",0);
+        }
+        else if(g_pdcFromPage){
+            // iDrive stays on its greyed parking screen, only MENU leaves it (user 2026-12-04, also without Android Auto)
+            g_pdcFromPage=false;
+            touch("/fs/ram3/nbt-aa-hmi-menu");               // nbt_knob: MENU, as the driver would press it
+            plog("parking assistant off over our page: MENU -> leave the parking screen",0);
         }
     }
     return true;
@@ -520,6 +530,7 @@ public:
         Entry* e=static_cast<Entry*>(self);
         bool focused=false;p.readBool(focused);
         e->entryFocused=focused;e->lastFocusMs=now_ms();
+        if(!focused)g_pageLeftMs=now_ms();
         e->target.start();
         plog("entry focus",focused);
         if(focused)g_entrySeen=true;
@@ -676,6 +687,7 @@ public:
             if(unlink(kStopped)==0){plog("Open Android Auto: starting the stopped service",0);launchService();}
         }
         else {
+            g_pageLeftMs=now_ms();
             if(access(kHidden,F_OK)!=0)g_aaLeftMs=now_ms();   // lost the focus with the picture on screen
             e->check(150);             // decide after the HMI has finished its transition (see Checker)
         }
