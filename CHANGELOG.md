@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Restart from the error message:** when the page says "Please restart the system" (or "Restart the NBT first"), a
+  *Restart system* button shows right under it, on the menu page and on the Open Android Auto page. It opens the usual
+  "Restart the head unit now?" page, so no need to go back and scroll down the menu. Hidden the rest of the time.
+
 - **Song on HUD is a setting now, off by default.** New *Song on HUD: on/off* button on the Android Auto page (file
   `hud-track.on`). When on, a new song shows its title for 5 s and then the artist for 5 s in the HUD / cluster text
   line (the HUD has only that one wide line). The old `no-hud-track` file is no longer used.

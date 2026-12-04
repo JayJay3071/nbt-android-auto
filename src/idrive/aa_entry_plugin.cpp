@@ -74,6 +74,8 @@ long long g_lastHudTrackToggleMs=-100000;
 // button is made invisible there, RHMI property 3). On: panel-at-start exists in the package, and nbt_decoder shows the
 // box at every session start (off: hidden until long NAV). Default: off (no file).
 const unsigned kPanelState=36, kPanelModel=97, kPanelButton=96, kPropVisible=3;
+// "Restart system" right under the status (page 10 and hold page 13), only while the status asks for a restart
+const unsigned kRestartButtonEntry=880, kRestartButtonHold=881;
 const char* const kPanelAtStart="/var/opt/hmi/data/rw/NbtAndroidAutoRT/panel-at-start";
 bool panelOn() { return access(kPanelAtStart,F_OK)==0; }
 // "Decoder: Software / Hardware" (user 2026-11-23, default Software): decoder.hw in the package. nbt_decoder runs for the
@@ -470,7 +472,7 @@ public:
     bmw::PluginApp* app;
     bool stopping, polling, entryFocused, running;
     unsigned focusMask, visibleMask;
-    unsigned shownText; int shownMode, shownBoot, shownPanel, shownPanelVis, shownDecoder, shownSize; long long lastBootToggleMs, lastPanelToggleMs, lastSizeToggleMs; long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs;
+    unsigned shownText; int shownRestart; int shownMode, shownBoot, shownPanel, shownPanelVis, shownDecoder, shownSize; long long lastBootToggleMs, lastPanelToggleMs, lastSizeToggleMs; long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs;
     long lastGuardReset;
     Checker checker;
     Verifier verifier;
@@ -478,7 +480,7 @@ public:
     TargetPoll target;
     HoldSlot slots[kHoldCount];
     Entry():app(0),stopping(false),polling(false),entryFocused(false),running(false),focusMask(0),visibleMask(0),
-            shownText(0),shownMode(0),shownBoot(0),shownPanel(0),shownPanelVis(-1),shownDecoder(0),shownSize(0),lastBootToggleMs(-100000),lastPanelToggleMs(-100000),lastSizeToggleMs(-100000),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastGuardReset(-1000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),exitPending(false),exitDeadlineMs(0),exitRetryMs(0),exitUses(0) {
+            shownText(0),shownRestart(-1),shownMode(0),shownBoot(0),shownPanel(0),shownPanelVis(-1),shownDecoder(0),shownSize(0),lastBootToggleMs(-100000),lastPanelToggleMs(-100000),lastSizeToggleMs(-100000),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastGuardReset(-1000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),exitPending(false),exitDeadlineMs(0),exitRetryMs(0),exitUses(0) {
         checker.e=this; verifier.e=this; target.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
     }
@@ -521,6 +523,15 @@ public:
         if(!entryFocused&&!holdFocused()){polling=false;return;}
         unsigned text=readStatus(&running);
         if(text!=shownText){bmw::TextID tx(text);app->updateModel(kStatusModel,tx);shownText=text;}
+        const int restart=text==kTxtReboot||text==kTxtRestartFirst?1:0;
+        if(restart!=shownRestart){
+            static bmw::Parcel* yes; if(!yes)yes=new bmw::Parcel(true);
+            static bmw::Parcel* no; if(!no)no=new bmw::Parcel(false);
+            app->setProperty(kRestartButtonEntry,kPropVisible,restart?*yes:*no);
+            app->setProperty(kRestartButtonHold,kPropVisible,restart?*yes:*no);
+            shownRestart=restart;
+            if(restart)plog("status asks for a restart: Restart system button shown",(int)text);
+        }
         int mode=modeIs169()?1:2;
         if(mode!=shownMode){
             bmw::TextID a(mode==1?kTxt169On:kTxt169),b(mode==2?kTxtWideOn:kTxtWide);

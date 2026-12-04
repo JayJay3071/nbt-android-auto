@@ -19,7 +19,6 @@
     "libCoreFramework.A.so": ["_ZN3bmw6ParcelC1Eb", "_ZN3bmw6TextIDC1Ej", "_ZNK3bmw6Parcel8readBoolERb"],
     "libcpp-ne.so.4": ["_ZdlPv", "_Znwj", "__cxa_pure_virtual"]
   },
-  "carpanel_only": ["_ZN3bmw6ParcelC1Eb", "_ZN3bmw9PluginApp11setPropertyEjjRKNS_6ParcelE"],
   "libc_imports": [
     "__get_errno_ptr", "access", "atoi", "clock_gettime", "close", "environ", "fclose", "fopen", "fscanf",
     "open", "pthread_attr_destroy", "pthread_attr_init", "pthread_attr_setdetachstate", "pthread_create",
