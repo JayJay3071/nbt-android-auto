@@ -16,12 +16,16 @@
  * (the bytes of the instructions that use the global) and does nothing otherwise.
  *
  * usage: nbt_hmi_peek [seconds (default 120)] [address ...]   (addresses in hex: more u32 values to watch)
+ * NBT_HMI_PID=<pid> names the HMI process when the search by name fails.
  */
+#include <devctl.h>
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/procfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -34,31 +38,56 @@ static long long now_ms(void)
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* the pid of HmiMain3D: /proc/<pid>/exefile ends in it */
+/* a process's executable path, as pidin gets it: DCMD_PROC_MAPDEBUG_BASE on /proc/<pid>/as (car 2026-12-04:
+ * /proc/<pid>/exefile found nothing on this QNX) */
+static int process_name(const char* pid, char* out, unsigned size)
+{
+    struct {
+        procfs_debuginfo info;
+        char buf[512];
+    } map;
+    char path[64];
+    int fd, r;
+    out[0] = 0;
+    snprintf(path, sizeof(path), "/proc/%s/as", pid);
+    if ((fd = open(path, O_RDONLY)) < 0)
+        return -1;
+    memset(&map, 0, sizeof(map));
+    r = devctl(fd, DCMD_PROC_MAPDEBUG_BASE, &map, sizeof(map), 0);
+    close(fd);
+    if (r != EOK)
+        return -1;
+    map.buf[sizeof(map.buf) - 1] = 0;
+    snprintf(out, size, "%s", map.info.path);
+    return 0;
+}
+
+/* the pid of HmiMain3D (NBT_HMI_PID overrides): the process whose executable path holds "HmiMain"; none: the
+ * processes with "hmi" in theirs are listed */
 static int hmi_pid(void)
 {
-    DIR* d = opendir("/proc");
+    DIR* d;
     struct dirent* e;
-    int pid = -1;
-    if (!d)
-        return -1;
-    while ((e = readdir(d)) != 0 && pid < 0) {
-        char path[64], exe[256];
-        int fd, n;
-        if (e->d_name[0] < '1' || e->d_name[0] > '9')
-            continue;
-        snprintf(path, sizeof(path), "/proc/%s/exefile", e->d_name);
-        if ((fd = open(path, O_RDONLY)) < 0)
-            continue;
-        n = (int)read(fd, exe, sizeof(exe) - 1);
-        close(fd);
-        if (n <= 0)
-            continue;
-        exe[n] = 0;
-        if (strstr(exe, "HmiMain3D"))
-            pid = atoi(e->d_name);
+    int pid = -1, pass;
+    const char* forced = getenv("NBT_HMI_PID");
+    if (forced && *forced)
+        return atoi(forced);
+    for (pass = 0; pass < 2 && pid < 0; ++pass) {
+        if (!(d = opendir("/proc")))
+            return -1;
+        while ((e = readdir(d)) != 0 && pid < 0) {
+            char name[512];
+            if (e->d_name[0] < '1' || e->d_name[0] > '9' || process_name(e->d_name, name, sizeof(name)))
+                continue;
+            if (pass == 0 && strstr(name, "HmiMain"))
+                pid = atoi(e->d_name);
+            else if (pass == 1 && (strstr(name, "hmi") || strstr(name, "Hmi") || strstr(name, "HMI")))
+                printf("  pid %s: %s\n", e->d_name, name);
+        }
+        closedir(d);
+        if (pid < 0 && pass == 0)
+            printf("nbt_hmi_peek: no process with HmiMain in its path; those with hmi:\n");
     }
-    closedir(d);
     return pid;
 }
 
