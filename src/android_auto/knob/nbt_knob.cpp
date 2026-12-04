@@ -148,20 +148,9 @@ uint16_t g_ccsSrc = 0, g_ccsDst = 0;   // addresses of the controller's last C20
 uint16_t g_selfDev = 0;
 bool g_counterKnown = false;
 uint8_t g_ccsCounter = 0;              // its last counter
-// NAV on request (2026-11-19, parking assistant): switched off with its button while it had come up over Android Auto,
-// iDrive stays on its inactive parking screen and ignores the HMI plugin's focus events there (car log: 5 events, none
-// taken); the driver's NAV there brings Android Auto back (iDrive leaves the screen, our NAV handler sends the show
-// request). The plugin creates /fs/ram3/nbt-aa-hmi-nav; nbt_knob sends one NAV (C20 hard key bit 0x20, as the
-// controller would), which comes back here: our own NAV is the show request (2026-11-28: the driver's NAV no longer).
-bool g_navKeyPending = false;
-// our own C20 (NAV) comes back here with our own device as its source (car 2026-11-19: 2032): while
-// they can still come back, a C20 does not change the controller's addresses or counter
+// our own C20 (sendHmiKey: MENU / BACK for the HMI plugin) comes back here with our own device as its source (car
+// 2026-11-19: 2032): while they can still come back, a C20 does not change the controller's addresses or counter
 long long g_ownC20Until = 0;
-// Our own NAV to iDrive (sendNavIfPending: after the parking assistant, iDrive's call screens) comes back to onKnob like
-// the driver's. Car 2026-11-20: during a call (on another phone over Bluetooth) the call screen's NAV was taken for NAV
-// in Android Auto, which toggled play / pause: the music paused for the call played again when the call was answered.
-// Until this time a NAV is ours: the show request still, never the audio action.
-volatile long long g_ownNavUntil = 0;
 
 bool sessionRunning();
 // the Android Auto picture is on screen AND a phone session runs (NAV's audio action)
@@ -2125,7 +2114,8 @@ void favouritesIfNeeded(nbt::most::Client& most) {
 }
 
 
-// main thread: the NAV asked for by the HMI plugin (parking assistant off).
+// main thread: a hard key asked for by the HMI plugin (sendHmiKey below). The NAV it sent after the parking screen
+// (2026-11-19 to 11-28, /fs/ram3/nbt-aa-hmi-nav) is gone since 2026-12-04: nothing asked for it any more.
 // Addresses (car 2026-11-19, nbt_key --watch right after boot): the controller sends to the HMI at 2021 (C20 3002 ->
 // 2021, and its periodic E5/0F C06 too). Until then nbt_knob had sent NAV to 2025 when no controller key had been seen
 // since boot, and iDrive never got it; after one real press it had learned 3002 -> 2021 and NAV worked. So without a
@@ -2133,13 +2123,6 @@ void favouritesIfNeeded(nbt::most::Client& most) {
 // The first controller message after an HMI start is dropped by iDrive (HmiMain3D onCCSPushButton: it only marks the
 // controller "alive"), and so is any with counter ff: one ff message goes first while the controller is silent.
 void sendHmiKey(nbt::most::Client& most, uint8_t bit, const char* what);
-void sendNavIfPending(nbt::most::Client& most) {
-    pthread_mutex_lock(&g_backMx);
-    if (!g_navKeyPending) { pthread_mutex_unlock(&g_backMx); return; }
-    g_navKeyPending = false;
-    pthread_mutex_unlock(&g_backMx);
-    sendHmiKey(most, 0x20, "NAV");
-}
 
 // --- a long BACK on the TerminalUI hold state (2026-11-28) ---
 // The hold state is a TerminalUI page in full screen (aa_entry_plugin): iDrive gives it the controller (HmiMain3D
@@ -2248,7 +2231,6 @@ void sendHmiKey(nbt::most::Client& most, uint8_t bit, const char* what) {
     const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
     g_ccsCounter = c2;
     g_ownC20Until = nowMs() + 1000;
-    if (bit == 0x20) g_ownNavUntil = nowMs() + 1500;
     pthread_mutex_unlock(&g_backMx);
     printf("[Knob] %s to iDrive for the HMI plugin (%04X->%04X from the %s, counters %02x %02x%s)\n", what, src, dst, from,
            c1, c2, known ? "" : ", controller silent since boot: ff first");
@@ -2300,13 +2282,6 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         pthread_mutex_lock(&g_backMx);
         g_menuHeld = false;
         pthread_mutex_unlock(&g_backMx);
-    }
-    // our own NAV (sendHmiKey: the way back after the parking assistant): Android Auto to the front, as before
-    if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "NAV") && nowMs() < g_ownNavUntil &&
-        sessionRunning()) {
-        if (FILE* s = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(s);
-        printf("[Knob] NAV: our own (HMI plugin): Android Auto to the front (show request)\n");
-        return;
     }
     // our own hard key (sendHmiKey: MENU after the parking assistant / iDrive's call screen) comes back here too: not
     // the driver's, so no leave (car 2026-12-01: the plugin took it for "the driver chose iDrive" and dropped its show)
@@ -3151,12 +3126,6 @@ int main(int argc, char** argv) {
                 nextCounterAsk = nowMs() + (counterAsks == 1 ? 5000 : 25000);
             }
         }
-        if (!trace && unlink("/fs/ram3/nbt-aa-hmi-nav") == 0) {
-            pthread_mutex_lock(&g_backMx);
-            g_navKeyPending = true;
-            pthread_mutex_unlock(&g_backMx);
-        }
-        if (!trace) sendNavIfPending(most);
         // any other hard key for the HMI plugin (2026-11-28, after the parking assistant): /fs/ram3/nbt-aa-hmi-key holds
         // its sensor bit in hex (01 MENU)
         if (!trace) {

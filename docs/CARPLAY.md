@@ -221,8 +221,8 @@ collect in the car: [CAR_INPUTS.md](CAR_INPUTS.md). In detail:
     iDrive's. The steering wheel's PHONE key without a call shows the iPhone's recent calls in the cluster
     ([CLUSTER-LISTS.md](CLUSTER-LISTS.md); "CALL to CarPlay when BT off" until 2026-12-03). nbt_knob writes `/fs/ram3/nbt-cp-ui`, nbt_carplay sends the iPhone `requestUI` with `mobilephone:` (the
     package file `carplay.tel-url` replaces the URL). iDrive still jumps to its Telephone menu: with CarPlay in front
-    the plugin sends BACK as soon as our page loses the focus (straight back to CarPlay), with CarPlay hidden MENU and
-    then the show request. [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).
+    the plugin sends BACK as soon as our page loses the focus (straight back to CarPlay), with CarPlay hidden the show request
+    (MENU first until 2026-12-04). [CAR_INPUTS.md](CAR_INPUTS.md#tel-key-url).
   - Plugin log: `phone button: ...`, `TEL / phone button: ...`, `call over: ...`, `BACK to iDrive`; whether BACK lands
     where it should: [CAR_INPUTS.md](CAR_INPUTS.md#phone-key-jump).
 - Safety (each rule from a car session in the knowledge base): a client that dies keeps its focus (the radio stays

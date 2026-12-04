@@ -8,9 +8,11 @@
  * application when the parking screen opens (unless that is a macro application itself: 10 parking, 11 side view,
  * 12 night vision), used when it closes. For 1 and 2 (radio, multimedia: the entertainment applications) the return
  * goes to the screen of the current audio source (CHmiBestStateService), for 0 / 14 to state 0x35a, for any other
- * application to that application itself. Our plugin is applicationType "Multimedia", and our source (f6) has no
- * screen of its own in the front HMI: the expected value while it hangs is 2. This tool shows the value as it
- * changes, with the parking state (/fs/ram3/nbt-aa-pdc, the plugin's CDS copy) and whether our picture is hidden.
+ * application to that application itself. As applicationType "Multimedia" (until 2026-12-04) the value was 1 and
+ * the parking screen stayed (our source f6 has no screen of its own in the front HMI); as "OnlineServices" (since then)
+ * it is 7 and iDrive comes back into our app. This tool shows the value as it changes, with the parking state
+ * (/fs/ram3/nbt-aa-pdc, the plugin's CDS copy) and whether our picture is hidden: a diagnostic, kept for the next
+ * time the return goes wrong.
  *
  * It reads only, nothing is written to the HMI. It first checks that the running HmiMain3D is the analysed build
  * (the bytes of the instructions that use the global) and does nothing otherwise.
@@ -205,7 +207,7 @@ int main(int argc, char** argv)
         }
     }
     say("nbt_hmi_peek: HmiMain3D pid %d, the analysed build; watching for %ld s\n", pid, seconds);
-    say("  0x%08x = the application to return to after the parking screen (1 radio, 2 multimedia, 10 parking ...)\n",
+    say("  0x%08x = the application to return to after the parking screen (1 multimedia, 2 radio, 7 ConnectedDrive: ours, ...)\n",
         RETURN_APP);
     t0 = now_ms();
     end = t0 + seconds * 1000;

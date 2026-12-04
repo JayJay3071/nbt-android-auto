@@ -1,4 +1,5 @@
-// libNbtAndroidAuto.so - the "CarPlay / Android Auto" entry under Multimedia (HMI plugin, in the installed package).
+// libNbtAndroidAuto.so - the "CarPlay / Android Auto" entry under ConnectedDrive (HMI plugin, in the installed package;
+// under Multimedia until 2026-12-04, see the parking assistant below).
 //
 // The picture is not drawn by this page: nbt_decoder shows the car's video window in front of the HMI. This plugin
 //   - the menu (page 10, user 2026-11-27; see "the menu" below): "Use CarPlay / Android Auto", "Connect automatically",
@@ -112,7 +113,7 @@ unsigned holdText(unsigned text) {
     for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
     return text;
 }
-// --- the menu (user 2026-11-27): Multimedia -> "CarPlay / Android Auto" always opens page 10:
+// --- the menu (user 2026-11-27): ConnectedDrive -> "CarPlay / Android Auto" always opens page 10:
 //   "Use CarPlay / Use Android Auto" (button 801, model 750: by the phone's kind) -> hold state 13 while a session runs,
 //     else the status page 14 (target model 5); page 14 asks native_service for the phone (kRequest) and goes on to 13
 //     as soon as the session runs
@@ -369,13 +370,17 @@ bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){cdsLog("contr
 //   the parking assistant. Now the picture is hidden at once and nothing is held while it is on.
 // - "was Android Auto on screen": iDrive took the focus from our page ~0.9 s BEFORE PDCStatus became 1, so the hidden flag
 //   alone said no. Our page losing the focus with the picture shown less than 3 s before counts too.
-// - off with its button: iDrive stays on its inactive parking screen (on other pages it returns) and ignores our focus
-//   events there (log: 5 events, none taken; 2026-11-28 also a focus event to iDrive's own Multimedia menu, a
-//   NativeStateID model, and an actionEvent: nothing). Only a key of the controller gets iDrive off it. Until 2026-11-28
-//   nbt_knob sent NAV (iDrive's navigation came up first, user: take that out; BACK does nothing there). Now
-//   (TargetPoll): MENU (/fs/ram3/nbt-aa-hmi-key 01: iDrive's home screen), the hold 900 ms later, once more 1.5 s later.
+// - off with its button: iDrive returns to the application it saved when the parking screen opened (HmiMain3D,
+//   docs/PARKING-RETURN.md). As applicationType "Multimedia" that was application 1, whose return is the screen of the
+//   current audio source; ours (f6) has none, so iDrive stayed on its inactive parking screen, took no focus event of
+//   ours, and only a controller key got it off (until 2026-12-04: MENU from nbt_knob, then the hold; until 2026-11-28
+//   NAV). Since 2026-12-04 the plugin is applicationType "OnlineServices" (application 7, the ConnectedDrive menu, car
+//   2026-12-04: the parking screen saves 7 and iDrive comes back into our app by itself). It opens our page 10 (the
+//   entry's page); the plugin then holds (page 10 -> CarPlay, g_pdcReturnUntil), an ordinary page change in our own
+//   app. Already back on the hold page (its focus before the parking assistant's off): the picture again.
 bool g_pdcFromAa=false;       // the parking assistant came up over the Android Auto picture
-volatile bool g_pdcBack=false; // the parking assistant went off over Android Auto (TargetPoll: MENU, then the hold)
+volatile bool g_pdcBack=false; // the parking assistant went off over Android Auto (TargetPoll: see above)
+long long g_pdcReturnUntil=0;  // until then our page 10 getting the focus is iDrive's return after the parking screen
 bool g_pdcActive=false;       // parking assistant on: never hold, picture hidden
 // The display coming on (user 2026-12-03): with the car unlocked, the NBT starts with its display off; CarPlay /
 // Android Auto connects and is shown, and when the driver presses START, the display comes on, the picture shows for a
@@ -419,7 +424,7 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
             g_pdcFromAa=false;
             g_pdcOffMs=now_ms();
             unlink(kLeave);
-            g_pdcBack=true;                                   // TargetPoll: MENU, then the hold
+            g_pdcBack=true;                                   // TargetPoll: iDrive's own return, then CarPlay
             plog("parking assistant off: back to Android Auto",0);
         }
     }
@@ -558,8 +563,7 @@ const unsigned kTargetModel=5;
 class TargetPoll : public bmw::Runnable {
 public:
     bmw::PluginApp* app; Entry* e; bool active; int target;
-    int pdcStep; long long pdcAtMs;   // after the parking assistant: 1 MENU sent, 2 hold sent (g_pdcBack)
-    TargetPoll():app(0),e(0),active(false),target(kStatusState),pdcStep(0),pdcAtMs(0) {}
+    TargetPoll():app(0),e(0),active(false),target(kStatusState) {}
     void start() { if(!active&&app){active=true;app->post(this,0);} }
     void run();
 };
@@ -569,6 +573,7 @@ public:
     BoxSlot boxSlots[kBoxCount];
     bmw::PluginApp* app;
     bool stopping, polling, statusFocused, running;
+    bool pdcReturn;   // page 10 has the focus as iDrive's return after the parking screen: on to CarPlay (run)
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset)
     unsigned shownText, shownUse, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
@@ -579,7 +584,7 @@ public:
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
     Entry():back(2,"back to the settings page (BACK), there"),
-            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),statusFocused(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
+            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),statusFocused(false),running(false),pdcReturn(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownUse(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false),openPending(false) {
         checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
@@ -670,6 +675,10 @@ public:
         showModels(false);
         long t=now_s();
         if(running&&statusFocused&&!holdFocused()&&t-lastAutoHold>=10){lastAutoHold=t;hold("hold (status page, retry)");}
+        if(pdcReturn&&(menuMask&1)&&!holdFocused()&&now_ms()-lastFocusMs>=300){   // after the parking screen: on to 13
+            pdcReturn=false;g_pdcReturnUntil=0;
+            if(running)showHold("after the parking assistant: iDrive is back in our app (page 10) -> CarPlay");
+        }
         if(openPending&&(menuMask&1)&&!holdFocused()&&now_ms()-lastHoldMs>=1100){   // opened by kEvOpenApp: on to 13
             openPending=false;
             if(running)hold("app opened at boot (page 10) -> hold",false);
@@ -687,6 +696,7 @@ public:
         if(focused)e->opened=true;
         if(focused&&!e->stopping){
             if(bit==1){g_entrySeen=true;unlink(kLeave);if(readStatus(&e->running)==kTxtServiceDown)launchService();}
+            if(bit==1&&now_ms()<g_pdcReturnUntil)e->pdcReturn=true;   // iDrive's return after the parking screen
             e->showModels(true);
             e->startPolling(50);
         }
@@ -952,29 +962,22 @@ void TargetPoll::run() {
     }
     const int want=running?(int)(kHoldState+kHoldCount-1):(int)kStatusState;
     if(want!=target){app->updateModel(kTargetModel,want);target=want;plog("entry target ->",want);}
-    {   // after the parking assistant (see g_pdcFromAa): MENU, the hold; not on screen 1.5 s later: the hold again
+    {   // after the parking assistant (see g_pdcFromAa): iDrive comes back into our app by itself, then CarPlay
         const long long now=now_ms();
         if(g_pdcBack){
             g_pdcBack=false;
-            // test switch (2026-12-04, the parking screen analysis, docs/PARKING-RETURN.md): /fs/ram3/nbt-pdc-observe (RAM,
-            // gone after a reboot) leaves iDrive alone after the parking screen, to see what it does by itself
-            // iDrive already back on our page by itself (its focus came before the parking assistant's off; with the
-            // focus after it, holdFocus shows the picture): the picture again (docs/PARKING-RETURN.md)
+            // already back on the hold page (its focus came before the parking assistant's off; with the focus after it,
+            // holdFocus shows the picture): the picture again
             if(running&&e->holdFocused()){if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);}
-            else if(access("/fs/ram3/nbt-pdc-observe",F_OK)==0)plog("parking assistant off: observe mode, no MENU / hold",0);
             else if(running){
-                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
-                if(fd>=0){write(fd,"01\n",3);close(fd);}
-                plog("parking assistant off: MENU for iDrive (nbt_knob)",0);
-                pdcStep=1;pdcAtMs=now+900;
+                g_pdcReturnUntil=now+6000;
+                if(e->menuMask&1)e->pdcReturn=true;   // page 10 already has the focus
+                plog("parking assistant off: waiting for iDrive to bring our app back (page 10 -> CarPlay)",0);
             }
         }
-        if(pdcStep&&now>=pdcAtMs){
-            if(e->holdFocused()||!running||g_pdcActive){plog("parking assistant off: done, step",pdcStep);pdcStep=0;}
-            else{
-                e->showHold(pdcStep==1?"after MENU -> hold":"after MENU -> hold again",false);
-                pdcStep=pdcStep==1?2:0;pdcAtMs=now+1500;
-            }
+        if(g_pdcReturnUntil&&now>g_pdcReturnUntil){
+            g_pdcReturnUntil=0;
+            if(!e->holdFocused())plog("parking assistant off: iDrive did not bring our app back within 6 s",0);
         }
     }
     {   // iDrive's call screens (see kCall)
@@ -1029,21 +1032,17 @@ void TargetPoll::run() {
             if(running&&!e->holdFocused()&&!g_pdcActive){
                 touch(kHidden);
                 unlink(kLeave);
-                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
-                if(fd>=0){write(fd,"01\n",3);close(fd);}
-                g_callShowAtMs=now+900;
-                plog("phone button: iDrive's page over CarPlay -> MENU to iDrive",0);
+                touch(kShowRequest);   // no MENU first any more (2026-12-04, OnlineServices: see the parking assistant)
+                plog("phone button: iDrive's page over CarPlay -> show request",0);
             }
             else plog("phone button: our page still focused, nothing to do",0);
         }
         if(g_phoneJumpVerifyAtMs&&now>=g_phoneJumpVerifyAtMs){
             g_phoneJumpVerifyAtMs=0;
             if(e->holdFocused())plog("phone button: CarPlay back after BACK",0);
-            else if(running&&!g_pdcActive){   // BACK did not land on CarPlay: as before, MENU and the show request
-                int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
-                if(fd>=0){write(fd,"01\n",3);close(fd);}
-                g_callShowAtMs=now+900;
-                plog("phone button: CarPlay not back after BACK -> MENU, then CarPlay",0);
+            else if(running&&!g_pdcActive){   // BACK did not land on CarPlay: the show request (no MENU first since 2026-12-04)
+                touch(kShowRequest);
+                plog("phone button: CarPlay not back after BACK -> show request",0);
             }
         }
         callScreenStep(e,now,running);

@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- "CarPlay / Android Auto" under Multimedia (menu: user 2026-11-27, see aa_entry_plugin.cpp). Every id in this file
+<!-- "CarPlay / Android Auto" under ConnectedDrive: applicationType "OnlineServices" (application 7 in HmiMain3D's
+     hmigen_generationrules.pbg, the menu of BMW's online apps; user 2026-12-04). Under Multimedia (application 1) until
+     then: there, after the parking screen, iDrive returned to the screen of the current audio source, which ours does
+     not have, and stayed on the parking screen (docs/PARKING-RETURN.md). Every id in this file
      is unique across actions, models, components, states and events (car 2026-11-12: a model with an action's id broke
      that action). Checkboxes are raActions with an raBoolModel, as in the NBT-AAD reference's NbtAad.xml; the plugin
      handles the action and sets the model. The picture: hold state 13 (nothing selectable), reached with the "Use ..."
      button (target model 5: 13 while a session runs, else the status page 14) or the plugin's focus events. -->
 <pluginApps>
-  <pluginApp applicationType="Multimedia" applicationWeight="200" text="CarPlay / Android Auto">
+  <pluginApp applicationType="OnlineServices" applicationWeight="200" text="CarPlay / Android Auto">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="10"/>

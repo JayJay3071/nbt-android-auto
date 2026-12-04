@@ -29,7 +29,7 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
 | **Night mode** | Android Auto: maps go dark with the headlights on |
 | **Trip computer widget** | A small box over the picture with trip and car data; long NAV switches pages or hides it |
 | **Parking assistant** | The phone's screen steps aside for park distance control and comes back when it closes |
-| **iDrive page** | *Multimedia → CarPlay / Android Auto*: status, start at boot, picture and decoder settings, widget size, **Restart service**, **Restart system** |
+| **iDrive page** | *ConnectedDrive → CarPlay / Android Auto*: status, start at boot, picture and decoder settings, widget size, **Restart service**, **Restart system** |
 | **Wireless CarPlay** | Through a small Linux board on the USB port (Radxa ZERO 3W) that brings the Bluetooth and Wi-Fi; picture, sound, controller and microphone as over USB ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) |
 | **Wireless Android Auto** | With a wired-to-wireless adapter on the USB port (tested: E-Boda AA30) ([docs/WIRELESS.md](docs/WIRELESS.md)) |
 | **Recovers by itself** | Unplug and replug, ignition off and on, service restarts: the session comes back without a reboot |
@@ -59,7 +59,7 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
 1. Get the installer from [Releases](../../releases) (Windows .exe, macOS app or the Python version).
 2. Connect the ENET cable, ignition on, enter the IP address and root password, click **Install / Update**.
 3. Restart iDrive.
-4. Plug in the phone and open **Multimedia → CarPlay / Android Auto**.
+4. Plug in the phone and open **ConnectedDrive → CarPlay / Android Auto**.
 
 The installer writes only its own two folders, checks every file it copies, never stores the password and can remove
 everything again ([installer/README.md](installer/README.md)).

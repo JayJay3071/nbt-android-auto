@@ -1,10 +1,10 @@
-# The parking screen over CarPlay / Android Auto: why iDrive does not leave it
+# The parking screen over CarPlay / Android Auto: why iDrive did not leave it
 
-When the parking screen (PDC / park assist) comes up over our page and is switched off with its button, iDrive
-stays on its inactive parking screen instead of returning. Over iDrive's own pages it returns to the page before.
-On that inactive screen iDrive takes no focus event of ours; only a controller key gets it off (the plugin's
-workaround: MENU, then our page again). This is what HmiMain3D does (analysed 2026-12-04, x86 build in the car,
-addresses of that build).
+Until 2026-12-04, when the parking screen (PDC / park assist) came up over our page and was switched off with its
+button, iDrive stayed on its inactive parking screen instead of returning. Over iDrive's own pages it returned to the
+page before. On that inactive screen iDrive took no focus event of ours; only a controller key got it off (the
+plugin's workaround until then: MENU, then our page again). This is what HmiMain3D does (analysed 2026-12-04, x86
+build in the car, addresses of that build), and how it was resolved.
 
 ## What happens
 
@@ -16,17 +16,17 @@ addresses of that build).
    application itself, goes into a global (0x98bf47c).
 3. **Closing it returns there**, but not the same way for every application:
    - 0 or 14: state 0x35a;
-   - **1 and 2 (radio, multimedia: the entertainment applications)**: the return is aligned with the current
-     audio source (radio source: 1, media source: 2), then `CHmiBestStateService` is asked for the screen that
-     belongs to that source. With one, the application is activated there. Without one ("No BestStateProvider for
-     [EAudioSource] %d registered", `lib/hmientertainment/CHmiBestStateService.cpp`), the entertainment selection
-     (state 0xe6a / 0xe6b) is meant to come instead;
+   - **1 and 2 (multimedia, radio: the entertainment applications)**: the return is aligned with the current
+     audio source, then `CHmiBestStateService` is asked for the screen that belongs to that source. With one, the
+     application is activated there. Without one ("No BestStateProvider for [EAudioSource] %d registered",
+     `lib/hmientertainment/CHmiBestStateService.cpp`), the entertainment selection (state 0xe6a / 0xe6b) is meant to
+     come instead;
    - any other application: that application is activated again, on its last page.
-4. **Our plugin is `applicationType="Multimedia"`** (`src/idrive/NbtAndroidAuto.xml`), so while our page is up,
-   iDrive counts the multimedia application as active, and the return after the parking screen is the screen of the
-   **current audio source**. Ours is **f6** (Android Auto / CarPlay sound into io-amp `input_stereo_1`, since
-   2026-11-18), a source without a screen of its own in the front HMI (as far as known a rear-seat source). There is
-   nothing to return to: the parking screen stays.
+4. **Our plugin was `applicationType="Multimedia"`** (`src/idrive/NbtAndroidAuto.xml`), so while our page was up,
+   iDrive counted the multimedia application as active, and the return after the parking screen was the screen of
+   the **current audio source**. Ours is **f6** (Android Auto / CarPlay sound into io-amp `input_stereo_1`, since
+   2026-11-18), a source without a screen of its own in the front HMI (as far as known a rear-seat source). There was
+   nothing to return to: the parking screen stayed.
 
 The project's history agrees: on 2026-11-17, with AUX (`bb`) as our source, iDrive "returned to its last screen"
 after the parking screen; from 2026-11-18 on (f6) it stayed on its inactive parking screen.
@@ -34,25 +34,43 @@ after the parking screen; from 2026-11-18 on (f6) it stayed on its inactive park
 Screens of audio sources are registered by `CBestStateProviderAbstract` subclasses: `CMultimediaActivityBTAS`
 (Bluetooth audio), `CMultimediaActivityWLAN`, `CMultimediaA4AService` (BMW's phone apps' audio over its own
 protocol, with the remote app's page as the player), `CMultimediaOEService`, `CMultimediaDriveHUService`. A
-plugin cannot register one. BMW's own TerminalUI app (`CTerminalUIApp`, plugin type `applicationType="TerminalUI"`)
-gets its sound through the TerminalUI service's audio channel, a source iDrive knows; our sound bypasses that.
+plugin cannot register one.
 
-## The way out this points to
+## Application types
 
-For an application other than radio / multimedia, iDrive activates the saved application again, on its last page.
-So the plugin should not be a multimedia application: another `applicationType` ("TerminalUI" as BMW's own, or
-"Custom" with a menu position as NBT-AAD and BMW's ActiveSeating). To be confirmed in the car: the saved value while
-the parking screen is up (2 expected now), and which application our page is with another type.
+The type names are not in HmiMain3D's code; they come from its generation rules (`hmigen_generationrules.pbg` on the
+car: field 6 the `applicationType`, field 3 the application). This NBT knows no "Custom" type and none of the
+placement attributes NBT-AAD uses with it (`insertStateID`, `insertAfterFocusID`, `entryButtonFocusID` are NBT EVO's).
 
-Not "Custom": this NBT's HMI knows none of the placement attributes NBT-AAD uses with it (`insertStateID`,
-`insertAfterFocusID`, `entryButtonFocusID` are NBT EVO's), and the type names are not in HmiMain3D at all (they come
-from the HMI's data on the car), so which names are valid is only known from BMW's own plugins there.
+| applicationType | Application | Entry |
+|---|---|---|
+| Multimedia | 1 | Multimedia menu |
+| Radio | 2 | |
+| Phone | 3 | |
+| Navigation | 4 | |
+| Addressbook | 6 | |
+| OnlineServices, OnlineServicesBON, TerminalUI | 7 | ConnectedDrive menu (OnlineServices; TerminalUI: no entry) |
+| VehicleInformation | 8 | |
+| Settings, ServiceMenu, DebugApplication, Settings__SpecialVehicle | 9 | |
+| CarSharing | 16 | |
+
+## Car results (2026-12-04, `nbt_hmi_peek`)
+
+- **Multimedia**: the parking screen saves 1; after it iDrive stays on the inactive parking screen.
+- **TerminalUI**: saves 7; after it iDrive comes back into our app (page 10), but the entry is not shown anywhere.
+- **OnlineServices**: the entry is in the ConnectedDrive menu, and the return works as with TerminalUI.
+
+## The resolution
+
+Since 2026-12-04 the plugin is `applicationType="OnlineServices"`: the entry is under **ConnectedDrive**, and after
+the parking screen iDrive activates our app again by itself. It opens page 10 (the entry's page, the menu), not the
+hold page; the plugin then holds (page 10 -> CarPlay / Android Auto), an ordinary page change in our own app, when
+the picture was on screen before the parking screen (page 10 getting the focus within 6 s of the off). When iDrive
+gives the hold page the focus back by itself, the plugin shows the picture again at the off. The MENU workaround is
+gone, and so is the phone button's MENU before the show request (the show request alone, as from anywhere in our app).
 
 ## Checking it in the car
 
 `nbt_hmi_peek` (in the package) reads the saved application from the running HmiMain3D through `/proc/<pid>/as`,
-read only, after checking that the HMI is the analysed build. `/fs/ram3/nbt-pdc-observe` (RAM, gone after a
-reboot) makes the plugin leave iDrive alone after the parking screen (no MENU / show). `plugin-type.sh TYPE` (in the
-package) sets the installed description's `applicationType` (after a reboot), `plugin-type.sh restore` puts the
-installed one back. When iDrive gives our page the focus back by itself before the parking assistant's off, the
-plugin shows the picture again at the off (with the focus after it, as always).
+read only, after checking that the HMI is the analysed build: 7 is expected while the parking screen is up. The
+plugin's log: `parking assistant off: ...` and `after the parking assistant: ...` lines.
