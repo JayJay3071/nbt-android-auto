@@ -4,6 +4,11 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **HUD distance always there and rounded.** While a turn arrow is up the distance no longer goes blank for a few
+  seconds: when the phone sends no distance, the last one for that step stays. Yards (and m / ft) are rounded like the
+  phone shows them: 54 yd -> 50, 276 yd -> 300 (steps of 10 / 50 / 100). A number too long for the 5-character field
+  ("1100yd") now shows without the unit instead of an empty field.
+
 - **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
   unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
   not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.
