@@ -1,0 +1,6721 @@
+{
+  "files": {
+    "plugin/NbtAndroidAuto.manifest": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "6b5932b8eaf1786bf0de7e60d5e132584a666e78d202ed13b87d9decf06a1263",
+      "size": 718,
+      "target": "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.manifest"
+    },
+    "plugin/NbtAndroidAuto.xml": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "9166e551a7b48af70e816e28623a207c97f2d1252ac99ecefdaed8964bb791fa",
+      "size": 23822,
+      "target": "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto.xml"
+    },
+    "plugin/NbtAndroidAuto_ALL_Images.zip": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "size": 22,
+      "target": "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto_ALL_Images.zip"
+    },
+    "plugin/NbtAndroidAuto_ALL_Texts.zip": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "7b978719808f42bc55eec89495342eb97e9d224b033928ca6ce3d531ec1ef256",
+      "size": 4189,
+      "target": "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/NbtAndroidAuto_ALL_Texts.zip"
+    },
+    "plugin/libNbtAndroidAuto.so": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          23,
+          1879048186
+        ],
+        "e_type": "DYN",
+        "exports": [
+          {
+            "bind": "WEAK",
+            "name": "_ZN3bmw8RunnableD0Ev",
+            "size": 46,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZN3bmw8RunnableD1Ev",
+            "size": 30,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVN3bmw8RunnableE",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3",
+            "size": 378,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pluginAppInfo",
+            "size": 20,
+            "type": "OBJECT"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw11BasicStringIcEC1EPKc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw11BasicStringIcED1Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw6TextIDC1Ej"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginApp10addHandlerEjjRKNS_8DelegateIbRKNS_6ParcelEvvvEE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginApp11updateModelEjRKNS_6TextIDE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginApp12triggerEventEj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginApp4postEPNS_8RunnableEj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginAppC1ERNS_11IDispatcherENS_11BasicStringIcEERKNS_6BundleES7_"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZN3bmw9PluginAppD1Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNK3bmw6Parcel8readBoolERb"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Znwj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_atexit"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_pure_virtual"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "environ"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setdetachstate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigemptyset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigfillset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "spawn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": null,
+        "machine": 3,
+        "needed": [
+          "libAppFramework.A.so",
+          "libCoreFramework.A.so",
+          "libcpp-ne.so.4",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": {
+          "bind": "GLOBAL",
+          "name": "pluginAppInfo",
+          "size": 20,
+          "type": "OBJECT"
+        },
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-plugin",
+      "mode": "755",
+      "sha256": "bb1e08967044de0e5ff4a3b78d930331fc15b8c1d45bb329803cf72102339daf",
+      "size": 25497,
+      "target": "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/libNbtAndroidAuto.so"
+    },
+    "rt/PERMISSION-valinet-binary-releases.txt": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "80e2c3a6128392362739733db13074e7d98c3c3ec025aae36c8bbb121b41b9ea",
+      "size": 1540,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/PERMISSION-valinet-binary-releases.txt"
+    },
+    "rt/accessory_window": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 1326,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "alarm"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_block"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_handler"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_timeout"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "geteuid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getppid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_func_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "kill"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "mkdir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pathmgr_symlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pathmgr_unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "puts"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rmdir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "select"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "waitpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "0e87bf91d367f15cec86bc6977ceb46693259f985816bb4ddbedb4bc61e3c322",
+      "size": 13558,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/accessory_window"
+    },
+    "rt/boot.sh": {
+      "kind": "data",
+      "mode": "700",
+      "sha256": "92fb6c4b642e12aa3808490fb811098518064dc8bfd4d4ae74d7c7a605188a9d",
+      "size": 13310,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh"
+    },
+    "rt/ca.pem": {
+      "kind": "pem",
+      "mode": "600",
+      "sha256": "69550db8421dcd8c71d100fa4deabf8cc9effc0633f2b51e0101e8593a4a0cb5",
+      "size": 1285,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/ca.pem"
+    },
+    "rt/cert.pem": {
+      "kind": "pem",
+      "mode": "600",
+      "sha256": "9c5a28e2c9bf29572f398f717c1f9731b515886de26b448b5ebf3fb063d21f2d",
+      "size": 1188,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/cert.pem"
+    },
+    "rt/decode_runner": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 1752,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "execl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "kill"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setpgid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setrlimit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "waitpid"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "04d74e0aca5236c4601d401aecdc79e57e05b6c38bd87b2f215ae05c3c34190a",
+      "size": 8325,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/decode_runner"
+    },
+    "rt/fifo_http": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23,
+          1879048176,
+          1879048190,
+          1879048191
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 2342,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "accept"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "bind"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "listen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "recv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "select"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "send"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setsockopt"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "socket"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vfprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libsocket.so.3",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "177e37319e5cadbc88b7a1308f7788e1c7a084a1777c1440102736d4d3f04f18",
+      "size": 13795,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/fifo_http"
+    },
+    "rt/iap.sh": {
+      "kind": "data",
+      "mode": "700",
+      "sha256": "3dc3e26a608872af77e039912bd78c7673a375a5cdf52e8181c8ed1d7b054d11",
+      "size": 3565,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/iap.sh"
+    },
+    "rt/key.pem": {
+      "kind": "pem",
+      "mode": "600",
+      "sha256": "6c3c85ee783f9ca1a0c792147927e1f211d04c9916324d21b5bf9919ca8ab681",
+      "size": 1704,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/key.pem"
+    },
+    "rt/mfl.map": {
+      "kind": "data",
+      "mode": "644",
+      "sha256": "8757462a123f2e24b5395c61a0be9027c75a482e52342cf2a3ab7e120fee00a8",
+      "size": 848,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/mfl.map"
+    },
+    "rt/native_service": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3",
+            "size": 378,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 11868,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "chdir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "chmod"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "confstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dup2"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "execv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fdopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwide"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "geteuid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "kill"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "mkfifo"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pathfind_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_atfork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_once"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rename"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setpgid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "spawn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcspn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "system"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unsetenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "waitpid"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "91f58fbb33d1abf832093c81ebc94da3ce31852d8b2d274df7d24ade770a7323",
+      "size": 35732,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/native_service"
+    },
+    "rt/nbt_aa_ipod": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 2683,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "GLOBAL",
+            "name": "MsgDeliverEvent"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgReply"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_block"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_handler"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_unblock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "freopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_close_ocb_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_devctl_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_func_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_ocb_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_read_verify"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigaction"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "system"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_start"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vfprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "d1e5c13ede5e03f5ba4e8d7c6ff8f51ff912c771f921f8fd6dcad7083d0512a9",
+      "size": 30108,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_aa_ipod"
+    },
+    "rt/nbt_aa_wms": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 2342,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "GLOBAL",
+            "name": "MsgInfo"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgReply"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Sin"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_nanosleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "devctl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_block"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_handler"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_unblock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "floor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "freopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_devctl_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_func_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_open_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_read_verify"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_broadcast"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_timedwait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigaction"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_start"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vfprintf"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libm.so.2",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "fc12aa5f8096831e05bb361302c0b7c8f5fecdbab95f2fcab303223f4fffeb2e",
+      "size": 21683,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_aa_wms"
+    },
+    "rt/nbt_carplay": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Ctype",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Files",
+            "size": 64,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3",
+            "size": 378,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__udivdi3",
+            "size": 314,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__umoddi3",
+            "size": 299,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 2019,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "abort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "chmod"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "closedir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "confstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlsym"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fdopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ferror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputs"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fseek"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ftell"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwide"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "kill"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "mkdir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "nanosleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "opendir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pathfind_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_atfork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setdetachstate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setstacksize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_broadcast"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_timedwait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_wait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_getschedparam"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_getspecific"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_join"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_key_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutexattr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutexattr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutexattr_settype"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_once"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_self"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_setschedparam"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_setspecific"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "putchar"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "puts"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rand"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "readdir64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "realloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "remove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rename"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "spawn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcspn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncasecmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtok_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtoul"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_abort_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_alloc_urb"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_close_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_configuration_descriptor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_connect"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_disconnect"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_free_urb"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_interface_descriptor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_io"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_open_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_parse_descriptors"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_select_config"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_select_interface"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_setup_bulk"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_setup_interrupt"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_setup_vendor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_string"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_urb_status"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vsnprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "waitpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libusbdi.so.2",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "eabcd661856ae53f82835c5fba0429ea2489f441a68fe7070f7200a1b94836db",
+      "size": 1144579,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_carplay"
+    },
+    "rt/nbt_cluster": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Ctype",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNKSt11logic_error4whatEv",
+            "size": 22,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_GrowEjb",
+            "size": 426,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_TidyEbj",
+            "size": 95,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5eraseEjj",
+            "size": 141,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs6assignEPKc",
+            "size": 237,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs6assignERKSsjj",
+            "size": 347,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSsC1EPKc",
+            "size": 259,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSsD1Ev",
+            "size": 51,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD0Ev",
+            "size": 73,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD0Ev",
+            "size": 84,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt11logic_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt12length_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt9exception",
+            "size": 8,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt11logic_error",
+            "size": 16,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt12length_error",
+            "size": 17,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVN10__cxxabiv120__si_class_type_infoE",
+            "size": 44,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt11logic_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt12length_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 14303,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Sin"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Unwind_Resume"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XlenEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XranEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNSt9exceptionD2Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Znwj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_allocate_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_begin_catch"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_end_catch"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_free_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_rethrow"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_throw"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__gxx_personality_v0"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "abs"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atof"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoll"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ceil"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlsym"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fabs"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "floor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setdetachstate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sqrt"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtoul"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libm.so.2",
+          "libcpp.so.4",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "6f30998e82f2e79affd9a5c0fdebef491a39924832bc278a91c46d181ce5416a",
+      "size": 103917,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_cluster"
+    },
+    "rt/nbt_decoder": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "environ",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 1314,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Dclass"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Log"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Sin"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__assert"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "abort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "acos"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "asin"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atan"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atan2"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "bsearch"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ceil"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "cos"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "cosh"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlsym"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fabs"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fdopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "floor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputs"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getppid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gettimeofday"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "hypot"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "isatty"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "localtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "log"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "mktime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "nanosleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pow"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_broadcast"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_timedwait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_wait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_join"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "qsort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "realloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "select"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigemptyset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sin"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sinh"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "spawn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcspn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strftime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strrchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strspn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtod"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtoll"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtoul"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sysconf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "tan"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "tanh"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "trunc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vsnprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libm.so.2",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "d83630bb1ce3abdfe5ddc6224038ee8437fe87319e629d6a4e77272d0407b4e6",
+      "size": 2838485,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_decoder"
+    },
+    "rt/nbt_hwvideo": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNKSt11logic_error4whatEv",
+            "size": 22,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_TidyEbj",
+            "size": 95,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5eraseEjj",
+            "size": 141,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD0Ev",
+            "size": 73,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD0Ev",
+            "size": 84,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt11logic_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt12length_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt9exception",
+            "size": 8,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt11logic_error",
+            "size": 16,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt12length_error",
+            "size": 17,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVN10__cxxabiv120__si_class_type_infoE",
+            "size": 44,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt11logic_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt12length_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 4967,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Unwind_Resume"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XlenEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XranEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNSt9exceptionD2Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Znwj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_allocate_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_begin_catch"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_end_catch"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_free_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_abort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_acquire"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_release"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_rethrow"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_throw"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__gxx_personality_v0"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlsym"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setdetachstate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libcpp.so.4",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "d576e7ecf5e617454baf4fb503adbb7c6285e964a1e93c0e47a3fa7bf9011e80",
+      "size": 53258,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_hwvideo"
+    },
+    "rt/nbt_ipod_tap": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 2930,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "GLOBAL",
+            "name": "ChannelCreate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ConnectAttach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgDeliverEvent"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgReceivePulse"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgReply"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "MsgSend"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "closedir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "devctl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_block"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_context_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_handler"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dispatch_unblock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "freopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fstat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_close_ocb_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_devctl_default"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_func_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "iofunc_ocb_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ionotify"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "lseek"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "opendir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "readdir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "resmgr_msgread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sigaction"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strrchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "thread_pool_start"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vfprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "eb2434730ef952ca9560b6493f4dfcd37fa328bf37889149347d1a5253f73d65",
+      "size": 28936,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_ipod_tap"
+    },
+    "rt/nbt_knob": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNKSt11logic_error4whatEv",
+            "size": 22,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_TidyEbj",
+            "size": 95,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5eraseEjj",
+            "size": 141,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD0Ev",
+            "size": 73,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD0Ev",
+            "size": 84,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt11logic_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt12length_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt9exception",
+            "size": 8,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt11logic_error",
+            "size": 16,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt12length_error",
+            "size": 17,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVN10__cxxabiv120__si_class_type_infoE",
+            "size": 44,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt11logic_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt12length_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 5577,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Unwind_Resume"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XlenEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XranEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNSt9exceptionD2Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPvS_"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Znwj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_allocate_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_begin_catch"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_end_catch"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_free_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_abort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_acquire"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_release"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_rethrow"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_throw"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__gxx_personality_v0"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "dlsym"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_attr_setdetachstate"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtoul"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "system"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libcpp.so.4",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "8890138837dfbe5ccfd19d31819824560e886b84950d4bbe107caac160593eb0",
+      "size": 68751,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_knob"
+    },
+    "rt/nbt_reset": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23,
+          1879048176,
+          1879048190,
+          1879048191
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 1214,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "connect"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fflush"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getsockopt"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "inet_addr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "inet_ntoa"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "perror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "puts"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "recvfrom"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "select"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sendto"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setsockopt"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "socket"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strerror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libsocket.so.3",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "850cc6f455eb202b1ae750a16f366e4cf2876e791c9bf8d4d22af865cd52aeb4",
+      "size": 9697,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/nbt_reset"
+    },
+    "rt/oneplus_native": {
+      "elf": {
+        "class": 1,
+        "comment": [
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2",
+          "GCC: (GNU) 4.4.2"
+        ],
+        "data": 1,
+        "dyn_tags": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          10,
+          11,
+          12,
+          13,
+          17,
+          18,
+          19,
+          20,
+          21,
+          23,
+          1879048176,
+          1879048190,
+          1879048191
+        ],
+        "e_type": "EXEC",
+        "exports": [
+          {
+            "bind": "GLOBAL",
+            "name": "_Files",
+            "size": 64,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Multi_threaded",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stderr",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Stdout",
+            "size": 80,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNKSt11logic_error4whatEv",
+            "size": 22,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_GrowEjb",
+            "size": 426,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5_TidyEbj",
+            "size": 95,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs5eraseEjj",
+            "size": 141,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs6assignEPKc",
+            "size": 237,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSs6assignERKSsjj",
+            "size": 347,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSsC1EPKc",
+            "size": 211,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSsD1Ev",
+            "size": 51,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD0Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt11logic_errorD1Ev",
+            "size": 57,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD0Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12length_errorD1Ev",
+            "size": 57,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12out_of_rangeD0Ev",
+            "size": 84,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZNSt12out_of_rangeD1Ev",
+            "size": 65,
+            "type": "FUNC"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt11logic_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt12length_error",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt12out_of_range",
+            "size": 12,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTISt9exception",
+            "size": 8,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt11logic_error",
+            "size": 16,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt12length_error",
+            "size": 17,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTSSt12out_of_range",
+            "size": 17,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVN10__cxxabiv120__si_class_type_infoE",
+            "size": 44,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt11logic_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt12length_error",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "WEAK",
+            "name": "_ZTVSt12out_of_range",
+            "size": 20,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__bss_start",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__udivdi3",
+            "size": 314,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_btext",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_edata",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_end",
+            "size": 0,
+            "type": "NOTYPE"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init",
+            "size": 0,
+            "type": "FUNC"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "errno",
+            "size": 4,
+            "type": "OBJECT"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "main",
+            "size": 3358,
+            "type": "FUNC"
+          }
+        ],
+        "has_text": true,
+        "imports": [
+          {
+            "bind": "WEAK",
+            "name": "_Jv_RegisterClasses"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Unwind_Resume"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XlenEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNKSt12_String_base5_XranEv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZNSt9exceptionD2Ev"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_ZdlPvS_"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_Znwj"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_allocate_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_begin_catch"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_end_catch"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__cxa_finalize"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_free_exception"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_abort"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_acquire"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_guard_release"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_rethrow"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__cxa_throw"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__deregister_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__divdi3"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__get_errno_ptr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "__gxx_personality_v0"
+          },
+          {
+            "bind": "WEAK",
+            "name": "__register_frame_info"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_fini_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_init_libc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "_preinit_array"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "access"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "alarm"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atexit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "atoi"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "calloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "clock_gettime"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "close"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "closedir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "confstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "exit"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fclose"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fcntl"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fdopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ferror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgetc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fgets"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fopen64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fputc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fread"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fseek"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fstat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "ftell"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwide"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "fwrite"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "geteuid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "getpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gettimeofday"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "gmtime_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "lstat"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "malloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memcpy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memmove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "memset"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "open"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "opendir"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pathfind_r"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "perror"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "printf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_atfork"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_timedwait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_cond_wait"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_create"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_join"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_destroy"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_init"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_lock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_mutex_unlock"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "pthread_once"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "putchar"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "puts"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "raise"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rand"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "read"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "readdir64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "readlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "recv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "remove"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "rename"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "select"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "send"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setenv"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "setvbuf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "shutdown"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "signal"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "snprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "socketpair"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "spawn"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "sscanf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "stat64"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strchr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strcmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strlen"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strncmp"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strstr"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "strtol"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "time"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "unlink"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_abort_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_alloc"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_alloc_urb"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_attach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_close_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_connect"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_detach"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_disconnect"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_free"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_free_urb"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_interface_descriptor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_io"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_open_pipe"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_parse_descriptors"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_setup_bulk"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_setup_vendor"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usbd_urb_status"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "usleep"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "vsnprintf"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "waitpid"
+          },
+          {
+            "bind": "GLOBAL",
+            "name": "write"
+          }
+        ],
+        "interp": "/usr/lib/ldqnx.so.2",
+        "machine": 3,
+        "needed": [
+          "libsocket.so.3",
+          "libm.so.2",
+          "libusbdi.so.2",
+          "libcpp.so.4",
+          "libc.so.3"
+        ],
+        "osabi": 0,
+        "plugin_app_info": null,
+        "rpath": null,
+        "runpath": null,
+        "soname": null
+      },
+      "kind": "elf-program",
+      "mode": "700",
+      "sha256": "68328653d2a18709b31fa279f3aaa475027aa84b135d01efc870304df9979108",
+      "size": 991909,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/oneplus_native"
+    },
+    "rt/restart.sh": {
+      "kind": "data",
+      "mode": "700",
+      "sha256": "8362fbf073d3a8db79b7211f5ce023c750170adea4ec69051fe27ebfd14196d6",
+      "size": 2166,
+      "target": "/var/opt/hmi/data/rw/NbtAndroidAutoRT/restart.sh"
+    }
+  },
+  "kind": "release-baseline",
+  "release": {
+    "commit": "6c06f9e320107a43d0cafb19fa23b89ce36d6959",
+    "manifest_sha256": "4b7d48cb39b60baee2fe9cd2855f80c2873508e8a09bc74cfc68f15d7566cad7",
+    "manifest_size": 6926,
+    "sha256sums_sha256": "f8cde8a4e29df34b0b01dafbb6dd22cfec5bd49813e38ac6d21fc728e97f9f48",
+    "tag": "v2026.11.28",
+    "zip_name": "NBT-AndroidAuto-Python-2026.11.28.zip",
+    "zip_sha256": "a44a39c486a8a833d8889adbc2ea5556b29883738198966b5c6b8e425e594f6f",
+    "zip_size": 1927007
+  },
+  "schema": 1,
+  "version": "2026.11.28"
+}

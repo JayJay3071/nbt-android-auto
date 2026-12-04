@@ -1,0 +1,105 @@
+{
+  "allowed_changed": [
+    "plugin/libNbtAndroidAuto.so",
+    "rt/nbt_knob",
+    "rt/nbt_cluster"
+  ],
+  "acknowledged_warnings": [],
+  "allowed_new_files": [],
+  "authorized_hmi_sha256": {
+    "libAppFramework.A.so": [],
+    "libCoreFramework.A.so": []
+  },
+  "baseline_version": "2026.11.28",
+  "compiler_comment_policy": {
+    "compile-check": "warn",
+    "production": "fail"
+  },
+  "expected_comment": [
+    "GCC: (GNU) 4.4.2"
+  ],
+  "extra_needed": {},
+  "name": "experimental-3file",
+  "notes": [
+    "Decisions D1-D9 are defined in docs/OFFLINE-PAYLOAD-VALIDATOR.md.",
+    "authorized_hmi_sha256 is EMPTY on purpose: the real HMI library hashes are UNKNOWN. Production acceptance fails (V23) until authorized HMI library hashes are recorded.",
+    "stub_sha256: locally built placeholder stubs; SHA-256 of each file only, no contents."
+  ],
+  "plugin_app_info": {
+    "bind": "GLOBAL",
+    "name": "pluginAppInfo",
+    "size": 20,
+    "type": "OBJECT"
+  },
+  "require_changed": [
+    "plugin/libNbtAndroidAuto.so",
+    "rt/nbt_knob",
+    "rt/nbt_cluster"
+  ],
+  "schema": 1,
+  "size_ratio": {
+    "max": 2.0,
+    "min": 0.5
+  },
+  "stub_name_denylist": [
+    "^libAppFramework",
+    "^libCoreFramework",
+    "^libsys_dsi_colibry",
+    "^libwal_nvidia",
+    "^libKD",
+    "^libnmsdk",
+    "^libNmeVideoDevice",
+    "^libc\\.so",
+    "^libcpp",
+    "^libstdc\\+\\+",
+    "^ld-linux",
+    "^libm\\.so",
+    "^libsocket\\.so",
+    "^libusbdi\\.so"
+  ],
+  "stub_sha256": [
+    {
+      "name": "libc.so.3",
+      "origin": "locally built placeholder link stub (hash only, no contents)",
+      "sha256": "eadca849f8ca98952f178e41737752e006d1e35d33f4277bb30d7d67aed18de5"
+    },
+    {
+      "name": "libm.so.2",
+      "origin": "locally built placeholder link stub (hash only, no contents)",
+      "sha256": "5dc9d5fa336fb51ae65adb725c3445f84661d329ade003554a06328b9286cdf6"
+    },
+    {
+      "name": "libsocket.so.3",
+      "origin": "locally built placeholder link stub (hash only, no contents)",
+      "sha256": "a555cd9129eca0d022b66110f0041658e4a06bee0c5fe47661c36204afeaeb61"
+    },
+    {
+      "name": "libusbdi.so.2",
+      "origin": "locally built placeholder link stub (hash only, no contents)",
+      "sha256": "590bebd1936c294c9fc4bad090db573576e3cd25b4cbd88b614a2dac51bd9f7a"
+    },
+    {
+      "name": "libctl_linux.so",
+      "origin": "locally built host-side Linux control library, not QNX (hash only, not a release file)",
+      "sha256": "d6834566f0b1dc5e5098ff7c832db8235e52e219eb8026deb9fe5ba17d828122"
+    },
+    {
+      "name": "libNbtAndroidAuto.so",
+      "origin": "locally built open-toolchain plugin link output, not production (hash only, not a release file)",
+      "sha256": "170c5f7c5da756fe446453afe2621622becb77c6ed0e4711f3fce236671e4d78"
+    },
+    {
+      "name": "libNbtAndroidAuto_base.so",
+      "origin": "locally built open-toolchain plugin link output, unpatched control variant (hash only, not a release file)",
+      "sha256": "f6e4ff9aa53f5d2f0967ed5ea17fcc5e51a2dce161376c0ee5d6c085c0c78433"
+    },
+    {
+      "name": "libNbtAndroidAuto.so",
+      "origin": "locally built open-toolchain plugin link output, patched variant (hash only, not a release file)",
+      "sha256": "d39548ff65534b36214d82ef0d397a2156c1fb8b8a5016f37b145ef4904548e5"
+    }
+  ],
+  "version_must_differ_from_baseline": true,
+  "version_pattern": "^2026\\.11\\.28-sleep\\.[0-9a-f]{7}$",
+  "warnings_fail_production": true
+}
