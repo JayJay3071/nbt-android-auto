@@ -66,6 +66,16 @@ telephone). nbt_knob keeps the last list 204C sent (iDrive asks for it, e.g. in 
 off, saves the phone's bits with the address in `bt-audio-restore` (`aa:bb:cc:dd:ee:ff 07`). No list, not in it, or
 bits that make no sense: `NBT_BT_SEL_ON`, as before. Each list and what was taken from it are logged (`[BT]`).
 
+Since 2026-12-04 the selection given back is the driver's own instead (user: after the CarPlay-only mode and a switch to
+"Maintain Bluetooth", the car no longer connected to the iPhone at a start, also after connecting it by hand; the list
+then said 01). Our changes reach iDrive's own settings, which iDrive saves when it goes to sleep, usually during a
+CarPlay session; our "Reboot" (a hard reset) saves nothing changed since the last sleep. `NbtAndroidAutoRT/bt-user`
+keeps the selection the driver chose in iDrive's device menu (the HMI's own C13 request, seen on 54/00), or 03 when
+nbt_knob first changes the phone and none was seen. At every start that selection is set again (CarPlay-only mode after
+1 min, "Maintain Bluetooth" after 20 s) unless a CarPlay session comes or a phone is the car's telephone by then; after
+every give-back the phone is connected (BTDConnectAs) if no phone is the car's telephone 5 s later. A CarPlay session
+drops it again as before. The device list is only logged now.
+
 ### CarPlay calls in the car's call audio
 
 When the iPhone is also the car's Bluetooth telephone, a call on CarPlay still makes the NBT build its call connection

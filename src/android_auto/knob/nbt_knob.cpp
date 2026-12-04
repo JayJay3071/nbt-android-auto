@@ -566,6 +566,24 @@ void onSourceResult(const nbt::most::View& m, void*) {
 // phone's bits from it (if it is there and they make sense) are kept with the address in kBtRestore and set again
 // afterwards; else NBT_BT_SEL_ON, as before. Every list is logged (length, the phone's record) to check the offset:
 // CAR-INPUT(bt-device-list-offset).
+// The driver's own choice (user 2026-12-04: after the CarPlay-only mode and a switch to "Maintain Bluetooth", the
+// car's Bluetooth no longer connected to the iPhone at a start, also after connecting it by hand; the device list
+// then said selection 01 for it). Our changes reach iDrive's own settings, which iDrive saves when it goes to sleep,
+// usually during a CarPlay session (and our "Reboot", a hard reset, saves nothing changed since the last sleep), and
+// the selection taken back from the device list could be one of ours left over. Now:
+//   - kBtUser (flash) keeps the selection the driver chose for the CarPlay phone: the HMI's own BTDCustomerSelection
+//     request on 54/00 (iDrive's device menu; ours never go there), or 03 (telephone + audio) when nbt_knob first
+//     changes that phone and none was seen. Every give-back is to that selection.
+//   - at every start, both modes: that selection is set again (the CarPlay-only mode after 1 min, as the leftover;
+//     "Maintain Bluetooth" after 20 s, after the car's own connecting), unless a phone is the car's telephone by then;
+//   - after every give-back (a session's end, a start's): the phone connected (BTDConnectAs, its telephone / audio
+//     bits) when no phone is the car's telephone 5 s later (btEnsureIfNeeded; until now only in the CarPlay-only mode,
+//     right after the give-back). A CarPlay session that comes drops it again as before.
+const char* const kBtUser = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-user";
+uint8_t g_btUserAddr[6];              // under g_btMx: the driver's choice seen on 54/00 (MOST thread), to be kept
+unsigned g_btUserSel = 0;
+bool g_btUserNew = false;
+long long g_btEnsureAt = 0, g_btEnsureAskMs = 0;   // main thread: btEnsureIfNeeded
 const char* const kBtOff = "/fs/ram3/nbt-aa-bt-off";
 const char* const kBtRestore = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/bt-audio-restore";
 bool g_btAudio = true;
@@ -676,6 +694,39 @@ bool readBtAddr(const char* path, uint8_t a[6], unsigned* sel = 0) {
     }
     return parseBtAddr(t, a);
 }
+// kBtUser: the phone and the driver's selection ("aa:bb:cc:dd:ee:ff 03"; 00 = nothing ticked, kept as such)
+bool readBtUser(uint8_t a[6], unsigned* sel) {
+    char t[64] = {0};
+    FILE* f = fopen(kBtUser, "r");
+    if (!f) return false;
+    const size_t n = fread(t, 1, sizeof(t) - 1, f);
+    fclose(f);
+    t[n] = 0;
+    unsigned v = 0;
+    if (n <= 17 || sscanf(t + 17, " %x", &v) != 1 || !parseBtAddr(t, a)) return false;
+    *sel = v & 0x17;
+    return true;
+}
+void writeBtUser(const uint8_t a[6], unsigned sel, const char* why) {
+    uint8_t kept[6];
+    unsigned keptSel = 0;
+    if (readBtUser(kept, &keptSel) && !memcmp(kept, a, 6) && keptSel == (sel & 0x17)) return;   // no flash write
+    if (FILE* f = fopen(kBtUser, "w")) {
+        fprintf(f, "%02x:%02x:%02x:%02x:%02x:%02x %02x\n", a[0], a[1], a[2], a[3], a[4], a[5], sel & 0x17);
+        fclose(f);
+    }
+    printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x: the driver's selection %02X kept (%s)\n", a[0], a[1], a[2], a[3], a[4],
+           a[5], sel & 0x17, why);
+}
+// the selection to give the phone back: the driver's (kBtUser), else 03; kBtUser written then
+unsigned btUserSelFor(const uint8_t a[6]) {
+    uint8_t u[6];
+    unsigned sel = 0;
+    if (readBtUser(u, &sel) && !memcmp(u, a, 6)) return sel;
+    writeBtUser(a, g_btSelOn, "none seen yet: telephone and audio");
+    return g_btSelOn;
+}
+
 // the phone's selection from 204C's last device list (0: no list, not in it, or not sensible)
 unsigned btListSel(const uint8_t a[6]) {
     unsigned sel = 0;
@@ -722,6 +773,16 @@ void onBtUnit(const nbt::most::View& m, void*) {
                g_btUnitKnown ? ", moved" : "");
         g_btUnit = m.src;
         g_btUnitKnown = true;
+    }
+    if (m.op == 0x6 && m.fkt == 0xC13 && m.len >= 9 && g_selfDev && m.src != g_selfDev) {   // iDrive's own (see kBtUser)
+        pthread_mutex_lock(&g_btMx);
+        memcpy(g_btUserAddr, m.data + 2, 6);
+        g_btUserSel = m.data[8];
+        g_btUserNew = true;
+        pthread_mutex_unlock(&g_btMx);
+        printf("[BT] iDrive's device menu (from %04X): %02x:%02x:%02x:%02x:%02x:%02x selection %02X\n", m.src, m.data[2],
+               m.data[3], m.data[4], m.data[5], m.data[6], m.data[7], m.data[8]);
+        return;
     }
     if (m.src != g_btUnit) return;
     unsigned handle = 0;
@@ -847,7 +908,7 @@ void btCdIfNeeded(nbt::most::Client& most) {
     g_btCdSentMs = now;
     const bool ok = most.send(m);
     printf("[BT] %02x:%02x:%02x:%02x:%02x:%02x %s %02X (%s, handle %04X): %s\n", a[0], a[1], a[2], a[3], a[4], a[5],
-           what, g_btCdMask, g_btCdFkt == 0xC11 ? "connected again after CarPlay" : "Maintain Bluetooth off: disconnected during CarPlay",
+           what, g_btCdMask, g_btCdFkt == 0xC11 ? "connected: the driver's selection, no phone was the car's telephone" : "Maintain Bluetooth off: disconnected during CarPlay",
            handle, ok ? "sent" : "FAILED");
 }
 
@@ -864,14 +925,13 @@ void btWriteMarker(const uint8_t a[6], unsigned sel) {
 
 // the request is over (done, or taken as already so)
 void btDone() {
-    if (g_telMode) {   // Maintain Bluetooth unticked: disconnected during the session, connected again after it
+    if (g_telMode) {   // Maintain Bluetooth unticked: disconnected during the session (connected after it: below)
         if (g_btReqOff) {
             if (!g_btDiscDone && !(g_btCdWant && g_btCdFkt == 0xC12)) btCdQueue(g_btReqAddr, false, 0x03);
-        } else {
+        } else
             g_btDiscDone = false;   // the session is over: the next one disconnects again
-            if (g_btReqSel & 0x03) btCdQueue(g_btReqAddr, true, g_btReqSel & 0x03);
-        }
     }
+    if (!g_btReqOff) { g_btEnsureAt = nowMs() + 5000; g_btEnsureAskMs = 0; }   // connected if no phone is (see kBtUser)
     if (g_btReqOff) {
         g_btOff = true;
         memcpy(g_btOffAddr, g_btReqAddr, 6);
@@ -927,10 +987,8 @@ void btAudioIfNeeded(nbt::most::Client& most) {
             return;
         }
         if (!g_btOn) {                                                      // its own selection, once per session
-            unsigned keptSel = 0;
-            uint8_t kept[6];
-            g_btOffSel = readBtAddr(kBtRestore, kept, &keptSel) && !memcmp(kept, want, 6) && keptSel ? keptSel
-                                                                                                   : btListSel(want);
+            btListSel(want);                                                // logged only (see kBtUser)
+            g_btOffSel = btUserSelFor(want);
         } else
             g_btOffSel = g_btOnSel;                                         // the same phone, still to go back
         g_btOn = false;                                                     // the same phone: off instead of on
@@ -958,13 +1016,49 @@ void btAudioIfNeeded(nbt::most::Client& most) {
         if (connected) {
             g_btOn = false;
             unlink(kBtRestore);
-            printf("[BT] no CarPlay session 1 min after the start, and a phone is the car's telephone: left as it is\n");
+            printf("[BT] no CarPlay session after the start's wait, and a phone is the car's telephone: left as it is\n");
             return;
         }
-        printf("[BT] no CarPlay session 1 min after the start, no phone connected%s: Audio on again for the phone left "
-               "off before\n", known ? "" : " (not known)");
+        printf("[BT] no CarPlay session after the start's wait, no phone connected%s: the driver's selection set again\n",
+               known ? "" : " (not known)");
     }
     if (g_btOn) btSend(most, g_btOnAddr, g_btOnSel ? g_btOnSel : g_btSelOn, false);
+}
+
+// main thread, every loop: after a give-back, the phone of kBtUser connected when no phone is the car's telephone
+void btEnsureIfNeeded(nbt::most::Client& most) {
+    if (!g_btAudio || most.state() != nbt::most::kUp) return;
+    pthread_mutex_lock(&g_btMx);
+    const bool userNew = g_btUserNew;
+    uint8_t ua[6];
+    memcpy(ua, g_btUserAddr, 6);
+    const unsigned usel = g_btUserSel;
+    g_btUserNew = false;
+    pthread_mutex_unlock(&g_btMx);
+    if (userNew) {   // the driver's own choice: kept, and the give-back of a session running now goes to it
+        writeBtUser(ua, usel, "chosen in iDrive");
+        if (g_btOff && !memcmp(g_btOffAddr, ua, 6)) g_btOffSel = usel & 0x17;
+        if (g_btOn && !memcmp(g_btOnAddr, ua, 6) && (usel & 0x17)) g_btOnSel = usel & 0x17;
+    }
+    const long long now = nowMs();
+    if (!g_btEnsureAt || now < g_btEnsureAt) return;
+    uint8_t tmp[6];
+    if (g_btOn || g_btOff) { g_btEnsureAt = now + 2000; return; }        // a give-back / a session holds the phone
+    if (g_telMode && readBtAddr(kBtOff, tmp)) { g_btEnsureAt = 0; return; }   // CarPlay-only: disconnected meanwhile
+    uint8_t a[6];
+    unsigned sel = 0;
+    if (!readBtUser(a, &sel)) { g_btEnsureAt = 0; return; }
+    if (!(sel & 0x03)) { g_btEnsureAt = 0; printf("[BT] the driver's selection %02X: nothing to connect\n", sel); return; }
+    if (!g_btEnsureAskMs) { g_btEnsureAskMs = now; telAsk(most); return; }
+    bool known = false;
+    const bool connected = carPhoneConnected(&known);
+    if (!known && now - g_btEnsureAskMs < 2000) return;                    // the answers are on their way
+    g_btEnsureAt = 0;
+    g_btEnsureAskMs = 0;
+    if (connected) { printf("[BT] a phone is the car's telephone: no connect needed\n"); return; }
+    printf("[BT] no phone is the car's telephone%s: %02x:%02x:%02x:%02x:%02x:%02x connected (%02X)\n",
+           known ? "" : " (not known)", a[0], a[1], a[2], a[3], a[4], a[5], sel & 0x03);
+    btCdQueue(a, true, sel & 0x03);
 }
 
 // --- Siri over CarPlay: natp's noise-reduced microphone (2026-12-02, not car-tested) ---
@@ -3116,11 +3210,22 @@ int main(int argc, char** argv) {
     }
     if (g_btAudio && readBtAddr(kBtRestore, g_btOnAddr, &g_btOnSel)) {   // Audio may still be off from before
         g_btOn = true;
+        {
+            uint8_t u[6];
+            unsigned usel = 0;
+            if (readBtUser(u, &usel) && !memcmp(u, g_btOnAddr, 6) && usel) g_btOnSel = usel;   // the driver's (kBtUser)
+        }
         if (g_telMode) g_btOnHoldUntil = nowMs() + 60 * 1000;          // not before CarPlay comes (see g_btOnHoldUntil)
         printf("[BT] Audio may have been left off for %02x:%02x:%02x:%02x:%02x:%02x: on again (selection %02X)%s\n",
                g_btOnAddr[0], g_btOnAddr[1], g_btOnAddr[2], g_btOnAddr[3], g_btOnAddr[4], g_btOnAddr[5],
                g_btOnSel ? g_btOnSel : g_btSelOn,
                g_telMode ? ", after the next CarPlay session, or in 1 min if none comes (Maintain Bluetooth off)" : "");
+    } else if (g_btAudio && readBtUser(g_btOnAddr, &g_btOnSel) && g_btOnSel) {   // every start: the driver's selection
+        g_btOn = true;
+        g_btOnHoldUntil = nowMs() + (g_telMode ? 60 : 20) * 1000;      // after CarPlay / the car's own connecting
+        printf("[BT] start: %02x:%02x:%02x:%02x:%02x:%02x gets the driver's selection %02X in %d s unless a CarPlay "
+               "session comes or a phone is the car's telephone by then, then connected if none is\n", g_btOnAddr[0],
+               g_btOnAddr[1], g_btOnAddr[2], g_btOnAddr[3], g_btOnAddr[4], g_btOnAddr[5], g_btOnSel, g_telMode ? 60 : 20);
     }
     {
         const char* v = getenv("NBT_PROMPT_CONN");             // hex, 0 = no prompts over another source
@@ -3215,7 +3320,8 @@ int main(int argc, char** argv) {
         if (!trace) { wheelLongIfNeeded(); tripIfNeeded(most); kl::step(most); }
         if (!trace) promptRouteIfNeeded(most);
         if (!trace) btAudioIfNeeded(most);
-        if (!trace && g_btAudio && g_telMode) btCdIfNeeded(most);
+        if (!trace && g_btAudio) btEnsureIfNeeded(most);
+        if (!trace && g_btAudio) btCdIfNeeded(most);
         if (!trace && g_btAudio && g_telMode) btOwnIfNeeded(most);
         siriMicIfNeeded();
         if (g_telMode) telIfNeeded();
