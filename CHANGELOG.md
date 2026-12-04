@@ -4,6 +4,9 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
+  unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
+  not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.
 - **Show logs ... is a rolling event log now:** a status line (version, state, phone, decoder, flags), then only
   the events a driver understands, in plain words, newest first, 40 lines you can scroll with the controller: phone
   connected / disconnected, crashes, picture froze or stuck, PDC on / off, buttons and steering-wheel keys, volume,
