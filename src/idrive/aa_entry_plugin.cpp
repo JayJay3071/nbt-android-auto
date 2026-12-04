@@ -958,8 +958,11 @@ void TargetPoll::run() {
             g_pdcBack=false;
             // test switch (2026-12-04, the parking screen analysis, docs/PARKING-RETURN.md): /fs/ram3/nbt-pdc-observe (RAM,
             // gone after a reboot) leaves iDrive alone after the parking screen, to see what it does by itself
-            if(access("/fs/ram3/nbt-pdc-observe",F_OK)==0)plog("parking assistant off: observe mode, no MENU / hold",0);
-            else if(running&&!e->holdFocused()){
+            // iDrive already back on our page by itself (its focus came before the parking assistant's off; with the
+            // focus after it, holdFocus shows the picture): the picture again (docs/PARKING-RETURN.md)
+            if(running&&e->holdFocused()){if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);}
+            else if(access("/fs/ram3/nbt-pdc-observe",F_OK)==0)plog("parking assistant off: observe mode, no MENU / hold",0);
+            else if(running){
                 int fd=open("/fs/ram3/nbt-aa-hmi-key",O_WRONLY|O_CREAT|O_TRUNC,0644);
                 if(fd>=0){write(fd,"01\n",3);close(fd);}
                 plog("parking assistant off: MENU for iDrive (nbt_knob)",0);

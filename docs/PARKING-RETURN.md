@@ -44,8 +44,15 @@ So the plugin should not be a multimedia application: another `applicationType` 
 "Custom" with a menu position as NBT-AAD and BMW's ActiveSeating). To be confirmed in the car: the saved value while
 the parking screen is up (2 expected now), and which application our page is with another type.
 
+Not "Custom": this NBT's HMI knows none of the placement attributes NBT-AAD uses with it (`insertStateID`,
+`insertAfterFocusID`, `entryButtonFocusID` are NBT EVO's), and the type names are not in HmiMain3D at all (they come
+from the HMI's data on the car), so which names are valid is only known from BMW's own plugins there.
+
 ## Checking it in the car
 
 `nbt_hmi_peek` (in the package) reads the saved application from the running HmiMain3D through `/proc/<pid>/as`,
 read only, after checking that the HMI is the analysed build. `/fs/ram3/nbt-pdc-observe` (RAM, gone after a
-reboot) makes the plugin leave iDrive alone after the parking screen (no MENU / show).
+reboot) makes the plugin leave iDrive alone after the parking screen (no MENU / show). `plugin-type.sh TYPE` (in the
+package) sets the installed description's `applicationType` (after a reboot), `plugin-type.sh restore` puts the
+installed one back. When iDrive gives our page the focus back by itself before the parking assistant's off, the
+plugin shows the picture again at the off (with the focus after it, as always).
