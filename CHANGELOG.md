@@ -8,6 +8,16 @@ Versions are named after the build date of the installer payload.
   `hud-track.on`). When on, a new song shows its title for 5 s and then the artist for 5 s in the HUD / cluster text
   line (the HUD has only that one wide line). The old `no-hud-track` file is no longer used.
 
+- **HUD distance always there and rounded.** While a turn arrow is up the distance no longer goes blank for a few
+  seconds: when the phone sends no distance, the last one for that step stays. Yards (and m / ft) are rounded like the
+  phone shows them: 54 yd -> 50, 276 yd -> 300 (steps of 10 / 50 / 100). A number too long for the 5-character field
+  ("1100yd") now shows without the unit instead of an empty field.
+
+- **Stuck greyed parking screen:** when the parking assistant (PDC) came up while iDrive was on the Android Auto menu
+  page (no picture on screen), iDrive stayed on its greyed parking screen after PDC went off, and only MENU got you out.
+  The plugin now asks `nbt_knob` for that MENU itself (`/fs/ram3/nbt-aa-hmi-menu`), like it already sends NAV when
+  PDC came up over the Android Auto picture. Show logs says "PDC off: MENU pressed to leave the parking screen".
+
 - **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
   unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
   not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.

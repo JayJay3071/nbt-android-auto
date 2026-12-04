@@ -454,6 +454,16 @@ std::string distFromMeters(long long m, int unit) {   // the phone's display uni
     }
     return t;
 }
+// m / ft / yd as the phone's own screen shows them (user 2026-12-04: "54 yd", "33 yd" from the raw meters): steps of 10
+// below 100, of 50 below 500, else of 100
+std::string roundShort(const std::string& in, int unit) {
+    std::string d;
+    for (size_t i = 0; i < in.size(); ++i) if (in[i] != ',') d += in[i];   // "1,100": thousands, never a decimal here
+    if ((unit != 1 && unit != 6 && unit != 7) || d.empty() || d.find_first_not_of("0123456789") != std::string::npos) return in;
+    const long v = atol(d.c_str()), step = v < 100 ? 10 : v < 500 ? 50 : 100;
+    char t[16]; snprintf(t, sizeof(t), "%ld", (v + step / 2) / step * step);
+    return t;
+}
 std::string fitStreet(const std::string& isoIn) {  // 6WB cluster: about 15 characters, cut on the left; HUD: more
     const size_t maxLen = g_hud ? 24 : 15;           // car 2026-11-30: "Street Rd / Example Rd" lost everything after "/"
     std::string iso = isoIn;
@@ -1142,6 +1152,7 @@ int main(int argc, char** argv) {
     bool shown = false, barShown = false;
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
+    std::string heldDist, heldStep;   // last distance of this step: shown while the phone sends none (no blank field)
     int lastBar = -1; unsigned lastBmw = 0;
     // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
     // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
@@ -1224,6 +1235,14 @@ int main(int argc, char** argv) {
             std::string street = fitStreet(toIso(n.road));
             std::string dist = n.distText;
             if ((dist.empty() || dist == "0") && n.dist > 0) dist = distFromMeters(n.dist, n.unit);   // the phone's text is "0" at times
+            dist = roundShort(dist, n.unit);
+            // user 2026-12-04: with the arrow up the distance went blank for a few seconds now and then (no text from the
+            // phone): keep this step's last one
+            char step[32]; snprintf(step, sizeof(step), "%d|%d|", n.type, n.unit);
+            const std::string stepKey = step + n.road;
+            if (stepKey != heldStep) { heldStep = stepKey; heldDist.clear(); }
+            if (!dist.empty()) heldDist = dist;
+            else if (!heldDist.empty()) dist = heldDist;
             // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
             for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
             if (dist.size() > 5) dist = dist.substr(0, 5);
@@ -1250,6 +1269,7 @@ int main(int argc, char** argv) {
                 // the HUD shows 5 characters at most ("77 yd" ok, "4.6 mi" stayed empty, "593 yd" split): squeeze
                 if (unitField.size() > 5) unitField = dist + unit;
                 if (unitField.size() > 5 && dist.find('.') != std::string::npos) unitField = dist.substr(0, dist.find('.')) + unit;
+                if (unitField.size() > 5) unitField = dist;   // "1100yd" would stay empty: the number alone
                 distField.clear();
             }
             if (street != shownStreet) {
@@ -1257,7 +1277,10 @@ int main(int argc, char** argv) {
                 text(kStreet, street); shownStreet = street;
             }
             if (distField != shownDist) { text(kDist, distField); shownDist = distField; }
-            if (unitField != shownUnit) { text(kUnit, unitField); shownUnit = unitField; }
+            if (unitField != shownUnit) {
+                if (unitField.empty() && shownUnit != "\x01") printf("[cluster] distance blank (phone: '%s', %lld m)\n", n.distText.c_str(), n.dist);
+                text(kUnit, unitField); shownUnit = unitField;
+            }
             // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
             if (n.dist >= 0 && n.dist < kNear) {
                 const int v = (int)(n.dist * 255 / kNear);
