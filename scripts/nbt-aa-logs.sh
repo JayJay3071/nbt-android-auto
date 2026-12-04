@@ -34,6 +34,8 @@ roll() {
     s/^.* service start.*/Android Auto service started/p
     s/^.* service stop.*/Android Auto service stopped/p'
   roll hmi /fs/ram3/nbt-aa-plugin.log '
+    /^[0-9.]* parking assistant on, over our page/d
+    s/^[0-9.]* parking assistant off over our page.*/PDC off: MENU pressed to leave the parking screen/p
     s/^[0-9.]* parking assistant on.*/PDC on: iDrive shows the parking screen/p
     s/^[0-9.]* parking assistant off.*/PDC off: back to Android Auto/p
     s/^[0-9.]* parking assistant reported on, the driver.*/PDC still on: Android Auto opened anyway/p
