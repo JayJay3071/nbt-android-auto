@@ -2,6 +2,7 @@
 // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 #include "most/client.hpp"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +24,13 @@ uint32_t nowMs() {
     return (uint32_t)ts.tv_sec * 1000u + (uint32_t)(ts.tv_nsec / 1000000);
 }
 
+// 64-bit monotonic milliseconds for diag lines only (no wrap in practice).
+unsigned long long diagNowMs() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long long)ts.tv_sec * 1000ULL + (unsigned long long)(ts.tv_nsec / 1000000);
+}
+
 void printHeader(const char* what, const View& m) {
     printf("[MOST] %s: tx=%u var=%u/%u %04X->%04X %02X/%02X fkt=%03X %s(%X) tag=%u len=%u\n", what, m.txType, m.varTag,
            m.varVal, m.src, m.dst, m.fblock, m.inst, m.fkt, opName(m.op), m.op, m.hdrTag, (unsigned)m.len);
@@ -42,7 +50,7 @@ const char* linkStateName(LinkState s) {
 }
 
 Client::Client()
-    : nKeys_(0), nListeners_(0), tap_(NULL), tapUser_(NULL), infoTap_(NULL), infoTapUser_(NULL), started_(false), rawLog_(false), stage_(0), routedNonNormalLogged_(0), state_(kDetached),
+    : nKeys_(0), nListeners_(0), tap_(NULL), tapUser_(NULL), infoTap_(NULL), infoTapUser_(NULL), started_(false), rawLog_(false), diag_(false), diagLines_(0), diagCleanupLines_(0), stage_(0), routedNonNormalLogged_(0), state_(kDetached),
       attached_(false), answered_(false), clientId_(kClientRefused), deviceId_(0), haveComm_(false), comm_(0),
       commOkSeen_(false), longestWindowMs_(0), lastHealthMs_(0) {
     name_[0] = 0;
@@ -117,6 +125,33 @@ bool Client::setInfoTap(InfoTapCb cb, void* user) {
 
 void Client::setRawLog(bool on) { rawLog_ = on; }
 
+void Client::setDiag(bool on) {
+    if (started_) return;
+    diag_ = on;
+}
+
+// Callback thread only (onAttached, onDetached, onData, updateStateLocked run there), so the counters need no lock.
+// Two independent budgets: cleanup lines and comm/link lines, so a comm/link flood cannot starve the CleanUp lines.
+void Client::diagLine(bool cleanup, const char* fmt, ...) {
+    if (!diag_) return;
+    unsigned& n = cleanup ? diagCleanupLines_ : diagLines_;
+    const unsigned max = (unsigned)(cleanup ? kMaxDiagCleanupLines : kMaxDiagLines);
+    if (n > max) return;
+    if (n == max) {
+        ++n;
+        if (cleanup)
+            printf("[MOST] diag cleanup cap reached (%u lines): further cleanup diag lines dropped\n", max);
+        else
+            printf("[MOST] diag cap reached (%u lines): further comm/link diag lines dropped\n", max);
+        return;
+    }
+    ++n;
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+}
+
 bool Client::start(const char* clientName) {
     if (started_) return false;
     if (router_.size() == 0 && !tap_) {
@@ -167,6 +202,10 @@ void Client::updateStateLocked() {
     pthread_mutex_unlock(&lock_);
     if (!changed) return;
     printf("[MOST] link %s\n", linkStateName(s));
+    if (diag_) {
+        const unsigned long long t = diagNowMs();
+        diagLine(false, "[MOST] diag t=%llu.%03u link %s\n", t / 1000ULL, (unsigned)(t % 1000ULL), linkStateName(s));
+    }
     for (int i = 0; i < nListeners_; ++i) listeners_[i].cb(s, listeners_[i].user);
 }
 
@@ -217,6 +256,15 @@ void Client::onData(DsiClient* c, uint32_t id, const uint8_t* p, uint32_t len) {
         return;
     }
     if (infoTap_) infoTap_(id, p, len, infoTapUser_);
+    if (diag_ && id == kInfoCleanUp) {
+        const unsigned long long t = diagNowMs();
+        if (len >= 4)
+            diagLine(true, "[MOST] diag t=%llu.%03u cleanup id=0x%08X len=%u a=%u b=%u\n", t / 1000ULL, (unsigned)(t % 1000ULL), (unsigned)id,
+                     (unsigned)len, (unsigned)rdLe16(p), (unsigned)rdLe16(p + 2));
+        else
+            diagLine(true, "[MOST] diag t=%llu.%03u cleanup id=0x%08X len=%u a=- b=-\n", t / 1000ULL, (unsigned)(t % 1000ULL), (unsigned)id,
+                     (unsigned)len);
+    }
     if (id == kInfoClientResponse && len >= 6) {
         uint32_t client = rdLe32(p);
         unsigned dev = rdLe16(p + 4);
@@ -240,11 +288,18 @@ void Client::onData(DsiClient* c, uint32_t id, const uint8_t* p, uint32_t len) {
         uint32_t v = rdLe32(p);
         pthread_mutex_lock(&lock_);
         bool changed = !haveComm_ || comm_ != v;
+        const bool hadComm = haveComm_;
+        const uint32_t prevComm = comm_;
         haveComm_ = true;
         comm_ = v;
         if (v == kCommStateOk) commOkSeen_ = true;
         pthread_mutex_unlock(&lock_);
         if (changed) printf("[MOST] comm state %u\n", v);
+        if (changed && diag_) {
+            const unsigned long long t = diagNowMs();
+            if (hadComm) diagLine(false, "[MOST] diag t=%llu.%03u comm %u->%u\n", t / 1000ULL, (unsigned)(t % 1000ULL), (unsigned)prevComm, (unsigned)v);
+            else diagLine(false, "[MOST] diag t=%llu.%03u comm ?->%u\n", t / 1000ULL, (unsigned)(t % 1000ULL), (unsigned)v);
+        }
         pthread_mutex_lock(&lock_);
         updateStateLocked();
     }
