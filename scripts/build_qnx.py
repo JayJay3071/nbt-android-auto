@@ -415,6 +415,9 @@ def compile_all(b, work, out, hmi_libs):
                 (b.cxx("-Iref", "nbt_cluster.cpp", *ref, "-o", o("nbt_cluster"), "-lm"), knob),
                 (b.cxx("-Iref", "nbt_key.cpp", *ref, "-o", o("nbt_key")), knob)])
 
+    b.section("nbt_hmi_peek (test: reads values of the running HMI, docs/PARKING-RETURN.md)")
+    b.must(b.cc("-O2", "-Wall", "-Wextra", (w / "src/idrive/nbt_hmi_peek.c").as_posix(), "-o", o("nbt_hmi_peek")), w)
+
     b.section("nbt_a2i_beep (test: beeps into an io-amp input)")
     b.must(b.cc("-Wall", (a / "audio/nbt_a2i_beep.c").as_posix(), "-o", o("nbt_a2i_beep"), "-lm"), w)
 
