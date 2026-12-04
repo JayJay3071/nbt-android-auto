@@ -15,13 +15,16 @@
  * It reads only, nothing is written to the HMI. It first checks that the running HmiMain3D is the analysed build
  * (the bytes of the instructions that use the global) and does nothing otherwise.
  *
- * usage: nbt_hmi_peek [seconds (default 120)] [address ...]   (addresses in hex: more u32 values to watch)
+ * usage: nbt_hmi_peek [-o FILE] [-d] [seconds (default 120)] [address ...]   (addresses in hex: more u32 values)
+ *   -o FILE  writes the log there itself, every line at once; -d (with -o) runs in the background, off the session
  * NBT_HMI_PID=<pid> names the HMI process when the search by name fails.
  */
 #include <devctl.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,9 +94,12 @@ static int hmi_pid(void)
     return pid;
 }
 
+/* one value of the HMI's memory: lseek + read on /proc/<pid>/as, the usual way on QNX */
 static int peek(int fd, unsigned addr, void* out, unsigned n)
 {
-    return pread(fd, out, n, (off_t)addr) == (ssize_t)n ? 0 : -1;
+    if (lseek(fd, (off_t)addr, SEEK_SET) == (off_t)-1)
+        return -1;
+    return read(fd, out, n) == (ssize_t)n ? 0 : -1;
 }
 
 static void small_file(const char* path, char* out, unsigned size)
@@ -110,6 +116,16 @@ static void small_file(const char* path, char* out, unsigned size)
     out[strcspn(out, "\r\n")] = 0;
 }
 
+/* one line of the log, flushed at once (car 2026-12-04: buffered, the file stayed empty while the tool ran) */
+static void say(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vprintf(fmt, ap);
+    va_end(ap);
+    fflush(stdout);
+}
+
 int main(int argc, char** argv)
 {
     static const struct {
@@ -122,39 +138,82 @@ int main(int argc, char** argv)
         {0x80b65b4u, {0xc7, 0x05, 0x7c, 0xf4, 0x8b, 0x09, 0x02, 0, 0, 0}, 10},   /* movl $2,0x98bf47c */
     };
     unsigned watch[9], last[9];
-    int nwatch = 1, i, have = 0, fd, pid;
-    long seconds = argc > 1 ? atol(argv[1]) : 120;
+    int nwatch = 1, i, have = 0, fd, pid, detach = 0, arg = 1;
+    long seconds = 120;
+    const char* logfile = 0;
     char path[64], pdc[64] = "", lastpdc[64] = "?", hidden = '?', lasthidden = '?';
     long long t0, end;
+    setvbuf(stdout, 0, _IOLBF, 0);
+    signal(SIGHUP, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
+    for (; arg < argc && argv[arg][0] == '-'; ++arg) {
+        if (!strcmp(argv[arg], "-d"))
+            detach = 1;
+        else if (!strcmp(argv[arg], "-o") && arg + 1 < argc)
+            logfile = argv[++arg];
+        else {
+            printf("usage: nbt_hmi_peek [-o FILE] [-d] [seconds] [address ...]\n");
+            return 2;
+        }
+    }
+    if (arg < argc)
+        seconds = atol(argv[arg++]);
     watch[0] = RETURN_APP;
-    for (i = 2; i < argc && nwatch < 9; ++i)
-        watch[nwatch++] = (unsigned)strtoul(argv[i], 0, 16);
+    for (; arg < argc && nwatch < 9; ++arg)
+        watch[nwatch++] = (unsigned)strtoul(argv[arg], 0, 16);
+    if (detach && !logfile) {
+        printf("nbt_hmi_peek: -d needs -o FILE\n");
+        return 2;
+    }
+    if (logfile) {
+        if (!freopen(logfile, "w", stdout)) {
+            fprintf(stderr, "nbt_hmi_peek: %s: cannot write\n", logfile);
+            return 2;
+        }
+        setvbuf(stdout, 0, _IOLBF, 0);
+    }
+    if (detach) {   /* in the background, off the ssh session: the parent returns at once */
+        const pid_t child = fork();
+        if (child < 0) {
+            say("nbt_hmi_peek: fork failed\n");
+            return 2;
+        }
+        if (child > 0) {
+            fprintf(stderr, "nbt_hmi_peek: running in the background (pid %d), writing %s\n", (int)child, logfile);
+            return 0;
+        }
+        setsid();
+        if (!freopen("/dev/null", "r", stdin) || !freopen("/dev/null", "w", stderr))
+            say("nbt_hmi_peek: /dev/null not opened\n");
+    }
+    say("nbt_hmi_peek: started, %ld s\n", seconds);
     if ((pid = hmi_pid()) < 0) {
-        printf("nbt_hmi_peek: HmiMain3D not found\n");
+        say("nbt_hmi_peek: HmiMain3D not found\n");
         return 2;
     }
     snprintf(path, sizeof(path), "/proc/%d/as", pid);
     if ((fd = open(path, O_RDONLY)) < 0) {
-        printf("nbt_hmi_peek: %s: cannot open\n", path);
+        say("nbt_hmi_peek: %s: cannot open\n", path);
         return 2;
     }
     for (i = 0; i < (int)(sizeof(check) / sizeof(check[0])); ++i) {
         unsigned char b[10];
         if (peek(fd, check[i].addr, b, check[i].n) || memcmp(b, check[i].bytes, check[i].n)) {
-            printf("nbt_hmi_peek: HmiMain3D (pid %d) is not the analysed build (bytes at 0x%x differ): nothing read\n",
-                   pid, check[i].addr);
+            say("nbt_hmi_peek: HmiMain3D (pid %d) is not the analysed build (bytes at 0x%x differ): nothing read\n", pid,
+                check[i].addr);
             return 3;
         }
     }
-    printf("nbt_hmi_peek: HmiMain3D pid %d, the analysed build; watching for %ld s\n", pid, seconds);
-    printf("  0x%08x = the application to return to after the parking screen (1 radio, 2 multimedia, 10 parking ...)\n",
-           RETURN_APP);
-    setvbuf(stdout, 0, _IOLBF, 0);
+    say("nbt_hmi_peek: HmiMain3D pid %d, the analysed build; watching for %ld s\n", pid, seconds);
+    say("  0x%08x = the application to return to after the parking screen (1 radio, 2 multimedia, 10 parking ...)\n",
+        RETURN_APP);
     t0 = now_ms();
     end = t0 + seconds * 1000;
     while (now_ms() < end) {
         unsigned v[9];
         int changed = !have;
+        char line[256];
+        unsigned at;
         for (i = 0; i < nwatch; ++i) {
             if (peek(fd, watch[i], &v[i], 4))
                 v[i] = 0xdeadbeefu;
@@ -166,10 +225,12 @@ int main(int argc, char** argv)
         if (strcmp(pdc, lastpdc) || hidden != lasthidden)
             changed = 1;
         if (changed) {
-            printf("%7.1f s", (now_ms() - t0) / 1000.0);
-            for (i = 0; i < nwatch; ++i)
-                printf("  [0x%x]=%u", watch[i], v[i]);
-            printf("  pdc=%s  picture hidden=%c\n", pdc, hidden);
+            at = (unsigned)snprintf(line, sizeof(line), "%7.1f s", (now_ms() - t0) / 1000.0);
+            for (i = 0; i < nwatch && at < sizeof(line); ++i)
+                at += (unsigned)snprintf(line + at, sizeof(line) - at, "  [0x%x]=%u", watch[i], v[i]);
+            if (at < sizeof(line))
+                snprintf(line + at, sizeof(line) - at, "  pdc=%s  picture hidden=%c", pdc, hidden);
+            say("%s\n", line);
             memcpy(last, v, sizeof(v));
             snprintf(lastpdc, sizeof(lastpdc), "%s", pdc);
             lasthidden = hidden;
@@ -177,6 +238,7 @@ int main(int argc, char** argv)
         }
         usleep(100000);
     }
+    say("nbt_hmi_peek: done\n");
     close(fd);
     return 0;
 }
