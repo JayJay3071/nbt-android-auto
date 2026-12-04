@@ -4,6 +4,9 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Restart from the error message:** when the page says "Please restart the system" (or "Restart the NBT first"), a
+  *Restart system* button shows right under it, on the menu page and on the Open Android Auto page. It opens the usual
+  "Restart the head unit now?" page, so no need to go back and scroll down the menu. Hidden the rest of the time.
 - **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
   unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
   not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.
