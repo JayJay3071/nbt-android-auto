@@ -107,9 +107,10 @@ const char* const kRekey="/fs/ram3/nbt-aa-rekey";
 const unsigned kHoldState=13, kEvHold=52, kFocus=1, kVisible=11;
 // The status line of the hold state 13, model 761 (user 2026-12-04: iDrive covers the start of the line in full
 // screen): the status texts with leading spaces, ids kHoldPadFirst.. in the order of kHoldPadOf
-// (make_aa_entry_resources.py, HOLD_STATUS). Under it model 762, where the settings are (user 2026-12-04: "Press
-// OPTION for CarPlay Settings." / Android Auto / both, by the phone, TargetPoll), with the same leading spaces.
-const unsigned kHoldStatusModel=761, kHoldPadFirst=70, kHintModel=762;
+// (make_aa_entry_resources.py, HOLD_STATUS). Under it, on two lines, where the settings are (user 2026-12-04): model
+// 762 "Press OPTION for" (XML), model 763 "CarPlay Settings." / Android Auto / both, by the phone (TargetPoll); the same
+// leading spaces.
+const unsigned kHoldStatusModel=761, kHoldPadFirst=70, kHintModel=763;
 const unsigned kHoldPadOf[]={2,3,4,5,6,7,8,9,46};
 unsigned holdText(unsigned text) {
     for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
@@ -202,7 +203,7 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
        kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63,
-       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66, kTxtHintAny=67, kTxtHintCarPlay=68, kTxtHintAndroid=69 };
+       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66, kTxtHintCarPlay=68, kTxtHintAndroid=69, kTxtHintAny=79 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
 // checkbox (model 757, showModels). Not the entry button (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been

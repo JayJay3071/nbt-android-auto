@@ -78,9 +78,10 @@ GERMAN = {
     64: 'NAV zu CarPlay / Android Auto',
     65: 'NAV zu CarPlay',
     66: 'NAV zu Android Auto',
-    67: 'Fuer CarPlay / Android Auto Einstellungen OPTION druecken.',
-    68: 'Fuer CarPlay Einstellungen OPTION druecken.',
-    69: 'Fuer Android Auto Einstellungen OPTION druecken.',
+    67: 'OPTION druecken fuer',
+    68: 'CarPlay Einstellungen.',
+    69: 'Android Auto Einstellungen.',
+    79: 'CarPlay / Android Auto Einstellungen.',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -146,21 +147,23 @@ ENGLISH = {
     64: 'NAV to CarPlay / Android Auto',
     65: 'NAV to CarPlay',
     66: 'NAV to Android Auto',
-    67: 'Press OPTION for CarPlay / Android Auto Settings.',
-    68: 'Press OPTION for CarPlay Settings.',
-    69: 'Press OPTION for Android Auto Settings.',
+    67: 'Press OPTION for',
+    68: 'CarPlay Settings.',
+    69: 'Android Auto Settings.',
+    79: 'CarPlay / Android Auto Settings.',
 }
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
 # order of HOLD_STATUS; the plugin maps them the same way (aa_entry_plugin.cpp, kHoldPadFirst).
-HOLD_PAD = 20
+HOLD_PAD = 30   # 20 until 2026-12-04 (car: "Device connected" lost its "Devi")
 HOLD_FIRST = 70
 HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
 for texts in (GERMAN, ENGLISH):
     for i, base in enumerate(HOLD_STATUS):
         texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
-    # the line under the status, where the settings are (user 2026-12-04; aa_entry_plugin.cpp kTxtHint*): padded alike
-    for i in (67, 68, 69):
+    # the two lines under the status, where the settings are (user 2026-12-04; aa_entry_plugin.cpp kTxtHint*): "Press
+    # OPTION for" (67), then "CarPlay Settings." / Android Auto / both (68 / 69 / 79, by the phone); padded alike
+    for i in (67, 68, 69, 79):
         texts[i] = ' ' * HOLD_PAD + texts[i]
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
