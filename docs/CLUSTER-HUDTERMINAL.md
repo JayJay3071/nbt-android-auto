@@ -195,7 +195,9 @@ polygon), swap with `20E [front][back]`, **then send `205 [panel][01]`** after e
 stays invisible (car 2026-11-30, even though the swap was acknowledged). Texts: `210`. Distance and unit go together
 into the unit field (third text field, e.g. `0x10` = "77 yd"); the second field (`0x0D`) shows digits only, and `0x11`
 takes text but is not shown after the `205` (live test, car 2026-11-30). The unit field fits about 5 characters: "4.6 mi"
-stayed empty and "593 yd" was split, so longer texts lose the space ("4.6mi"), then the decimals. The street name goes
+stayed empty and "593 yd" was split, so longer texts lose the space ("4.6mi"), then the decimals, then the unit. m / ft /
+yd are rounded like the phone's screen (steps of 10 below 100, 50 below 500, else 100), and while the arrow is up the
+last distance of the step stays when the phone sends none (no blank field). The street name goes
 into the first field (about 24 characters in the HUD).
 
 **Waking the HUD without iDrive navigation.** The handles only exist after an iDrive route ran in that cluster power
