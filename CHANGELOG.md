@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Song on HUD is a setting now, off by default.** New *Song on HUD: on/off* button on the Android Auto page (file
+  `hud-track.on`). When on, a new song shows its title for 5 s and then the artist for 5 s in the HUD / cluster text
+  line (the HUD has only that one wide line). The old `no-hud-track` file is no longer used.
+
 - **Restart system: no more "Gateway not available" from an old `gateway` file.** `nbt_reset` now tries the head
   unit's own diagnostic server (127.0.0.1, the car-tested way) first and the address in `gateway` only when that does
   not connect. Before, a stale address there was used instead of 127.0.0.1 and the connect failed.
