@@ -75,6 +75,9 @@ ENGLISH = {
     51: 'Show logs ...',
     52: 'Logs',
     53: 'Restart the NBT first',
+    54: 'Song on HUD: on',
+    55: 'Song on HUD: off',
+    56: 'Song on HUD',
 }
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

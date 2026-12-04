@@ -149,6 +149,7 @@ long long g_ignoreBackUntil = 0;       // our own BACK coming back: not for the 
 // request). The plugin creates /fs/ram3/nbt-aa-hmi-nav; nbt_knob sends one NAV (C20 hard key bit 0x20, as the
 // controller would), which comes back here and is handled exactly like the driver's NAV.
 bool g_navKeyPending = false;
+uint8_t g_navKeyBit = 0x20;            // NAV; MENU (0x01) for /fs/ram3/nbt-aa-hmi-menu (stuck parking screen)
 // our own C20 (BACK guard, BACK, NAV) comes back here with our own device as its source (car 2026-11-19: 2032): while
 // they can still come back, a C20 does not change the controller's addresses or counter
 long long g_ownC20Until = 0;
@@ -905,6 +906,8 @@ void sendNavIfPending(nbt::most::Client& most) {
     pthread_mutex_lock(&g_backMx);
     if (!g_navKeyPending) { pthread_mutex_unlock(&g_backMx); return; }
     g_navKeyPending = false;
+    const uint8_t bit = g_navKeyBit;
+    const bool menu = bit != 0x20;
     uint16_t src = g_ccsSrc, dst = g_ccsDst;
     const char* from = "last controller key";
     if (!src || !dst) {
@@ -915,14 +918,15 @@ void sendNavIfPending(nbt::most::Client& most) {
     const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
     g_ccsCounter = c2;
     g_ownC20Until = nowMs() + 1000;
-    g_ownNavUntil = nowMs() + 1500;
+    g_ownNavUntil = menu ? 0 : nowMs() + 1500;
     pthread_mutex_unlock(&g_backMx);
-    printf("[Knob] NAV to iDrive for the HMI plugin (%04X->%04X from the %s, counters %02x %02x%s)\n", src, dst, from,
+    printf("[Knob] %s to iDrive for the HMI plugin (%04X->%04X from the %s, counters %02x %02x%s)\n", menu ? "MENU" : "NAV",
+           src, dst, from,
            c1, c2, known ? "" : ", controller silent since boot: ff first");
     if (!known) { most.send(rebaseMsg(src, dst)); usleep(100000); }
-    most.send(hardKeyMsg(src, dst, c1, true, 0x20));
+    most.send(hardKeyMsg(src, dst, c1, true, bit));
     usleep(100000);
-    most.send(hardKeyMsg(src, dst, c2, false, 0x20));
+    most.send(hardKeyMsg(src, dst, c2, false, bit));
 }
 
 // main thread: never send from the DSI callback thread
@@ -1672,7 +1676,11 @@ int main(int argc, char** argv) {
         }
         if (!trace && unlink("/fs/ram3/nbt-aa-hmi-nav") == 0) {
             pthread_mutex_lock(&g_backMx);
-            g_navKeyPending = true;
+            g_navKeyPending = true; g_navKeyBit = 0x20;
+            pthread_mutex_unlock(&g_backMx);
+        } else if (!trace && unlink("/fs/ram3/nbt-aa-hmi-menu") == 0) {
+            pthread_mutex_lock(&g_backMx);
+            g_navKeyPending = true; g_navKeyBit = 0x01;
             pthread_mutex_unlock(&g_backMx);
         }
         if (!trace) { sendGuardIfPending(most); sendBackIfPending(most); sendNavIfPending(most); }
