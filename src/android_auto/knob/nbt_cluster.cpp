@@ -1145,12 +1145,13 @@ int main(int argc, char** argv) {
     int lastBar = -1; unsigned lastBmw = 0;
     // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
     // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
-    // is shown for 8 s in the top text line, like iDrive's own track pop-up. File no-hud-track in the package switches
-    // it off. Same car-verified commands as the guidance (204 visibility, 210 text).
-    const bool trackOn = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/no-hud-track", F_OK) != 0;
+    // is shown in the top text line, like iDrive's own track pop-up: the title for 5 s, then the artist for 5 s (the HUD
+    // has only this one wide text line). Off unless hud-track.on is in the package ("Song on HUD" on the AA page, user
+    // 2026-12-04); read every second, so the switch works at once. Same car-verified commands as the guidance (204, 210).
+    const char* const trackFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
     bool trackShown = false;
-    long long trackUntil = 0, nextTrackRead = 0;
-    std::string lastTrack;
+    long long trackUntil = 0, artistAt = 0, nextTrackRead = 0;
+    std::string lastTrack, trackArtist;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         Nav n;
@@ -1273,19 +1274,28 @@ int main(int argc, char** argv) {
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
         }
-        if (trackOn && !demo && !shown && t >= nextTrackRead) {
+        if (!demo && !shown && t >= nextTrackRead) {
             nextTrackRead = t + 1000;
             NowPlaying np;
-            const bool playing = readNowPlaying(np) && np.state == 2 && !np.song.empty() && aaAudioActive() && aaRunning();
+            const bool trackOn = access(trackFlag, F_OK) == 0;
+            const bool playing = trackOn && readNowPlaying(np) && np.state == 2 && !np.song.empty() && aaAudioActive() && aaRunning();
             const std::string key = np.song + "\x01" + np.artist;
             if (playing && !bmw && key != lastTrack) {
                 std::string line = fitStreet(toIso(np.song));
-                printf("[cluster] track: %s\n", line.c_str());
+                trackArtist = np.artist.empty() ? "" : fitStreet(toIso(np.artist));
+                printf("[cluster] track: %s / %s\n", line.c_str(), trackArtist.c_str());
                 visible(kArea, true); visible(kStreet, true);
                 text(kStreet, line);
-                trackShown = true; trackUntil = t + 8000;
+                trackShown = true;
+                artistAt = trackArtist.empty() ? 0 : t + 5000;
+                trackUntil = t + (trackArtist.empty() ? 5000 : 10000);
             }
             if (playing) lastTrack = key;
+            if (!trackOn && trackShown) trackUntil = t;   // switched off while showing
+        }
+        if (trackShown && !shown && !bmw && artistAt && t >= artistAt && t < trackUntil) {
+            text(kStreet, trackArtist);
+            artistAt = 0;
         }
         if (trackShown && !shown && (t >= trackUntil || bmw)) {
             // iDrive's own navigation took over: its street text is already there, never blank it

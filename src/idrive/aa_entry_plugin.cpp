@@ -64,6 +64,12 @@ const unsigned kRestartState=32;                     // "Restart service" -> ine
 const unsigned kBootState=35, kBootModel=91;         // "Start at boot" -> inert page 35, back to 10
 const char* const kBootOff="/var/opt/hmi/data/rw/NbtAndroidAutoRT/start-at-boot.off";
 bool bootOn() { return access(kBootOff,F_OK)!=0; }   // default: on (no file)
+// "Song on HUD" -> inert page 42, back to 10: nbt_cluster shows the AA song and artist only while hud-track.on exists
+const unsigned kHudTrackState=42, kHudTrackModel=893;
+const char* const kHudTrackOn="/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
+bool hudTrackOn() { return access(kHudTrackOn,F_OK)==0; }   // default: off (no file)
+int g_shownHudTrack=0;
+long long g_lastHudTrackToggleMs=-100000;
 // "Show widget at startup" (user 2026-11-23, was "Trip computer"): only in full width (the box is not shown in split screen anyway; the
 // button is made invisible there, RHMI property 3). On: panel-at-start exists in the package, and nbt_decoder shows the
 // box at every session start (off: hidden until long NAV). Default: off (no file).
@@ -119,7 +125,8 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtBootOn=31, kTxtBootOff=32, kTxtPanelOn=35, kTxtPanelOff=36,
        kTxtDecoderSw=38, kTxtDecoderHw=39, kTxtSizeFull=41 /* 41..44: full width, small, trip only, car only */,
        kTxtReboot=46,
-       kTxtRestartFirst=53 };   // another kind of phone had the picture in this start of the head unit (native_service)
+       kTxtRestartFirst=53,   // another kind of phone had the picture in this start of the head unit (native_service)
+       kTxtHudTrackOn=54, kTxtHudTrackOff=55 };
 void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd>=0)close(fd); }
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
 // QNX spawn() into a new process group, no zombie, stdin/out/err /dev/null. Rate-limited to one start per 30 s.
@@ -511,6 +518,8 @@ public:
         }
         int boot=bootOn()?1:2;
         if(boot!=shownBoot){bmw::TextID tb(boot==1?kTxtBootOn:kTxtBootOff);app->updateModel(kBootModel,tb);shownBoot=boot;}
+        const int hud=hudTrackOn()?1:2;
+        if(hud!=g_shownHudTrack){bmw::TextID th(hud==1?kTxtHudTrackOn:kTxtHudTrackOff);app->updateModel(kHudTrackModel,th);g_shownHudTrack=hud;}
         int dec=decoderHw()?1:2;
         if(dec!=shownDecoder){bmw::TextID td(dec==1?kTxtDecoderHw:kTxtDecoderSw);app->updateModel(kDecoderModel,td);shownDecoder=dec;}
         app->post(this,500);
@@ -629,6 +638,23 @@ public:
             plog("start at boot now",bootOn()?1:0);
         }
         e->shownBoot=0;e->app->post(&e->back,400);
+        return true;
+    }
+    // page 42: switch "Song on HUD", back to page 10 (same guards as page 35)
+    static bool hudTrackFocus(void* self,const bmw::Parcel& p) {
+        Entry* e=static_cast<Entry*>(self);
+        bool focused=false;p.readBool(focused);
+        plog("song on HUD page focus",focused);
+        if(!focused||e->stopping)return true;
+        const long long tm=now_ms();
+        if(!g_entrySeen)plog("song on HUD ignored: page 10 not opened in this boot (restored state)",0);
+        else if(tm-g_lastHudTrackToggleMs<2000)plog("song on HUD ignored: switched just before",0);
+        else{
+            g_lastHudTrackToggleMs=tm;
+            if(hudTrackOn())unlink(kHudTrackOn); else touch(kHudTrackOn);
+            plog("song on HUD now",hudTrackOn()?1:0);
+        }
+        g_shownHudTrack=0;e->app->post(&e->back,400);
         return true;
     }
     static bool restartFocus(void* self,const bmw::Parcel& p) {
@@ -1053,6 +1079,9 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     bmw::ActionDelegate onBoot={&entry,&Entry::bootFocus};
     app->addHandler(kBootState,kFocus,onBoot);
     entry.shownBoot=0;
+    bmw::ActionDelegate onHudTrack={&entry,&Entry::hudTrackFocus};
+    app->addHandler(kHudTrackState,kFocus,onHudTrack);
+    g_shownHudTrack=0;
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};
