@@ -86,9 +86,11 @@ void PluginApp::triggerEvent(unsigned event) { events.push_back(event); }
 void PluginApp::updateModel(unsigned, int) {}
 void PluginApp::updateModel(unsigned, const TextID&) {}
 void PluginApp::updateModel(unsigned, const char*) {}
+void PluginApp::setProperty(unsigned, unsigned, const Parcel&) { abort(); }
 void PluginApp::cdsAddPropertyChangedEventHandler(BasicString<char>&, unsigned, const CdsDelegate&) { abort(); }
 void PluginApp::addHandler(unsigned, unsigned, const ActionDelegate&) { abort(); }
 bool PluginApp::start() { abort(); }
+Parcel::Parcel(bool) { abort(); }
 bool Parcel::readBool(bool&) const { abort(); }
 TextID::TextID(unsigned) {}
 }
