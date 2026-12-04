@@ -4,6 +4,10 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Song on HUD is a setting now, off by default.** New *Song on HUD: on/off* button on the Android Auto page (file
+  `hud-track.on`). When on, a new song shows its title for 5 s and then the artist for 5 s in the HUD / cluster text
+  line (the HUD has only that one wide line). The old `no-hud-track` file is no longer used.
+
 - **HUD distance always there and rounded.** While a turn arrow is up the distance no longer goes blank for a few
   seconds: when the phone sends no distance, the last one for that step stays. Yards (and m / ft) are rounded like the
   phone shows them: 54 yd -> 50, 276 yd -> 300 (steps of 10 / 50 / 100). A number too long for the 5-character field
