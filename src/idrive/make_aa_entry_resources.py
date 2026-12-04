@@ -1,6 +1,6 @@
 """Build the local NbtAndroidAuto plugin package (XML, manifest, text/image zips). Never installs anything.
 Usage: python make_aa_entry_resources.py <output-dir>   (libNbtAndroidAuto.so is built separately in the QNX VM)
-Text ids 2..9 are the status lines (47..56: the menu of 2026-11-27; checkbox texts are in the XML) the plugin switches between (aa_entry_plugin.cpp kTxt*)."""
+Text ids 2..9 are the status lines (50..56: the settings pages; checkbox texts are in the XML) the plugin switches between (aa_entry_plugin.cpp kTxt*)."""
 from pathlib import Path
 import shutil
 import sys
@@ -19,7 +19,7 @@ GERMAN = {
     2: 'Telefon per USB verbinden',
     3: 'Kein Telefon verbunden',
     4: 'Wird gestartet ...',
-    5: ' ',   # session running: no text (user 2026-11-30; a space, an empty text might show its id)
+    5: 'Geraet verbunden',   # session running (back since 2026-12-04, user; a space 2026-11-30 to 12-04)
     6: 'Telefon neu anstecken',
     7: 'Geraet nicht unterstuetzt',
     8: 'Dienst laeuft nicht',
@@ -61,9 +61,6 @@ GERMAN = {
     44: 'Widget size: Car only',
     45: 'Widget size',
     46: 'Bitte System neu starten',
-    47: 'CarPlay / Android Auto nutzen',
-    48: 'CarPlay nutzen',
-    49: 'Android Auto nutzen',
     50: 'Einstellungen',
     51: 'Erweitert',
     52: 'Zuruecksetzen',
@@ -81,13 +78,16 @@ GERMAN = {
     64: 'NAV zu CarPlay / Android Auto',
     65: 'NAV zu CarPlay',
     66: 'NAV zu Android Auto',
+    67: 'Fuer CarPlay / Android Auto Einstellungen OPTION druecken.',
+    68: 'Fuer CarPlay Einstellungen OPTION druecken.',
+    69: 'Fuer Android Auto Einstellungen OPTION druecken.',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
     2: 'Connect phone via USB',
     3: 'No phone connected',
     4: 'Starting ...',
-    5: ' ',   # session running: no text (user 2026-11-30)
+    5: 'Device connected',   # session running (back since 2026-12-04, user)
     6: 'Reconnect the phone',
     7: 'Unsupported device',
     8: 'Service not running',
@@ -129,9 +129,6 @@ ENGLISH = {
     44: 'Widget size: Car only',
     45: 'Widget size',
     46: 'Please restart the system',
-    47: 'Use CarPlay or Android Auto',
-    48: 'Use CarPlay',
-    49: 'Use Android Auto',
     50: 'Settings',
     51: 'Advanced',
     52: 'Reset',
@@ -149,6 +146,9 @@ ENGLISH = {
     64: 'NAV to CarPlay / Android Auto',
     65: 'NAV to CarPlay',
     66: 'NAV to Android Auto',
+    67: 'Press OPTION for CarPlay / Android Auto Settings.',
+    68: 'Press OPTION for CarPlay Settings.',
+    69: 'Press OPTION for Android Auto Settings.',
 }
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the
@@ -159,6 +159,9 @@ HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
 for texts in (GERMAN, ENGLISH):
     for i, base in enumerate(HOLD_STATUS):
         texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
+    # the line under the status, where the settings are (user 2026-12-04; aa_entry_plugin.cpp kTxtHint*): padded alike
+    for i in (67, 68, 69):
+        texts[i] = ' ' * HOLD_PAD + texts[i]
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:
     for language in languages:

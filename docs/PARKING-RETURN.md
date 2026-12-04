@@ -63,10 +63,11 @@ placement attributes NBT-AAD uses with it (`insertStateID`, `insertAfterFocusID`
 ## The resolution
 
 Since 2026-12-04 the plugin is `applicationType="OnlineServices"`: the entry is under **ConnectedDrive**, and after
-the parking screen iDrive activates our app again by itself. It opens page 10 (the entry's page, the menu), not the
-hold page; the plugin then holds (page 10 -> CarPlay / Android Auto), an ordinary page change in our own app, when
-the picture was on screen before the parking screen (page 10 getting the focus within 6 s of the off). When iDrive
-gives the hold page the focus back by itself, the plugin shows the picture again at the off. The MENU workaround is
+the parking screen iDrive activates our app again by itself. It opened page 10 (the entry's page, the menu then), not
+the hold page, and the plugin held from there (car 2026-12-04: CarPlay back 0.6 s after the off). Since then the
+entry's page is the hold page itself (the menu page is gone), so iDrive's return is expected to land on the picture
+directly; the plugin logs whether it came within 6 s of the off. When iDrive gives the hold page the focus back by
+itself before the off, the plugin shows the picture again at the off. The MENU workaround is
 gone, and so is the phone button's MENU before the show request (the show request alone, as from anywhere in our app).
 
 ## Checking it in the car

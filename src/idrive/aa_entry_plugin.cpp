@@ -2,19 +2,20 @@
 // under Multimedia until 2026-12-04, see the parking assistant below).
 //
 // The picture is not drawn by this page: nbt_decoder shows the car's video window in front of the HMI. This plugin
-//   - the menu (page 10, user 2026-11-27; see "the menu" below): "Use CarPlay / Android Auto", "Connect automatically",
-//     "Listen to audio", Settings (40) with Advanced (42) and "Reset values" (44)
-//   - "Use ..." without a session: the status page 14 creates /fs/ram3/nbt-aa-request (native_service waits for it while
-//     "Connect automatically" is off: gate-on in the package) and shows the connection status (from /fs/ram3/nbt-aa-state,
-//     written by native_service at least every 2 s)
+//   - the main page is the hold state 13 (user 2026-12-04: the entry and start at boot open it directly; the menu page
+//     10 and the status page 14 are gone, see "the pages" below), iDrive's TerminalUI page type. While a session runs it
+//     is in full screen and the picture is shown (/fs/ram3/nbt-aa-hidden removed); without one it is in normal view
+//     (iDrive keeps BACK / MENU there) with the connection status (from /fs/ram3/nbt-aa-state, written by native_service
+//     at least every 2 s) and "Press OPTION for ... Settings" under it. Its focus creates /fs/ram3/nbt-aa-request
+//     (native_service waits for it while "Connect automatically" is off: gate-on in the package).
+//   - OPTION there: iDrive's option panel with Settings (40), Advanced (42) and "Reset values" (44) behind it
 //   - brings Android Auto / CarPlay to the front: iDrive is moved to the inert hold state 13, where controller turns /
-//     pushes / tilts do nothing in iDrive (nbt_knob forwards them to the phone), and the picture is shown
-//     (/fs/ram3/nbt-aa-hidden removed). Same idea as the NBT-AAD reference rhmiapp state 13 and iDrive's own ST_CarPlay
-//     state.
-//   - 13 is iDrive's TerminalUI page type in full screen (2026-11-28): iDrive gives it the controller, so tilts and BACK
-//     stay on it (no more re-holds after BACK / tilts, no more nbt_knob guards)
+//     pushes / tilts do nothing in iDrive (nbt_knob forwards them to the phone). Same idea as the NBT-AAD reference
+//     rhmiapp state 13 and iDrive's own ST_CarPlay state.
+//   - 13 in full screen (2026-11-28): iDrive gives it the controller, so tilts and BACK stay on it (no more re-holds
+//     after BACK / tilts, no more nbt_knob guards)
 //   - MENU / MEDIA / NAV / COM / MAP / OPTION leave the page the iDrive way: the picture hides, the session keeps running
-//     in the background; "Use ..." brings it back at once.
+//     in the background; the entry brings it back at once.
 //   - "Reboot" (Advanced; page 33 asks, Yes leads to the inert page 34, No back to 42): reboots the head unit with nbt_reset
 //     (UDS 11 01 through the gateway).
 // Hold states 13..20 are nested (see "hold states" below). Loop guard: at most 10 hold events per minute.
@@ -94,8 +95,8 @@ const unsigned kTuiFullscreenProperty=13, kTuiAction=726;
 // until one of our pages has been opened (boot: 8..10 events to 13 and to the status page 14, none taken; with the hold
 // state a plain hmiState again, taken at once). An actionEvent on a combinedAction is performed (HmiMain3D
 // CActionEvent::perform: only a plain hmiAction is refused), so until a page of ours has had the focus, hold() sends
-// actionEvent 785: combinedAction 727 = raAction 728 (logged) + hmiAction 729 to page 10, as if the driver had chosen the
-// entry. On page 10 the run() poll then sends the hold event as usual.
+// actionEvent 785: combinedAction 727 = raAction 728 (logged) + hmiAction 729 to the hold state 13, as if the driver had
+// chosen the entry (to page 10 until 2026-12-04, which then held from there).
 const unsigned kEvOpenApp=785, kOpenAppAction=728;
 // In full screen the state also keeps MENU and BACK from iDrive (car 2026-11-28; OPTION, COM, MEDIA, NAV, MAP still
 // reach it). On MENU and a long BACK (a short one goes to the phone), nbt_knob writes kTuiKey; KeyWatch (every 100 ms
@@ -103,26 +104,24 @@ const unsigned kEvOpenApp=785, kOpenAppAction=728;
 // again) and answers with kRekey, on which nbt_knob sends that key to iDrive once more.
 const char* const kTuiKey="/fs/ram3/nbt-aa-tuikey";
 const char* const kRekey="/fs/ram3/nbt-aa-rekey";
-const unsigned kEntryState=10, kHoldState=13, kEvHold=52, kFocus=1, kVisible=11, kStatusModel=4;
-// The full-screen page (13) has its own status line, model 761 (user 2026-12-04: iDrive covers the start of the line
-// there, not on page 14): the same texts with leading spaces, ids kHoldPadFirst.. in the order of kHoldPadOf
-// (make_aa_entry_resources.py, HOLD_STATUS)
-const unsigned kHoldStatusModel=761, kHoldPadFirst=70;
+const unsigned kHoldState=13, kEvHold=52, kFocus=1, kVisible=11;
+// The status line of the hold state 13, model 761 (user 2026-12-04: iDrive covers the start of the line in full
+// screen): the status texts with leading spaces, ids kHoldPadFirst.. in the order of kHoldPadOf
+// (make_aa_entry_resources.py, HOLD_STATUS). Under it model 762, where the settings are (user 2026-12-04: "Press
+// OPTION for CarPlay Settings." / Android Auto / both, by the phone, TargetPoll), with the same leading spaces.
+const unsigned kHoldStatusModel=761, kHoldPadFirst=70, kHintModel=762;
 const unsigned kHoldPadOf[]={2,3,4,5,6,7,8,9,46};
 unsigned holdText(unsigned text) {
     for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
     return text;
 }
-// --- the menu (user 2026-11-27): ConnectedDrive -> "CarPlay / Android Auto" always opens page 10:
-//   "Use CarPlay / Use Android Auto" (button 801, model 750: by the phone's kind) -> hold state 13 while a session runs,
-//     else the status page 14 (target model 5); page 14 asks native_service for the phone (kRequest) and goes on to 13
-//     as soon as the session runs
-//   [x] Connect automatically (802 / model 790): no gate-on in the package; unticked = the phone waits for "Use ..."
-//   [x] Listen to audio (803 / 791): ticked while the main source is Android Auto's / CarPlay's (nbt_knob's
-//     nbt-aa-source vs nbt-aa-auxsource); a click asks nbt_knob (nbt-aa-listen) for that source and play; greyed out
-//     without a session
-//   Settings (804) -> page 40 (also OPTION in Android Auto / CarPlay -> iDrive's option panel -> Settings):
-//     [x] Connect automatically, [x] Listen to ... (827 / 828: the same actions and models as 802 / 803),
+// --- the pages (user 2026-12-04; the menu page 10 of 2026-11-27 and the status page 14 are gone): ConnectedDrive ->
+//   "CarPlay / Android Auto" opens the hold state 13 (above). OPTION there: iDrive's option panel -> Settings, page 40:
+//     [x] Connect automatically (827 / model 790): no gate-on in the package; unticked = the phone waits until our page
+//       is opened (kRequest)
+//     [x] Listen to audio (828 / 791): ticked while the main source is Android Auto's / CarPlay's (nbt_knob's
+//       nbt-aa-source vs nbt-aa-auxsource); a click asks nbt_knob (nbt-aa-listen) for that source and play; greyed out
+//       without a session
 //     [x] Hold BACK to show (no hold-back-off),
 //     [ ] Show info overlay (panel-at-start; also on / off at once, user 2026-11-28),
 //     Advanced -> page 42: [x] Full screen display * (no split800), [ ] Use software decoder * (decoder.sw), [ ] Limit frame rate * (decoder.30fps: the phone
@@ -145,8 +144,8 @@ unsigned holdText(unsigned text) {
 // raBoolModel. Flags are read live by their users (native_service before every connection, nbt_knob on every BACK,
 // nbt_decoder every second); those marked * (in the text) only apply after a reboot.
 const char* const kPkgDir="/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
-const unsigned kStatusState=14, kSettingsState=40, kAdvancedState=42, kResetState=44;
-const unsigned kUseModel=750, kListenButton=803, kListenButton2=828, kPropEnabled=1;
+const unsigned kSettingsState=40, kAdvancedState=42, kResetState=44;
+const unsigned kListenButton=828, kPropEnabled=1;
 // OPTION in Android Auto / CarPlay (user 2026-11-28): the hold state's optionComponents (XML), iDrive's own option
 // panel, titled by model 759, with only Settings (829 -> page 40). Car 2026-11-28: a focus event to page 40 on OPTION
 // was ignored, iDrive's OPTION took the focus.
@@ -199,13 +198,13 @@ const unsigned kEvPoolFirst=200, kEvPoolCount=500, kEvPoolUses=10;   // 500 (use
 // text ids in NbtAndroidAuto_ALL_Texts.zip (make_aa_entry_resources.py)
 enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplug=6, kTxtUnsupported=7,
        kTxtServiceDown=8, kTxtSeveral=9, kTxt169=11, kTxtWide=12, kTxt169On=16, kTxtWideOn=17,
-       kTxtReboot=46, kTxtUseAny=47, kTxtUseCarPlay=48, kTxtUseAndroid=49,
+       kTxtReboot=46,
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
        kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63,
-       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66 };
+       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66, kTxtHintAny=67, kTxtHintCarPlay=68, kTxtHintAndroid=69 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
-// checkbox (model 757, showModels). Not the Multimedia entry (model 3, stays "CarPlay / Android Auto"): with the entry
+// checkbox (model 757, showModels). Not the entry button (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been
 // entered by hand (car 2026-11-28: start at boot, long BACK).
 const unsigned kTitleModel=759, kListenTextModel=757;
@@ -236,8 +235,6 @@ void launchService() {
     spawn("/bin/sh",3,fdmap,&inh,argv,envp);
     close(nul);
 }
-// set when page 10 got the focus in this boot (pages the HMI restores at boot do not count)
-bool g_entrySeen=false;
 void plog(const char* what,int a);
 // started once from create(): factory-time posts did not run on this HMI (2026-11-06), so a detached thread waits
 // no delay (user 2026-11-12): boot.sh is started as soon as the HMI has created the plugin
@@ -290,13 +287,12 @@ class Entry;
 // Now: kHoldCount nested inert states (13 .. 13+N-1, each the parent of the next, focus event 52 targets the deepest).
 // 2026-11-17: one hold state only. 2026-11-28: a TerminalUI page in full screen keeps the controller and BACK from
 // iDrive itself; the re-holds after BACK, tilt left / right and side panels are gone. Hold events now only for show
-// requests (a long BACK, start at boot, calls, the parking assistant) and "Use ...".
+// requests (a long BACK, start at boot, calls, NAV).
 const unsigned kHoldCount=1;
 // Decides, shortly after a hold state lost focus, what happened:
 //   another hold state has the focus (BACK climbed a level)         -> nothing
 //   a hard key was pressed (flag from nbt_knob)                      -> hide
 //   a hold state is still visible (side panel / popup)              -> one re-hold (rate-limited), else wait
-//   entry page focused (all hold levels used up)                    -> one re-hold
 //   else (MENU, MEDIA, ... left the page)                           -> hide
 class Checker : public bmw::Runnable {
 public:
@@ -375,12 +371,13 @@ bool onHeadlights(void*,const bmw::BasicString<unsigned short>& v){cdsLog("contr
 //   current audio source; ours (f6) has none, so iDrive stayed on its inactive parking screen, took no focus event of
 //   ours, and only a controller key got it off (until 2026-12-04: MENU from nbt_knob, then the hold; until 2026-11-28
 //   NAV). Since 2026-12-04 the plugin is applicationType "OnlineServices" (application 7, the ConnectedDrive menu, car
-//   2026-12-04: the parking screen saves 7 and iDrive comes back into our app by itself). It opens our page 10 (the
-//   entry's page); the plugin then holds (page 10 -> CarPlay, g_pdcReturnUntil), an ordinary page change in our own
-//   app. Already back on the hold page (its focus before the parking assistant's off): the picture again.
+//   2026-12-04: the parking screen saves 7 and iDrive comes back into our app by itself). It opened our page 10 then
+//   (the entry's page) and the plugin held from there; since 2026-12-04 (later) the entry's page is the hold state 13
+//   itself, so iDrive's return is the picture (holdFocus). Already back on the hold page (its focus before the parking
+//   assistant's off): the picture again.
 bool g_pdcFromAa=false;       // the parking assistant came up over the Android Auto picture
 volatile bool g_pdcBack=false; // the parking assistant went off over Android Auto (TargetPoll: see above)
-long long g_pdcReturnUntil=0;  // until then our page 10 getting the focus is iDrive's return after the parking screen
+long long g_pdcReturnUntil=0;  // after the parking assistant's off: iDrive's return expected until then (logged)
 bool g_pdcActive=false;       // parking assistant on: never hold, picture hidden
 // The display coming on (user 2026-12-03): with the car unlocked, the NBT starts with its display off; CarPlay /
 // Android Auto connects and is shown, and when the driver presses START, the display comes on, the picture shows for a
@@ -558,12 +555,11 @@ public:
     }
 };
 CdsSubscribe g_cds;
-// HMI thread, every 250 ms once started: the entry's target (model 5) follows the service state; show requests
-const unsigned kTargetModel=5;
+// HMI thread, every 250 ms once started: titles and texts by the phone, show requests
 class TargetPoll : public bmw::Runnable {
 public:
-    bmw::PluginApp* app; Entry* e; bool active; int target;
-    TargetPoll():app(0),e(0),active(false),target(kStatusState) {}
+    bmw::PluginApp* app; Entry* e; bool active;
+    TargetPoll():app(0),e(0),active(false) {}
     void start() { if(!active&&app){active=true;app->post(this,0);} }
     void run();
 };
@@ -572,10 +568,10 @@ class Entry : public bmw::Runnable {
 public:
     BoxSlot boxSlots[kBoxCount];
     bmw::PluginApp* app;
-    bool stopping, polling, statusFocused, running;
-    bool pdcReturn;   // page 10 has the focus as iDrive's return after the parking screen: on to CarPlay (run)
+    bool stopping, polling, running;
+    bool holdRunning;   // the session ran when the hold state's view was last set (holdView)
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset)
-    unsigned shownText, shownUse, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
+    unsigned shownText, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
     Checker checker;
     Verifier verifier;
@@ -584,8 +580,8 @@ public:
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
     Entry():back(2,"back to the settings page (BACK), there"),
-            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),statusFocused(false),running(false),pdcReturn(false),focusMask(0),visibleMask(0),menuMask(0),
-            shownText(0),shownUse(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false),openPending(false) {
+            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),running(false),holdRunning(false),focusMask(0),visibleMask(0),menuMask(0),
+            shownText(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false) {
         checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
@@ -614,7 +610,6 @@ public:
         if(!opened){   // no page of ours had the focus since the HMI start: open the app first (kEvOpenApp)
             plog(why,(int)holds);
             plog("  app not opened yet since the HMI start: action event",(int)kEvOpenApp);
-            openPending=true;
             app->triggerEvent(kEvOpenApp);
             verify();
             return;
@@ -640,9 +635,7 @@ public:
     }
     // the menu pages' models: each only when it changed
     void showModels(bool force) {
-        if(force){shownUse=shownListenText=shownNavText=0;shownListen=shownListenEnabled=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
-        const unsigned use=g_phoneKind==2?kTxtUseCarPlay:g_phoneKind==1?kTxtUseAndroid:kTxtUseAny;
-        if(use!=shownUse){bmw::TextID tu(use);app->updateModel(kUseModel,tu);shownUse=use;}
+        if(force){shownListenText=shownNavText=0;shownListen=shownListenEnabled=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
         const unsigned lt=g_phoneKind==2?kTxtListenCarPlay:g_phoneKind==1?kTxtListenAndroid:kTxtListenAny;
         if(lt!=shownListenText){bmw::TextID tl(lt);app->updateModel(kListenTextModel,tl);shownListenText=lt;}
         const unsigned nt=g_phoneKind==2?kTxtNavCarPlay:g_phoneKind==1?kTxtNavAndroid:kTxtNavAny;
@@ -658,35 +651,39 @@ public:
             static bmw::Parcel* yes=new bmw::Parcel(true);
             static bmw::Parcel* no=new bmw::Parcel(false);
             app->setProperty(kListenButton,kPropEnabled,en?*yes:*no);
-            app->setProperty(kListenButton2,kPropEnabled,en?*yes:*no);
             shownListenEnabled=en;
         }
     }
-    // HMI thread, every 500 ms while one of our pages has the focus: status text, the menu's models
+    // the hold state's view (user 2026-12-04, 13 is the main page): with a session full screen and the picture shown;
+    // without one normal view, so iDrive keeps BACK / MENU and the controller there, and the hidden flag set (nbt_knob:
+    // the keys are iDrive's). Set at its focus and when the session starts or ends while it has the focus, not in
+    // between: KeyWatch's normal view for the driver's MENU / long BACK stays as it is.
+    void holdView(const char* why) {
+        static bmw::Parcel* on=new bmw::Parcel(true);
+        static bmw::Parcel* off=new bmw::Parcel(false);
+        holdRunning=running;
+        app->setProperty(kHoldState,kTuiFullscreenProperty,running?*on:*off);
+        if(!running)touch(kHidden);
+        else if(!g_pdcActive)unlink(kHidden);
+        plog(why,running?1:0);
+    }
+    // HMI thread, every 500 ms while one of our pages has the focus: status text, the settings' models, the hold state's
+    // view when the session starts or ends on it
     void run() {
         if(stopping||!app){polling=false;return;}
-        if(!statusFocused&&!holdFocused()&&!menuMask){polling=false;return;}
+        if(!holdFocused()&&!menuMask){polling=false;return;}
         unsigned text=readStatus(&running);
         if(text!=shownText){
-            bmw::TextID tx(text);app->updateModel(kStatusModel,tx);
             bmw::TextID th(holdText(text));app->updateModel(kHoldStatusModel,th);
             shownText=text;
         }
         showModels(false);
-        long t=now_s();
-        if(running&&statusFocused&&!holdFocused()&&t-lastAutoHold>=10){lastAutoHold=t;hold("hold (status page, retry)");}
-        if(pdcReturn&&(menuMask&1)&&!holdFocused()&&now_ms()-lastFocusMs>=300){   // after the parking screen: on to 13
-            pdcReturn=false;g_pdcReturnUntil=0;
-            if(running)showHold("after the parking assistant: iDrive is back in our app (page 10) -> CarPlay");
-        }
-        if(openPending&&(menuMask&1)&&!holdFocused()&&now_ms()-lastHoldMs>=1100){   // opened by kEvOpenApp: on to 13
-            openPending=false;
-            if(running)hold("app opened at boot (page 10) -> hold",false);
-        }
+        if(holdFocused()&&running!=holdRunning)
+            holdView(running?"hold state: the session started, full screen, picture shown":"hold state: the session ended, normal view");
         app->post(this,500);
     }
     void startPolling(unsigned delay) { if(!polling&&!stopping){polling=true;app->post(this,delay);} }
-    // page 10 (the menu), 40 (settings), 42 (advanced), 44 (reset): models up to date while one is on screen
+    // pages 40 (settings), 42 (advanced), 44 (reset): models up to date while one is on screen
     static bool menuFocusBit(Entry* e,const bmw::Parcel& p,unsigned bit,const char* what) {
         bool focused=false;p.readBool(focused);
         if(focused)e->menuMask|=bit; else e->menuMask&=~bit;
@@ -695,33 +692,14 @@ public:
         plog(what,focused);
         if(focused)e->opened=true;
         if(focused&&!e->stopping){
-            if(bit==1){g_entrySeen=true;unlink(kLeave);if(readStatus(&e->running)==kTxtServiceDown)launchService();}
-            if(bit==1&&now_ms()<g_pdcReturnUntil)e->pdcReturn=true;   // iDrive's return after the parking screen
             e->showModels(true);
             e->startPolling(50);
         }
         return true;
     }
-    static bool entryFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,1,"menu focus"); }
     static bool settingsFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,2,"settings focus"); }
     static bool advancedFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,4,"advanced focus"); }
     static bool resetFocus(void* self,const bmw::Parcel& p) { return menuFocusBit(static_cast<Entry*>(self),p,8,"reset page focus"); }
-    // page 14 ("Use ..." without a session): the phone for us now, on to Android Auto / CarPlay once it runs
-    static bool statusFocus(void* self,const bmw::Parcel& p) {
-        Entry* e=static_cast<Entry*>(self);
-        bool focused=false;p.readBool(focused);
-        e->statusFocused=focused;e->lastFocusMs=now_ms();
-        if(focused)e->opened=true;
-        e->target.start();
-        plog("status page focus",focused);
-        if(focused&&!e->stopping){
-            unlink(kLeave);                    // the driver came on purpose
-            touch(kRequest);
-            if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
-            e->startPolling(50);if(e->running)e->check(30);
-        }
-        return true;
-    }
     // a checkbox (raAction): flip its flag, tick it as the flag now says (one press per 300 ms)
     static bool boxAction(void* self,const bmw::Parcel&) {
         BoxSlot* slot=static_cast<BoxSlot*>(self);
@@ -794,7 +772,6 @@ public:
     long long showRetryAtMs;
     unsigned evIdx,evUses,evIgnoredSeen;   // focus event pool (kEvPoolFirst..): current event, its uses, ignoredHolds seen
     bool opened;                           // one of our pages had the focus since the HMI start (kEvOpenApp)
-    bool openPending;                      // the app was opened by kEvOpenApp for a show: hold on page 10
     void showHold(const char* why,bool retry=true) {
         const long long before=lastHoldMs;
         hold(why,false);
@@ -808,7 +785,7 @@ public:
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
         if(focused){
-            e->opened=true;e->openPending=false;
+            e->opened=true;
             // back on CarPlay / Android Auto during a call (user 2026-12-01: the driver's own way back, the menu entry or a
             // long BACK, after an iDrive key had ended it for this call, or a call that began in iDrive): iDrive's call
             // screens are sent back again from now on, as for a call that began over CarPlay / Android Auto
@@ -816,10 +793,10 @@ public:
                 g_callStartMs=now_ms();g_callOverAa=true;
                 plog("call: CarPlay / Android Auto on screen again: iDrive's call screens are sent back again",0);
             }
-            unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
-            static bmw::Parcel* on=new bmw::Parcel(true);
-            e->app->setProperty(kHoldState,kTuiFullscreenProperty,*on);
-            plog("TerminalUI: fullscreen property set on the hold state",(int)kHoldState);
+            unlink(kLeave);touch(kRequest);e->ignoredHolds=0;   // the phone for us now (gate-on: it waits for this)
+            if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
+            e->holdView(e->running?"hold state: focus, full screen, picture shown":"hold state: focus, no session, normal view");
+            e->startPolling(50);
             unlink(kTuiKey);   // a key from before this focus does not count
             e->keyWatch.start();
         }
@@ -958,11 +935,11 @@ void TargetPoll::run() {
             bmw::TextID tt(title);app->updateModel(kTitleModel,tt);e->shownTitle=title;
             bmw::TextID ts(g_phoneKind==2?kTxtSettingsCarPlay:g_phoneKind==1?kTxtSettingsAndroid:kTxtSettings);
             app->updateModel(kOptionSettingsModel,ts);
+            bmw::TextID th(g_phoneKind==2?kTxtHintCarPlay:g_phoneKind==1?kTxtHintAndroid:kTxtHintAny);
+            app->updateModel(kHintModel,th);
         }
     }
-    const int want=running?(int)(kHoldState+kHoldCount-1):(int)kStatusState;
-    if(want!=target){app->updateModel(kTargetModel,want);target=want;plog("entry target ->",want);}
-    {   // after the parking assistant (see g_pdcFromAa): iDrive comes back into our app by itself, then CarPlay
+    {   // after the parking assistant (see g_pdcFromAa): iDrive comes back into our app by itself, on the hold state
         const long long now=now_ms();
         if(g_pdcBack){
             g_pdcBack=false;
@@ -971,13 +948,13 @@ void TargetPoll::run() {
             if(running&&e->holdFocused()){if(unlink(kHidden)==0)plog("parking assistant off: iDrive is back on our page by itself, picture shown",0);}
             else if(running){
                 g_pdcReturnUntil=now+6000;
-                if(e->menuMask&1)e->pdcReturn=true;   // page 10 already has the focus
-                plog("parking assistant off: waiting for iDrive to bring our app back (page 10 -> CarPlay)",0);
+                plog("parking assistant off: waiting for iDrive to bring our page back",0);
             }
         }
-        if(g_pdcReturnUntil&&now>g_pdcReturnUntil){
+        if(g_pdcReturnUntil&&(e->holdFocused()||now>g_pdcReturnUntil)){
+            plog(e->holdFocused()?"parking assistant off: iDrive brought our page back":
+                 "parking assistant off: iDrive did not bring our page back within 6 s",0);
             g_pdcReturnUntil=0;
-            if(!e->holdFocused())plog("parking assistant off: iDrive did not bring our app back within 6 s",0);
         }
     }
     {   // iDrive's call screens (see kCall)
@@ -1142,7 +1119,6 @@ void Checker::run() {
         e->showHold("check: focus taken after a show request (NAV: iDrive navigation) -> hold");
         return;
     }
-    if(e->running&&e->statusFocused){e->hold("check: status page reached -> hold");return;}
     plog("check: page left");
     touch(kHidden);                                        // the page was left: hide the picture
 }
@@ -1281,15 +1257,11 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     bmw::PluginApp* app=new bmw::PluginApp(d,bmw::BasicString<char>(name),p,c);
     entry.app=app;entry.stopping=false;entry.polling=false;entry.checker.e=&entry;entry.checker.pending=false;entry.verifier.e=&entry;entry.verifier.pending=false;
     entry.focusMask=entry.visibleMask=0;
-    bmw::ActionDelegate onEntry={&entry,&Entry::entryFocus};
-    app->addHandler(kEntryState,kFocus,onEntry);
     entry.back.app=app;entry.backAdvanced.app=app;
-    entry.target.app=app;entry.target.e=&entry;entry.target.active=false;entry.target.target=kStatusState;
-    bmw::ActionDelegate onStatus={&entry,&Entry::statusFocus};
+    entry.target.app=app;entry.target.e=&entry;entry.target.active=false;
     bmw::ActionDelegate onSettings={&entry,&Entry::settingsFocus};
     bmw::ActionDelegate onAdvanced={&entry,&Entry::advancedFocus};
     bmw::ActionDelegate onReset={&entry,&Entry::resetFocus};
-    app->addHandler(kStatusState,kFocus,onStatus);
     app->addHandler(kSettingsState,kFocus,onSettings);
     app->addHandler(kAdvancedState,kFocus,onAdvanced);
     app->addHandler(kResetState,kFocus,onReset);

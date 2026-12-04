@@ -151,6 +151,19 @@ uint8_t g_ccsCounter = 0;              // its last counter
 // our own C20 (sendHmiKey: MENU / BACK for the HMI plugin) comes back here with our own device as its source (car
 // 2026-11-19: 2032): while they can still come back, a C20 does not change the controller's addresses or counter
 long long g_ownC20Until = 0;
+const char* g_ownKey = "";   // the key sendHmiKey sent last ("MENU" / "BACK"), see ownKey
+// The message a key event comes from (onE5, registered before CcsInput: it runs first for every E5 message, CcsInput's
+// decoder right after it in the same dispatch). Car 2026-12-04, NAV to CarPlay:
+//   - a driver's NAV within 1 s of a BACK of ours was taken for our own key and dropped (the rule then: every key
+//     within 1 s of one of ours). Now our own is a key from our own device, or within 1 s the very key we sent.
+//   - ~1-3 s after NAV over CarPlay, as iDrive opened its navigation, a "MAP" key (TEL on this controller) came that
+//     nobody pressed: CarPlay's Phone app was asked for and the plugin sent BACK. A key counts as the driver's only
+//     from the controller: the source and protocol of its knob turns (C10: the older CCS protocol, keys in C20; C46:
+//     CCS35up, keys in C47 / C4F). Every hard key's message goes to the log (which one that MAP was is not known yet).
+struct E5Msg { bool valid; uint16_t src, dst, fkt; uint8_t inst, op, len, d[8]; };
+E5Msg g_e5 = {false, 0, 0, 0, 0, 0, 0, {0}};
+uint16_t g_ctrlSrc = 0;   // the controller's source address, from its knob turns
+int g_ctrlProto = 0;      // 1: C10 turns, C20 keys; 2: C46 turns, C47 / C4F keys
 
 bool sessionRunning();
 // the Android Auto picture is on screen AND a phone session runs (NAV's audio action)
@@ -172,6 +185,26 @@ void onC20(const nbt::most::View& m, void*) {
         g_ccsSrc = m.src; g_ccsDst = m.dst; g_ccsCounter = m.data[2]; g_counterKnown = true;
     }
     pthread_mutex_unlock(&g_backMx);
+}
+
+// every E5 message, first (see g_e5): remembered for the key events CcsInput makes of it; the controller learned from
+// its first knob turn; C20 from instance 01 to onC20 as before
+void onE5(const nbt::most::View& m, void* user) {
+    g_e5.valid = true;
+    g_e5.src = m.src; g_e5.dst = m.dst; g_e5.fkt = m.fkt; g_e5.inst = m.inst; g_e5.op = m.op;
+    g_e5.len = (uint8_t)(m.len < 255 ? m.len : 255);
+    memset(g_e5.d, 0, sizeof(g_e5.d));
+    if (m.data) memcpy(g_e5.d, m.data, m.len < sizeof(g_e5.d) ? m.len : sizeof(g_e5.d));
+    if (!g_ctrlProto && m.op == 0xC && m.data && !(g_selfDev && m.src == g_selfDev)) {
+        if (m.fkt == 0xC10 && m.len >= 7 && m.data[2] != 0xFF && m.data[5] == 0x1E) g_ctrlProto = 1;
+        else if (m.fkt == 0xC46 && m.len >= 5) g_ctrlProto = 2;
+        if (g_ctrlProto) {
+            g_ctrlSrc = m.src;
+            printf("[Knob] controller: knob turns from %04X (%s): only its keys count\n", m.src,
+                   g_ctrlProto == 1 ? "C10, keys in C20" : "C46, keys in C47 / C4F");
+        }
+    }
+    if (m.inst == 0x01 && m.fkt == 0xC20 && m.op == 0xC) onC20(m, user);
 }
 
 uint8_t nextCounter(uint8_t c) { c = (uint8_t)(c + 1); return c == 0xFF ? 0 : c; }   // 0xFF = "ignore" (firmware)
@@ -2231,6 +2264,7 @@ void sendHmiKey(nbt::most::Client& most, uint8_t bit, const char* what) {
     const uint8_t c1 = nextCounter(g_ccsCounter), c2 = nextCounter(c1);
     g_ccsCounter = c2;
     g_ownC20Until = nowMs() + 1000;
+    g_ownKey = bit == 0x01 ? "MENU" : bit == 0x02 ? "BACK" : "?";
     pthread_mutex_unlock(&g_backMx);
     printf("[Knob] %s to iDrive for the HMI plugin (%04X->%04X from the %s, counters %02x %02x%s)\n", what, src, dst, from,
            c1, c2, known ? "" : ", controller silent since boot: ff first");
@@ -2241,15 +2275,36 @@ void sendHmiKey(nbt::most::Client& most, uint8_t bit, const char* what) {
 }
 
 
+// our own key coming back (see g_e5): from our own device, or within 1 s of sendHmiKey the very key it sent
+bool ownKey(const nbt::car::CcsEvent& ev) {
+    if (g_e5.valid && g_selfDev && g_e5.src == g_selfDev) return true;
+    return nowMs() < g_ownC20Until && !strcmp(ev.what, g_ownKey);
+}
+
 void onKnob(const nbt::car::CcsEvent& ev, void*) {
     char line[48];
     int n;
+    // a key, push or tilt: from the controller only (see g_e5); a hard key's message to the log
+    if (ev.kind == 1 && !ev.cancel && strcmp(ev.what, "PTT") && g_e5.valid) {
+        if (nbt::car::CcsDecoder::slotByName(ev.what) >= 0) {
+            printf("[Knob]   %s %s from E5/%02X %03X op %X %04X->%04X:", ev.what, ev.down ? "down" : "up", g_e5.inst,
+                   g_e5.fkt, g_e5.op, g_e5.src, g_e5.dst);
+            for (unsigned i = 0; i < g_e5.len && i < sizeof(g_e5.d); ++i) printf(" %02x", g_e5.d[i]);
+            printf("\n");
+        }
+        const int proto = g_e5.fkt == 0xC10 || g_e5.fkt == 0xC20 ? 1 : 2;
+        if (g_ctrlProto && !(g_selfDev && g_e5.src == g_selfDev) && (g_e5.src != g_ctrlSrc || proto != g_ctrlProto)) {
+            printf("[Knob] %s %s ignored: not the controller's (its knob turns: %04X, %s)\n", ev.what,
+                   ev.down ? "down" : "up", g_ctrlSrc, g_ctrlProto == 1 ? "C10" : "C46");
+            return;
+        }
+    }
     // BACK on the Android Auto page: short -> the phone (on the release), long -> iDrive (tuiKeysIfNeeded)
     // BACK elsewhere: iDrive's; held long -> Android Auto to the front ("Hold BACK to show", tuiKeysIfNeeded)
     if (ev.keycode == nbt::AAK_BACK && ev.kind == 1) {
         // our own BACK (sendHmiKey, for the HMI plugin) comes back here too: iDrive's, never the phone's (car
         // 2026-12-03: the plugin's BACK after a call also went to the iPhone as a BACK of the driver's)
-        if (nowMs() < g_ownC20Until) {
+        if (ownKey(ev)) {
             printf("[Knob] BACK %s: our own (HMI plugin), not for the phone\n", ev.down ? "down" : "up");
             pthread_mutex_lock(&g_backMx);
             g_backHeld = false;
@@ -2257,7 +2312,7 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
             return;
         }
         const bool hidden = access("/fs/ram3/nbt-aa-hidden", F_OK) == 0;
-        const bool mayShow = ev.down && !ev.cancel && hidden && nowMs() >= g_ownC20Until && sessionRunning() &&
+        const bool mayShow = ev.down && !ev.cancel && hidden && sessionRunning() &&
                              access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hold-back-off", F_OK) != 0;
         pthread_mutex_lock(&g_backMx);
         if (mayShow) { g_backOutHeld = true; g_backOutDownMs = nowMs(); }
@@ -2283,9 +2338,10 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         g_menuHeld = false;
         pthread_mutex_unlock(&g_backMx);
     }
-    // our own hard key (sendHmiKey: MENU after the parking assistant / iDrive's call screen) comes back here too: not
-    // the driver's, so no leave (car 2026-12-01: the plugin took it for "the driver chose iDrive" and dropped its show)
-    if (!ev.keycode && ev.kind == 1 && nowMs() < g_ownC20Until) {
+    // our own hard key (sendHmiKey: MENU for iDrive's call screens, the driver's MENU sent again) comes back here too:
+    // not the driver's, so no leave (car 2026-12-01: the plugin took it for "the driver chose iDrive" and dropped its
+    // show). Only that key (ownKey; car 2026-12-04: the driver's NAV right after our BACK was dropped as ours).
+    if (!ev.keycode && ev.kind == 1 && ownKey(ev)) {
         printf("[Knob] %s %s: our own (HMI plugin), not the driver's\n", ev.what, ev.down ? "down" : "up");
         return;
     }
@@ -2996,8 +3052,10 @@ int main(int argc, char** argv) {
 
     static nbt::most::Client most;
     static nbt::car::CcsInput ccs;
+    // first every E5 message (see g_e5: the key events' messages; onC20 from it), then CcsInput's decoder
+    if (!most.addRoute(0xE5, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onE5, NULL))
+        printf("[Knob] no room for the controller message route\n");
     if (!ccs.attach(most, nbt::car::readCcsConfig(), &onKnob, NULL)) return 3;
-    if (!most.addRoute(0xE5, 0x01, 0xC20, 0xC, &onC20, NULL)) printf("[Knob] no room for the split-screen BACK route\n");
     g_wheelUp = wheelKey("NBT_WHEEL_UP", 87); g_wheelDown = wheelKey("NBT_WHEEL_DOWN", 88); g_wheelPush = wheelKey("NBT_WHEEL_PUSH", 85);
     if (!most.addRoute(0x15, 0x02, nbt::most::kAny, 0xC, &onWheel, NULL)) printf("[Knob] no room for the steering wheel route\n");
     g_auxButton = wheelKey("NBT_AUX_FAVORITE", 0);
@@ -3107,6 +3165,7 @@ int main(int argc, char** argv) {
     while (!g_stop) {
         usleep(20000);
         if (most.state() != nbt::most::kUp) subscribed = false;
+        else if (!g_selfDev) g_selfDev = (uint16_t)most.deviceId();   // our own keys' source (ownKey, g_e5)
         else if (!subscribed) subscribed = sourceNotification(most, true);   // answered with the current source
         // ask the controller for its counter (see g_selfDev): at start, again after 5 s and 30 s if no answer
         if (!trace && most.state() == nbt::most::kUp && counterAsks < 3 && nowMs() >= nextCounterAsk) {
