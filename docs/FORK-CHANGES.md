@@ -44,7 +44,7 @@ screen.
 | Input | Behaviour now |
 | --- | --- |
 | Tilts | Go to the phone only: the hold state is iDrive's TerminalUI page in full screen (2026-11-28), which keeps them from iDrive (the earlier tilt right / BACK tricks sent to iDrive are gone) |
-| BACK | Short press: the phone (sent on the release). Held 700 ms (`NBT_BACK_LONG_MS`): iDrive's BACK; the picture hides, the page goes back to normal view and nbt_knob sends BACK to iDrive again |
+| BACK | Short press: the phone (sent on the release; without a session, on the main page in full screen, iDrive's as a long press). Held 700 ms (`NBT_BACK_LONG_MS`): iDrive's BACK; the picture hides, the page goes back to normal view and nbt_knob sends BACK to iDrive again |
 | BACK held elsewhere | 700 ms: brings Android Auto / CarPlay to the front from any screen ("Hold BACK to show"; iDrive acts on BACK only on the release) |
 | OPTION | Hides the picture; iDrive opens the hold page's option panel ("CarPlay" / "Android Auto") with "CarPlay Settings" / "Android Auto Settings" (plain "Settings" without a phone), which also has "Connect automatically" and "Listen to ..."; BACK there goes back to the picture |
 | MENU | Hides the picture; the full screen page keeps MENU from iDrive, so the page goes back to normal view and nbt_knob sends MENU to iDrive again once the driver's MENU is released |
@@ -178,7 +178,7 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 
 ## iDrive pages (2026-12-04; the menu of 2026-11-27 before)
 
-ConnectedDrive -> **CarPlay / Android Auto** (Multimedia until 2026-12-04) opens the main page directly (user 2026-12-04: no menu page in between, so no flash of it): iDrive's TerminalUI page, in full screen with the picture while a session runs, else in normal view with the connection status ("Device connected" while a session runs) and under it "Press OPTION for CarPlay Settings." (Android Auto / both, by the phone). OPTION there opens the settings. The page titles read **CarPlay** or **Android Auto** while such a phone is connected; the entry itself keeps its name (changed at run time, it broke start at boot). Settings are flag files in the package
+ConnectedDrive -> **CarPlay / Android Auto** (Multimedia until 2026-12-04) opens the main page directly (user 2026-12-04: no menu page in between, so no flash of it): iDrive's TerminalUI page, always in full screen (one look for every status): the picture while a session runs, else the connection status ("Device connected" while a session runs) and under it "Press OPTION for CarPlay Settings." (Android Auto / both, by the phone). OPTION there opens the settings. The page titles read **CarPlay** or **Android Auto** while such a phone is connected; the entry itself keeps its name (changed at run time, it broke start at boot). Settings are flag files in the package
 (`/var/opt/hmi/data/rw/NbtAndroidAutoRT`); `*` = applies after a reboot, everything else at once.
 
 | Item | Flag | Default | Read by |

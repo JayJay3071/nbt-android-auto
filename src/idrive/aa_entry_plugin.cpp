@@ -3,9 +3,9 @@
 //
 // The picture is not drawn by this page: nbt_decoder shows the car's video window in front of the HMI. This plugin
 //   - the main page is the hold state 13 (user 2026-12-04: the entry and start at boot open it directly; the menu page
-//     10 and the status page 14 are gone, see "the pages" below), iDrive's TerminalUI page type. While a session runs it
-//     is in full screen and the picture is shown (/fs/ram3/nbt-aa-hidden removed); without one it is in normal view
-//     (iDrive keeps BACK / MENU there) with the connection status (from /fs/ram3/nbt-aa-state, written by native_service
+//     10 and the status page 14 are gone, see "the pages" below), iDrive's TerminalUI page type, always in full screen
+//     (user 2026-12-04: one look for every status), the picture flag cleared (/fs/ram3/nbt-aa-hidden removed): the
+//     picture while a session runs, else the connection status (from /fs/ram3/nbt-aa-state, written by native_service
 //     at least every 2 s) and "Press OPTION for ... Settings" under it. Its focus creates /fs/ram3/nbt-aa-request
 //     (native_service waits for it while "Connect automatically" is off: gate-on in the package).
 //   - OPTION there: iDrive's option panel with Settings (40), Advanced (42) and "Reset values" (44) behind it
@@ -570,7 +570,6 @@ public:
     BoxSlot boxSlots[kBoxCount];
     bmw::PluginApp* app;
     bool stopping, polling, running;
-    bool holdRunning;   // the session ran when the hold state's view was last set (holdView)
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset)
     unsigned shownText, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
@@ -581,7 +580,7 @@ public:
     KeyWatch keyWatch;
     HoldSlot slots[kHoldCount];
     Entry():back(2,"back to the settings page (BACK), there"),
-            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),running(false),holdRunning(false),focusMask(0),visibleMask(0),menuMask(0),
+            backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
             shownText(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false) {
         checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
@@ -655,21 +654,17 @@ public:
             shownListenEnabled=en;
         }
     }
-    // the hold state's view (user 2026-12-04, 13 is the main page): with a session full screen and the picture shown;
-    // without one normal view, so iDrive keeps BACK / MENU and the controller there, and the hidden flag set (nbt_knob:
-    // the keys are iDrive's). Set at its focus and when the session starts or ends while it has the focus, not in
-    // between: KeyWatch's normal view for the driver's MENU / long BACK stays as it is.
+    // the hold state's view at its focus: full screen, with or without a session (user 2026-12-04: the page without a
+    // session looked different in normal view; one look for every status). The hidden flag cleared either way, so
+    // nbt_knob handles MENU / BACK as on the picture (full screen keeps them from iDrive: KeyWatch's normal view and the
+    // key sent again; a short BACK without a session goes to iDrive that way too, nbt_knob).
     void holdView(const char* why) {
         static bmw::Parcel* on=new bmw::Parcel(true);
-        static bmw::Parcel* off=new bmw::Parcel(false);
-        holdRunning=running;
-        app->setProperty(kHoldState,kTuiFullscreenProperty,running?*on:*off);
-        if(!running)touch(kHidden);
-        else if(!g_pdcActive)unlink(kHidden);
+        app->setProperty(kHoldState,kTuiFullscreenProperty,*on);
+        if(!g_pdcActive)unlink(kHidden);
         plog(why,running?1:0);
     }
-    // HMI thread, every 500 ms while one of our pages has the focus: status text, the settings' models, the hold state's
-    // view when the session starts or ends on it
+    // HMI thread, every 500 ms while one of our pages has the focus: status text, the settings' models
     void run() {
         if(stopping||!app){polling=false;return;}
         if(!holdFocused()&&!menuMask){polling=false;return;}
@@ -679,8 +674,6 @@ public:
             shownText=text;
         }
         showModels(false);
-        if(holdFocused()&&running!=holdRunning)
-            holdView(running?"hold state: the session started, full screen, picture shown":"hold state: the session ended, normal view");
         app->post(this,500);
     }
     void startPolling(unsigned delay) { if(!polling&&!stopping){polling=true;app->post(this,delay);} }
@@ -796,7 +789,7 @@ public:
             }
             unlink(kLeave);touch(kRequest);e->ignoredHolds=0;   // the phone for us now (gate-on: it waits for this)
             if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
-            e->holdView(e->running?"hold state: focus, full screen, picture shown":"hold state: focus, no session, normal view");
+            e->holdView(e->running?"hold state: focus, full screen, picture shown":"hold state: focus, full screen, no session (status)");
             e->startPolling(50);
             unlink(kTuiKey);   // a key from before this focus does not count
             e->keyWatch.start();
