@@ -34,6 +34,9 @@
       <hmiAction id="120" target="13"/>
       <hmiAction id="121" target="39"/>
       <hmiAction id="130" target="40"/>
+      <!-- "Song on HUD: on/off" -> inert page 42, whose focus switches the flag file hud-track.on (default off) and goes
+           back to 10 -->
+      <hmiAction id="890" target="42"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -72,6 +75,8 @@
       <textIdModel id="125" textId="50" preinst="false"/>
       <textIdModel id="148" textId="51" preinst="false"/>
       <textIdModel id="149" textId="52" preinst="false"/>
+      <textIdModel id="893" textId="55" preinst="false"/>
+      <textIdModel id="894" textId="56" preinst="false"/>
       <raDataModel id="131"/>
       <raDataModel id="132"/>
       <raDataModel id="133"/>
@@ -657,6 +662,7 @@
           <!-- user 2026-11-24: picture mode buttons (61 split screen / 62 full width) removed, full width only; the
                widget buttons (96, 107) moved to the Car Panel app -->
           <button id="92" action="90" model="91" text="Start at boot: on"/>
+          <button id="891" action="890" model="893" text="Song on HUD: off"/>
           <button id="102" action="101" model="103" text="Decoder: Software"/>
           <button id="86" action="80" model="82" text="System neu starten"/>
           <label id="128" model="124" text="Version"><properties><property id="2" value="false"/></properties></label>
@@ -727,6 +733,11 @@
       <hmiState id="35" parentId="10" textModel="95" text="Start at boot">
         <components>
           <label id="93" model="94" text="Setting saved"/>
+        </components>
+      </hmiState>
+      <hmiState id="42" parentId="10" textModel="894" text="Song on HUD">
+        <components>
+          <label id="892" model="94" text="Setting saved"/>
         </components>
       </hmiState>
       <hmiState id="36" parentId="10" textModel="99" text="Show widget at startup">

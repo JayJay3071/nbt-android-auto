@@ -150,7 +150,7 @@ iDrive side panel; after leaving Android Auto, the same tilt must work normally 
 | 2b | Steering roller (right side) | AA music playing. Roll up / down one step, push it. | Next / previous track, play/pause |
 | 2c | Roller after phone button | Press the phone button, scroll the contact list. | List scrolls, songs do **not** skip |
 | 2d | Skip buttons (if fitted) | Press next / prev. | May not work yet: see §3 |
-| 3 | Track in HUD / cluster | AA music, no navigation. Skip to a new song. | Song title shows ~8 s in the cluster nav area (and HUD if it mirrors it) |
+| 3 | Track in HUD / cluster | Set **Song on HUD: on** on the AA page. AA music, no navigation. Skip to a new song. | Song title shows 5 s in the cluster nav area / HUD, then the artist 5 s. With **off** (default) nothing shows |
 | 4 | Freeze | Drive normally. | Note time if it freezes |
 | 5 | Source compatibility | Use volume / sources as usual. | No unexpected rear-audio warnings or radio muting |
 | 6 | AA exits, audio keeps playing | Drive normally, popups/PDC etc. | Note time if it happens |
@@ -193,7 +193,7 @@ microphone behavior.
 
 ## Switches (files in `/var/opt/hmi/data/rw/NbtAndroidAutoRT/`)
 - `aa-volume-off` — keep AA gain fixed (if volume behaves oddly / double attenuation).
-- `no-hud-track` — no track line in the cluster.
+- `hud-track.on` — song title and artist in the cluster / HUD ("Song on HUD" on the AA page; off by default).
 - `wheel-off` — steering roller stays with iDrive only.
 - `ptt-assistant` — long press of the steering-wheel voice button also sends the Assistant key over the cable.
 - `tls-allow-date-errors` — opt in to accepting expired or not-yet-valid certificates; all other TLS checks remain.

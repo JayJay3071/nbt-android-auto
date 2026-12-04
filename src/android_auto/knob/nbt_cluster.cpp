@@ -454,6 +454,16 @@ std::string distFromMeters(long long m, int unit) {   // the phone's display uni
     }
     return t;
 }
+// m / ft / yd as the phone's own screen shows them (user 2026-12-04: "54 yd", "33 yd" from the raw meters): steps of 10
+// below 100, of 50 below 500, else of 100
+std::string roundShort(const std::string& in, int unit) {
+    std::string d;
+    for (size_t i = 0; i < in.size(); ++i) if (in[i] != ',') d += in[i];   // "1,100": thousands, never a decimal here
+    if ((unit != 1 && unit != 6 && unit != 7) || d.empty() || d.find_first_not_of("0123456789") != std::string::npos) return in;
+    const long v = atol(d.c_str()), step = v < 100 ? 10 : v < 500 ? 50 : 100;
+    char t[16]; snprintf(t, sizeof(t), "%ld", (v + step / 2) / step * step);
+    return t;
+}
 std::string fitStreet(const std::string& isoIn) {  // 6WB cluster: about 15 characters, cut on the left; HUD: more
     const size_t maxLen = g_hud ? 24 : 15;           // car 2026-11-30: "Street Rd / Example Rd" lost everything after "/"
     std::string iso = isoIn;
@@ -1142,15 +1152,17 @@ int main(int argc, char** argv) {
     bool shown = false, barShown = false;
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
+    std::string heldDist, heldStep;   // last distance of this step: shown while the phone sends none (no blank field)
     int lastBar = -1; unsigned lastBmw = 0;
     // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
     // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
-    // is shown for 8 s in the top text line, like iDrive's own track pop-up. File no-hud-track in the package switches
-    // it off. Same car-verified commands as the guidance (204 visibility, 210 text).
-    const bool trackOn = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/no-hud-track", F_OK) != 0;
+    // is shown in the top text line, like iDrive's own track pop-up: the title for 5 s, then the artist for 5 s (the HUD
+    // has only this one wide text line). Off unless hud-track.on is in the package ("Song on HUD" on the AA page, user
+    // 2026-12-04); read every second, so the switch works at once. Same car-verified commands as the guidance (204, 210).
+    const char* const trackFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
     bool trackShown = false;
-    long long trackUntil = 0, nextTrackRead = 0;
-    std::string lastTrack;
+    long long trackUntil = 0, artistAt = 0, nextTrackRead = 0;
+    std::string lastTrack, trackArtist;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         Nav n;
@@ -1223,6 +1235,14 @@ int main(int argc, char** argv) {
             std::string street = fitStreet(toIso(n.road));
             std::string dist = n.distText;
             if ((dist.empty() || dist == "0") && n.dist > 0) dist = distFromMeters(n.dist, n.unit);   // the phone's text is "0" at times
+            dist = roundShort(dist, n.unit);
+            // user 2026-12-04: with the arrow up the distance went blank for a few seconds now and then (no text from the
+            // phone): keep this step's last one
+            char step[32]; snprintf(step, sizeof(step), "%d|%d|", n.type, n.unit);
+            const std::string stepKey = step + n.road;
+            if (stepKey != heldStep) { heldStep = stepKey; heldDist.clear(); }
+            if (!dist.empty()) heldDist = dist;
+            else if (!heldDist.empty()) dist = heldDist;
             // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
             for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
             if (dist.size() > 5) dist = dist.substr(0, 5);
@@ -1249,6 +1269,7 @@ int main(int argc, char** argv) {
                 // the HUD shows 5 characters at most ("77 yd" ok, "4.6 mi" stayed empty, "593 yd" split): squeeze
                 if (unitField.size() > 5) unitField = dist + unit;
                 if (unitField.size() > 5 && dist.find('.') != std::string::npos) unitField = dist.substr(0, dist.find('.')) + unit;
+                if (unitField.size() > 5) unitField = dist;   // "1100yd" would stay empty: the number alone
                 distField.clear();
             }
             if (street != shownStreet) {
@@ -1256,7 +1277,10 @@ int main(int argc, char** argv) {
                 text(kStreet, street); shownStreet = street;
             }
             if (distField != shownDist) { text(kDist, distField); shownDist = distField; }
-            if (unitField != shownUnit) { text(kUnit, unitField); shownUnit = unitField; }
+            if (unitField != shownUnit) {
+                if (unitField.empty() && shownUnit != "\x01") printf("[cluster] distance blank (phone: '%s', %lld m)\n", n.distText.c_str(), n.dist);
+                text(kUnit, unitField); shownUnit = unitField;
+            }
             // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
             if (n.dist >= 0 && n.dist < kNear) {
                 const int v = (int)(n.dist * 255 / kNear);
@@ -1273,19 +1297,28 @@ int main(int argc, char** argv) {
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
         }
-        if (trackOn && !demo && !shown && t >= nextTrackRead) {
+        if (!demo && !shown && t >= nextTrackRead) {
             nextTrackRead = t + 1000;
             NowPlaying np;
-            const bool playing = readNowPlaying(np) && np.state == 2 && !np.song.empty() && aaAudioActive() && aaRunning();
+            const bool trackOn = access(trackFlag, F_OK) == 0;
+            const bool playing = trackOn && readNowPlaying(np) && np.state == 2 && !np.song.empty() && aaAudioActive() && aaRunning();
             const std::string key = np.song + "\x01" + np.artist;
             if (playing && !bmw && key != lastTrack) {
                 std::string line = fitStreet(toIso(np.song));
-                printf("[cluster] track: %s\n", line.c_str());
+                trackArtist = np.artist.empty() ? "" : fitStreet(toIso(np.artist));
+                printf("[cluster] track: %s / %s\n", line.c_str(), trackArtist.c_str());
                 visible(kArea, true); visible(kStreet, true);
                 text(kStreet, line);
-                trackShown = true; trackUntil = t + 8000;
+                trackShown = true;
+                artistAt = trackArtist.empty() ? 0 : t + 5000;
+                trackUntil = t + (trackArtist.empty() ? 5000 : 10000);
             }
             if (playing) lastTrack = key;
+            if (!trackOn && trackShown) trackUntil = t;   // switched off while showing
+        }
+        if (trackShown && !shown && !bmw && artistAt && t >= artistAt && t < trackUntil) {
+            text(kStreet, trackArtist);
+            artistAt = 0;
         }
         if (trackShown && !shown && (t >= trackUntil || bmw)) {
             // iDrive's own navigation took over: its street text is already there, never blank it
