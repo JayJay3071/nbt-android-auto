@@ -852,8 +852,8 @@ void Verifier::run() {
 //   - at most one start per 30 s (lifted again when the attempt failed)
 // Page 34 says why nothing happens: a guard's reason, or nbt_reset's result. nbt_reset runs through /bin/sh, which
 // writes its exit code to /fs/ram3/nbt-reboot.rc; a Runnable on the HMI thread polls that file every 500 ms for 20 s.
-// The address comes from the file "gateway" in the package (one line); without it nbt_reset uses the head unit's own
-// diagnostic server (127.0.0.1:6801, car 2026-11-24). nbt_reset's output: /fs/ram3/nbt-reboot.log.
+// nbt_reset first uses the head unit's own diagnostic server (127.0.0.1:6801, car 2026-11-24); only when it cannot
+// connect there (exit 1), the address in the file "gateway" (one line), if any. Output: /fs/ram3/nbt-reboot.log.
 const unsigned kSysAskState=33, kSysGoState=34, kSysModel=85;
 enum { kTxtSysRestarting=24, kTxtSysTooEarly=25, kTxtSysRunning=26, kTxtSysOpenAgain=27, kTxtSysNoGateway=28,
        kTxtSysRefused=29, kTxtSysNoAnswer=30 };
@@ -890,9 +890,11 @@ bool sysRunReset() {
     inh.pgroup=SPAWN_NEWPGROUP;
     sigfillset(&inh.sigdefault);
     sigemptyset(&inh.sigmask);
-    // through /bin/sh only to get the exit code into kSysRc (gw: digits and dots only, see sysGateway)
-    char cmd[256];
-    snprintf(cmd,sizeof(cmd),"%s %s; echo $? > %s",kSysTool,gw,kSysRc);
+    // through /bin/sh only to get the exit code into kSysRc (gw: digits and dots only, see sysGateway); a stale gateway
+    // file (169.254.102.32 from 2026-11-12) must not block the local reset
+    char cmd[320];
+    if(gw[0])snprintf(cmd,sizeof(cmd),"%s; r=$?; if [ $r = 1 ]; then %s %s; r=$?; fi; echo $r > %s",kSysTool,kSysTool,gw,kSysRc);
+    else snprintf(cmd,sizeof(cmd),"%s; echo $? > %s",kSysTool,kSysRc);
     char* argv[]={(char*)"/bin/sh",(char*)"-c",cmd,0};
     // the HMI's own environment: its LD_LIBRARY_PATH finds libsocket.so.3 (car 2026-11-12: with PATH only, the loader
     // failed with "Could not load library libsocket.so.3")
