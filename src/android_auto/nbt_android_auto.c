@@ -13,6 +13,7 @@
  * --reset (2026-11-12) is the one exception: usbd_reset_device() on the given device, the software version of pulling
  * the cable (native_service after a failed attempt). The phone's identity: NBT_PHONE_ID, or the accessory ids when
  * NBT_RESET_AOA=1. usbd_reset_device is looked up at run time, so an io-usb without it only fails the reset.
+ * --switch-update sends the NBT Updater identity instead; --update then takes the package from that app (aa_update.c).
  */
 #include <sys/usbdi.h>
 #include <pthread.h>
@@ -28,6 +29,7 @@
 #include "usb_zlp_policy.h"
 #include "usb_transfer_lifecycle.h"
 #include "usb_transport_diag.h"
+#include "aa_update.h"
 #ifdef NBT_AA_CAPTURE
 #include "aa_video_capture.h"
 #endif
@@ -475,6 +477,29 @@ static int tls_transfer(void* context, int input, unsigned char* data, unsigned*
     *size=actual; return 1;
 }
 #endif
+struct update_usb {
+    struct usbd_urb* urb;
+    struct usbd_pipe *input, *output;
+    unsigned char* dma;
+};
+static int update_transfer(void* context, int input, unsigned char* data, unsigned* size) {
+    struct update_usb* c = (struct update_usb*)context;
+    _Uint32t status = 0, actual = 0;
+    int rc, completion_rc, removed_now;
+    if (*size > 16384) return 0;
+    if (!input) memcpy(c->dma, data, *size);
+    rc = bulk_transfer_t(c->urb, input ? c->input : c->output, c->dma, *size, input, &status, &actual,
+                         &completion_rc, input ? 10000 : 5000, 0, 0, 0, 0);
+    pthread_mutex_lock(&lock);
+    removed_now = gone;
+    pthread_mutex_unlock(&lock);
+    if (removed_now) return -1;
+    if (rc != EOK || completion_rc != EOK || (status & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP || actual > *size ||
+        (!input && actual != *size)) return 0;
+    if (input) memcpy(data, c->dma, actual);
+    *size = actual;
+    return 1;
+}
 static unsigned char hello[4096];
 static unsigned hello_size;
 static int valid_hello(const unsigned char* b, unsigned n) {
@@ -588,6 +613,12 @@ static int version_probe(struct usbd_device* device, const usbd_device_instance_
 #endif
     urb = usbd_alloc_urb(NULL); buffer = (unsigned char*)usbd_alloc(65536);
     if (!urb || !buffer) goto done;
+    if (inspect_tls == 5) {
+        struct update_usb c;
+        c.urb = urb; c.input = input; c.output = output; c.dma = buffer;
+        result = nbt_update_run(update_transfer, &c);
+        goto done;
+    }
     memcpy(buffer, version, sizeof(version));
     rc = bulk_transfer(urb, output, buffer, sizeof(version), 0, &status, &actual);
     printf("AA_VERSION_WRITE result=%d status=%08x bytes=%u\n", rc, (unsigned)status, (unsigned)actual);
@@ -631,6 +662,11 @@ int main(int argc, char** argv) {
     static const char* const identity[] = {
         "Android", "Android Auto", "Android Auto", "2.0.1", "", "NBT-AA-TEST"
     };
+    /* NBT Updater (android/): its accessory_filter.xml matches manufacturer + model */
+    static const char* const update_identity[] = {
+        "biofotis", "NbtUpdater", "NBT Android Auto updater", "1",
+        "https://github.com/biofotis/nbt-android-auto/releases", "NBT-UPD"
+    };
 #ifdef NBT_AA_TLS_HANDSHAKE
     if (argc == 2 && !strcmp(argv[1], "--tls-preflight")) {
         alarm(20);
@@ -654,7 +690,8 @@ int main(int argc, char** argv) {
         puts("AA_VERSION_PARSER_OK truncated refused incompatible oversized completion-wait timeout removal-generation");
         return 0;
     }
-    if (argc != 4 || ((switching = !strcmp(argv[1], "--switch-aa")) == 0 &&
+    if (argc != 4 || ((switching = !strcmp(argv[1], "--switch-aa") ? 1 : !strcmp(argv[1], "--switch-update") ? 2 : 0) == 0 &&
+        (inspecting = !strcmp(argv[1], "--update") ? 5 : 0) == 0 &&
 #ifdef NBT_AA_CAPTURE
         (inspecting = !strcmp(argv[1], "--capture-video") ? 4 : 0) == 0 &&
 #endif
@@ -666,9 +703,10 @@ int main(int argc, char** argv) {
         (versioning = !strcmp(argv[1], "--version")) == 0 && (resetting = !strcmp(argv[1], "--reset")) == 0 &&
         strcmp(argv[1], "--query")) ||
         (bus = number(argv[2])) < 0 || (dev = number(argv[3])) < 1) {
-        fputs("Usage: nbt_android_auto --query|--switch-aa|--version|--tls-inspect|--reset bus device\n", stderr); return 2;
+        fputs("Usage: nbt_android_auto --query|--switch-aa|--switch-update|--update|--version|--tls-inspect|--reset bus device\n",
+              stderr); return 2;
     }
-    alarm(inspecting==4 ? (getenv("NBT_AA_LIVE_FIFO") ? 0 : 75) : 20); setvbuf(stdout, NULL, _IOLBF, 0);
+    alarm(inspecting==4 ? (getenv("NBT_AA_LIVE_FIFO") ? 0 : 75) : inspecting==5 ? 900 : 20); setvbuf(stdout, NULL, _IOLBF, 0);
     if ((switching || versioning || inspecting) && !window_active()) {
         puts("AOA_SWITCH_REFUSED_NO_ACCESSORY_WINDOW"); return 3;
     }
@@ -728,8 +766,9 @@ int main(int argc, char** argv) {
            target_bus, target_device);
     if (!switching) { result = 0; goto done; }
     for (i = 0; i < 6; ++i) {
-        size_t size = strlen(identity[i]) + 1;
-        memcpy(buffer, identity[i], size);
+        const char* text = switching == 2 ? update_identity[i] : identity[i];
+        size_t size = strlen(text) + 1;
+        memcpy(buffer, text, size);
         if (!request(urb, pipe, buffer, 52, i, size, 0, &actual)) goto done;
     }
     /* START can cause immediate re-enumeration. Never retry an ambiguous result. */

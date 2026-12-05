@@ -6,12 +6,16 @@ release builds. Rebuild libNbtAndroidAuto.so in the QNX VM after any change to s
 plus nbt_reset ("Restart system" on the Android Auto page);
 the PEM files (public NBT-AAD head-unit identity) then come from --pem-dir (default: rt/ of an existing payload,
 e.g. unpacked from a release ZIP).
+--sign-key (or NBT_UPDATE_KEY) signs manifest.json into manifest.json.sig (ECDSA P-256, openssl): the head unit's
+"Install update from phone" only installs a package with a valid signature (src/android_auto/aa_update.c).
 """
 import argparse
 import hashlib
 import io
 import json
+import os
 import shutil
+import subprocess
 import time
 import zipfile
 from pathlib import Path
@@ -112,6 +116,9 @@ def main():
     parser.add_argument('--dtc-texts', type=Path,
                         help='BMW fault code texts (tools/build_dtc_texts.py) for a payload for your own car only: '
                              'never for a release')
+    parser.add_argument('--sign-key', type=Path, default=os.environ.get('NBT_UPDATE_KEY'),
+                        help='private EC key (PEM) that signs manifest.json for the update from the phone '
+                             '(default: $NBT_UPDATE_KEY)')
     args = parser.parse_args()
     version = args.version
     built = args.built.resolve() if args.built else latest_build().resolve()
@@ -169,6 +176,12 @@ def main():
         print('%-42s %8d%s' % (name, len(data), '  (optional: Car Panel)' if optional else ''))
     (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'files': entries,
                                                   'build_provenance': provenance}, indent=2), encoding='utf-8')
+    if args.sign_key:
+        subprocess.run(['openssl', 'dgst', '-sha256', '-sign', str(args.sign_key), '-out',
+                        str(OUT / 'manifest.json.sig'), str(OUT / 'manifest.json')], check=True)
+        print('signed: manifest.json.sig (update from the phone)')
+    else:
+        print('not signed (no --sign-key): "Install update from phone" will refuse this package')
     print('payload', version, '->', OUT)
 
 

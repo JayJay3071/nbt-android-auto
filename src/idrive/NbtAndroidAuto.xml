@@ -37,6 +37,9 @@
       <!-- "Song on HUD: on/off" -> inert page 42, whose focus switches the flag file hud-track.on (default off) and goes
            back to 10 -->
       <hmiAction id="890" target="42"/>
+      <!-- "Install update from phone" -> page 43: its focus asks native_service for the update (NBT Updater app over
+           USB) and the plugin shows the progress lines in 131..146 -->
+      <hmiAction id="895" target="43"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -77,6 +80,8 @@
       <textIdModel id="149" textId="52" preinst="false"/>
       <textIdModel id="893" textId="55" preinst="false"/>
       <textIdModel id="894" textId="56" preinst="false"/>
+      <textIdModel id="896" textId="57" preinst="false"/>
+      <textIdModel id="897" textId="58" preinst="false"/>
       <raDataModel id="131"/>
       <raDataModel id="132"/>
       <raDataModel id="133"/>
@@ -667,6 +672,25 @@
           <button id="86" action="80" model="82" text="System neu starten"/>
           <label id="128" model="124" text="Version"><properties><property id="2" value="false"/></properties></label>
           <button id="147" action="130" model="148" text="Show logs ..."/>
+          <button id="898" action="895" model="896" text="Install update from phone"/>
+        </components>
+      </hmiState>
+      <!-- update from the phone: progress lines from native_service and nbt_android_auto (update mode), then Restart system -->
+      <hmiState id="43" parentId="10" textModel="897" text="Update from phone">
+        <components>
+          <label id="900" model="131" text=""/>
+          <label id="901" model="132" text=""/>
+          <label id="902" model="133" text=""/>
+          <label id="903" model="134" text=""/>
+          <label id="904" model="135" text=""/>
+          <label id="905" model="136" text=""/>
+          <label id="906" model="137" text=""/>
+          <label id="907" model="138" text=""/>
+          <label id="908" model="139" text=""/>
+          <label id="909" model="140" text=""/>
+          <label id="910" model="141" text=""/>
+          <label id="911" model="142" text=""/>
+          <button id="912" action="80" model="82" text="System neu starten"/>
         </components>
       </hmiState>
       <!-- logs page: a rolling log, the plugin runs logs.sh every 2 s and puts its lines into 131..146, 800..823 -->

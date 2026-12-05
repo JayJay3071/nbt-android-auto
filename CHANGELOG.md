@@ -4,6 +4,12 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Update from the phone.** New *Install update from phone* on the Android Auto page. The new **NBT Updater**
+  Android app downloads the newest release at home; in the car the head unit switches the phone to the app over the
+  USB cable and installs the release from it, no laptop needed. Only packages signed with the release key are
+  installed (`manifest.json.sig`), and nothing changes unless every file arrived complete. See
+  [installer/README.md](installer/README.md#update-from-the-phone-no-laptop).
+
 - **Fault codes with text out of the box.** The Car Panel now ships our own short texts for the most common codes
   (misfires, O2 sensors, cat, thermostat, water pump, battery sensor, VANOS, oil level, brake pads, tyre and PDC
   sensors, key battery, head unit, ...) and a plain name for every control unit (`src/idrive/dtc/dtc-own-texts.txt`).

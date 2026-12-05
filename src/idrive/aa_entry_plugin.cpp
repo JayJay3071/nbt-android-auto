@@ -1055,6 +1055,76 @@ bool logsFocus(void*,const bmw::Parcel& p) {
 }
 
 int g_sysHandlerObject=0;   // a null delegate object makes the HMI skip the handler (car 2026-11-12)
+
+// --- "Install update from phone" (page 43) ------------------------------------------------------------------------------
+// Its focus writes kUpdateRequest; native_service then switches the phone to the NBT Updater app and nbt_android_auto
+// --update installs the signed package from it (src/android_auto/aa_update.c). The page shows the last lines of
+// kUpdateLog (models 131..142, the logs page's) every second while it has the focus.
+const unsigned kUpdateState=43, kUpdateLines=12;
+const char* const kUpdateRequest="/fs/ram3/nbt-aa-update-request";
+const char* const kUpdateLog="/fs/ram3/nbt-aa-update.log";
+long long g_lastUpdateAskMs=-100000;
+void updateLine(const char* text) {
+    int fd=open(kUpdateLog,O_WRONLY|O_CREAT|O_APPEND,0644);
+    if(fd>=0){ssize_t r=write(fd,text,strlen(text));r=write(fd,"\n",1);(void)r;close(fd);}
+}
+class UpdateView : public bmw::Runnable {
+public:
+    bmw::PluginApp* app; bool active, focused;
+    UpdateView():app(0),active(false),focused(false) {}
+    void run() {
+        active=false;
+        if(!app)return;
+        static char buf[4096];
+        static char text[64][kLogsWrap+1];
+        unsigned count=0;
+        int fd=open(kUpdateLog,O_RDONLY);
+        ssize_t n=0;
+        if(fd>=0){
+            off_t size=lseek(fd,0,SEEK_END);
+            lseek(fd,size>(off_t)sizeof(buf)-1?size-(off_t)(sizeof(buf)-1):0,SEEK_SET);
+            n=read(fd,buf,sizeof(buf)-1);close(fd);
+        }
+        buf[n>0?n:0]=0;
+        for(char* p=buf;*p&&count<64;){                   // every line wrapped, the last kUpdateLines shown
+            char* nl=strchr(p,'\n');
+            const size_t len=nl?(size_t)(nl-p):strlen(p);
+            for(size_t at=0;at<len&&count<64;at+=kLogsWrap){
+                const size_t k=len-at<kLogsWrap?len-at:kLogsWrap;
+                snprintf(text[count],sizeof(text[count]),"%.*s",(int)k,p+at);++count;
+            }
+            if(!nl)break;
+            p=nl+1;
+        }
+        const unsigned first=count>kUpdateLines?count-kUpdateLines:0;
+        for(unsigned i=0;i<kUpdateLines;++i)app->updateModel(logsModel(i),first+i<count?text[first+i]:"");
+        if(focused){active=true;app->post(this,1000);}
+    }
+};
+UpdateView g_update;
+bool updateFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    g_update.focused=focused;
+    if(!focused||!g_update.app)return true;
+    const long long tm=now_ms();
+    bool running;
+    if(!g_entrySeen)plog("update from phone ignored: page 10 not opened in this boot (restored state)",0);
+    else if(access(kUpdateRequest,F_OK)==0||tm-g_lastUpdateAskMs<5000)plog("update from phone: already asked",0);
+    else{
+        g_lastUpdateAskMs=tm;
+        unlink(kUpdateLog);
+        if(readStatus(&running)==kTxtServiceDown){
+            updateLine("The Android Auto service is not running: use Restart service first");
+            plog("update from phone refused: service not running",0);
+        } else {
+            updateLine("Update from phone: plug in the phone with NBT Updater installed");
+            touch(kUpdateRequest);
+            plog("update from phone requested",0);
+        }
+    }
+    if(!g_update.active){g_update.active=true;g_update.app->post(&g_update,300);}
+    return true;
+}
 bool sysAskFocus(void*,const bmw::Parcel& p) {
     bool focused=false;p.readBool(focused);
     if(focused){g_sysAsk=mono_s();plog("system restart page focus",1);}
@@ -1124,6 +1194,9 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     g_logs.app=app;
     bmw::ActionDelegate onLogs={&g_sysHandlerObject,&logsFocus};
     app->addHandler(kLogsState,kFocus,onLogs);
+    g_update.app=app;
+    bmw::ActionDelegate onUpdate={&g_sysHandlerObject,&updateFocus};
+    app->addHandler(kUpdateState,kFocus,onUpdate);
     created=true;
     // iDrive restarted without a head-unit boot (user report: "one time the entire iDrive rebooted"): /fs/ram3 survives
     // an HMI restart, so a marker from an earlier load means HmiMain3D started again. boot.sh's watcher then saves an
@@ -1148,7 +1221,7 @@ void destroy(bmw::IPluginApp* p) {
     if(!created)return;
     entry.stopping=true;
     touch(kHidden);
-    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;g_logs.app=0;
+    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;g_logs.app=0;g_update.app=0;
     delete reinterpret_cast<bmw::PluginApp*>(p);   // native handler drops the queued runnable (entry is static)
     entry.app=0;
     created=false;
