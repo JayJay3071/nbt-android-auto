@@ -60,7 +60,9 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
-#ifdef __QNXNTO__
+#if defined(__QNXNTO__) && defined(NBT_OPEN_TOOLCHAIN)
+#include "qnx_spawn_compat.h"   /* the open sysroot has no <spawn.h> */
+#elif defined(__QNXNTO__)
 #include <spawn.h>   /* spawn(), struct inheritance */
 #else
 #include <spawn.h>   /* posix_spawn (host tests) */
@@ -81,6 +83,7 @@
 #include "libavutil/cpu.h"
 #include "libavutil/pixdesc.h"
 #include "nbt_hwdec.h"
+#include "nbt_panel_font.h"
 
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 #define HIDDEN_FILE "/fs/ram3/nbt-aa-hidden"
@@ -148,10 +151,11 @@ static struct {
     long stale_ms, repeat_ms;
     int rows;   /* 0 = the whole picture */
     int hw;     /* --hw */
+    int panel;  /* --panel: this process is the overlay (volume pill), started by the main one */
     const char* self;
     int hwscale; /* --hw-scale: hardware decoding with --rows into stream buffers of the whole coded height (scaled twice) */
     int dummy;   /* --dummy: this process only holds the placeholder stream (see DUMMY_STREAM_ID) */
-} g_opt = {0, 0, 1280, 480, 30, 0, 5000, 50, 0, 0, 0, 0, 0};
+} g_opt = {0, 0, 1280, 480, 30, 0, 5000, 50, 0, 0, 0, 0, 0, 0};
 
 /* rows of a decoded picture that are shown */
 static int shown_rows(int height) { return g_opt.rows && height > g_opt.rows ? g_opt.rows : height; }
@@ -293,6 +297,8 @@ static int car_open(void)
     return 0;
 }
 
+static void panel_open(void);
+
 /* the stream, sized like the first picture: decoder 0 = pictures from VideoFrame, DECODER_H264 = from VideoDecode;
  * source = the part of the picture shown, destination = where it goes in the stream's buffers (both 0 = the whole
  * picture); out_h = the height of those buffers (the window shows a whole buffer), h for the whole picture */
@@ -351,13 +357,18 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
     say("video: stream %dx%d (buffers %dx%d) at %d fps, id %d, %s (window %lu, %dx%d on the display)", w, h, w, out_h,
         g_opt.fps, g_stream_id, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
         g_opt.height);
+    panel_open();
     return 0;
 }
 
 static int car_stream(int w, int h) { return car_stream_with(w, h, 0, SURFACES, 0, 0, h); }
 
+static void panel_hide(void);
+
 static void window_set(int show)
 {
+    if (!show)
+        panel_hide();
     if (!g_car.wal)
         return;
     if (show) {
@@ -437,9 +448,12 @@ static void car_present_surface(const struct picture* p)
 }
 
 /* upload and present one picture; the buffer turns over with every picture the car took */
+static void car_stuck(const char* why);
+
 static void car_present(const struct picture* p)
 {
     static unsigned long presented;
+    static int timeouts;
     if (p->surface) {
         car_present_surface(p);
         return;
@@ -453,8 +467,11 @@ static void car_present(const struct picture* p)
     const long long dt = now_us() - t0;
     if (r < 0) {
         say("video: VideoFrame failed 0x%08x after %lld ms (picture %lu)", r, dt / 1000, p->number);
+        if (dt >= 2000000 && ++timeouts >= 3)
+            car_stuck("3 uploads in a row timed out");
         return;
     }
+    timeouts = 0;
     uint8_t params[64];
     memset(params, 0, sizeof(params));
     params[0] = PICTURE_FRAME;
@@ -471,7 +488,343 @@ static void car_present(const struct picture* p)
 }
 
 
+/* ---- overlay process (nbt_decoder --panel): the volume pill as a WAL sprite over Android Auto's window ----
+ * A WAL sprite (experiments/wal-overlay): an RGBA bitmap the window server draws inside a window. Its own process (a
+ * WAL client of its own: a stuck WAL call does not stop the picture), started by the main one once its stream is up;
+ * the main one tells it over a pipe (its stdin) whether Android Auto's window is shown ('1' / '0'); the end of the
+ * pipe means the main one has ended. Caution: the earlier sprite path for the whole picture deadlocked the WalServer
+ * (docs/DEVELOPMENT.md); a watchdog ends this process if a WAL call blocks for over 4 s. */
+enum { PANEL_BG = 24, PANEL_FG = 235 };
+
+static int panel_glyph(unsigned char c)
+{
+    return c >= 32 && c <= 126 ? c - 32 : c == 0xb0 ? 95 : c >= 1 && c <= 12 ? 95 + c : '?' - 32;
+}
+
+static int panel_width(const char* t)
+{
+    int w = 0;
+    for (; *t; ++t)
+        w += panel_glyphs[panel_glyph((unsigned char)*t)].advance;
+    return w;
+}
+
+/* align: 0 left at x, 1 centred on x, 2 right at x; into any coverage buffer of bw x bh over background level bg */
+static void text_into(uint8_t* buf, int bw, int bh, int bg, const char* t, int x, int top, int align)
+{
+    x -= align == 1 ? panel_width(t) / 2 : align == 2 ? panel_width(t) : 0;
+    for (; *t; ++t) {
+        const int g = panel_glyph((unsigned char)*t);
+        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
+        const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
+        for (int row = 0; row < PANEL_FONT_HEIGHT; ++row) {
+            const int y = top + row;
+            if (y < 0 || y >= bh)
+                continue;
+            for (int col = 0; col < gw; ++col) {
+                const int px = gx + col;
+                const unsigned a = bits[row * gw + col];
+                if (px < 0 || px >= bw || !a)
+                    continue;
+                uint8_t* d = &buf[y * bw + px];
+                const unsigned v = bg + (PANEL_FG - bg) * a / 255;
+                if (v > *d)
+                    *d = (uint8_t)v;
+            }
+        }
+        x += panel_glyphs[g].advance;
+    }
+}
+
+static int panel_read(const char* path, char* buf, size_t size)
+{
+    buf[0] = 0;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    const ssize_t n = read(fd, buf, size - 1);
+    close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    return n > 0;
+}
+
+typedef void* (*spr_create_ptr_fn)(void);
+typedef void (*spr_create_fn)(void*, unsigned long, const void*, unsigned long, unsigned long);
+typedef void (*spr_id_fn)(void*, unsigned long);
+typedef void (*spr_assign_fn)(void*, unsigned long, unsigned long);
+typedef void (*spr_pos_fn)(void*, unsigned long, long, long);
+typedef void (*spr_size_fn)(void*, unsigned long, unsigned long, unsigned long);
+typedef void (*spr_visible_fn)(void*, unsigned long, int);
+/* background colour and opacity: decoder.panelbg, hex RRGGBBAA (user 2026-11-23: to match Android Auto's dark grey
+ * buttons; default 000000B4, translucent black; the car: 323232F0). Read when the overlay process starts. */
+static unsigned g_bg_r = 0, g_bg_g = 0, g_bg_b = 0, g_bg_a = 0xB4;
+
+static struct {
+    void* app;
+    spr_create_fn create;
+    spr_id_fn destroy;
+    spr_assign_fn assign;
+    spr_pos_fn pos;
+    spr_size_fn size;
+    spr_visible_fn visible;
+    unsigned long window;
+    volatile long long busy_since;   /* a WAL call in progress since (ms), 0 = none */
+} g_spr;
+static int g_spr_flip = 1;   /* decoder.panelflip: bit 0 rows reversed (the WalServer reads sprites bottom-up), bit 1 columns */
+
+static void* spr_watchdog(void* arg)
+{
+    (void)arg;
+    for (;;) {
+        usleep(500000);
+        const long long since = g_spr.busy_since;
+        if (since && now_ms() - since > 4000) {
+            say("panel: a WAL call blocked for over 4 s, the overlay process ends");
+            _exit(4);
+        }
+    }
+    return 0;
+}
+
+static int spr_open(void)
+{
+    void* lib = dlopen("/opt/sys/lib/libwal_nvidia.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!lib)
+        lib = dlopen("libwal_nvidia.so", RTLD_NOW | RTLD_GLOBAL);
+    spr_create_ptr_fn create_ptr = lib ? (spr_create_ptr_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface9createPtrEv") : 0;
+    if (create_ptr) {
+        g_spr.create = (spr_create_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface12createSpriteEmPKvmm");
+        g_spr.destroy = (spr_id_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface13destroySpriteEm");
+        g_spr.assign = (spr_assign_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface20assignSpriteToWindowEmm");
+        g_spr.pos = (spr_pos_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface17setSpritePositionEmll");
+        g_spr.size = (spr_size_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface13setSpriteSizeEmmm");
+        g_spr.visible = (spr_visible_fn)dlsym(lib, "_ZN3wal23WalApplicationInterface16setSpriteVisibleEmb");
+    }
+    if (!create_ptr || !g_spr.create || !g_spr.destroy || !g_spr.assign || !g_spr.pos || !g_spr.size || !g_spr.visible) {
+        say("panel: libwal_nvidia.so sprite interface not usable (%s)", lib ? "symbols" : dlerror());
+        return -1;
+    }
+    g_spr.busy_since = now_ms();
+    g_spr.app = create_ptr();
+    g_spr.busy_since = 0;
+    if (!g_spr.app) {
+        say("panel: WalApplicationInterface::createPtr failed");
+        return -1;
+    }
+    g_spr.window = (unsigned long)read_number(RT_DIR "/decoder.panelwin", 1024);
+    g_spr_flip = (int)read_number(RT_DIR "/decoder.panelflip", 1);
+    {
+        FILE* f = fopen(RT_DIR "/decoder.panelbg", "r");
+        unsigned v;
+        if (f) {
+            if (fscanf(f, "%x", &v) == 1) {
+                g_bg_r = v >> 24 & 255;
+                g_bg_g = v >> 16 & 255;
+                g_bg_b = v >> 8 & 255;
+                g_bg_a = v & 255;
+            }
+            fclose(f);
+        }
+    }
+    pthread_t t;
+    if (pthread_create(&t, 0, spr_watchdog, 0) != 0) {
+        say("panel: watchdog could not start");
+        return -1;
+    }
+    say("panel: overlay, window %lu, background %02x%02x%02x%02x", g_spr.window, g_bg_r, g_bg_g, g_bg_b, g_bg_a);
+    return 0;
+}
+
+/* main process: the overlay process and the pipe that tells it whether Android Auto's window is shown */
+static struct {
+    int fd, last, tried;
+    long long sent_at;
+} g_panelc = {-1, -1, 0, 0};
+
+/* Volume pill (user 2026-11-24, as NBT-AAD's volume_osd): iDrive's own volume bar is under Android Auto's window, so
+ * the overlay process shows the car's volume (nbt_knob writes it to VOLUME_FILE on every step) in a second sprite for
+ * VOL_SHOW_MS after each change, while Android Auto's window is shown. Off with volume-osd.off in the package. */
+#define VOLUME_FILE "/fs/ram3/nbt-aa-native/volume"
+enum { VOL_ID = 0x7a41, VOL_W = 400, VOL_H = 56, VOL_X = (1280 - VOL_W) / 2, VOL_Y = 24, VOL_RADIUS = 28,
+       VOL_SHOW_MS = 1500, VOL_BAR_X0 = 112, VOL_BAR_X1 = VOL_W - 84, VOL_BAR_H = 8 };
+static struct {
+    int off, created, shown, pct, dirty;
+    long long until, upload_at;
+    uint8_t draw[VOL_W * VOL_H];
+} g_vol = {0, 0, 0, -1, 0, 0, 0, {0}};
+
+static int vol_inside(double x, double y)
+{
+    const double r = VOL_RADIUS;
+    const double cx = x < r ? r : x > VOL_W - r ? VOL_W - r : x, cy = y < r ? r : y > VOL_H - r ? VOL_H - r : y;
+    return x >= 0 && y >= 0 && x <= VOL_W && y <= VOL_H && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+}
+
+static void vol_upload(int pct)
+{
+    static uint8_t rgba[VOL_W * VOL_H * 4];
+    char t[8];
+    memset(g_vol.draw, PANEL_BG, sizeof(g_vol.draw));
+    text_into(g_vol.draw, VOL_W, VOL_H, PANEL_BG, "Volume", 24, (VOL_H - PANEL_FONT_HEIGHT) / 2, 0);
+    snprintf(t, sizeof(t), "%d%%", pct);
+    text_into(g_vol.draw, VOL_W, VOL_H, PANEL_BG, t, VOL_W - 24, (VOL_H - PANEL_FONT_HEIGHT) / 2, 2);
+    const int fill = VOL_BAR_X0 + (VOL_BAR_X1 - VOL_BAR_X0) * pct / 100, y0 = (VOL_H - VOL_BAR_H) / 2;
+    for (int y = y0; y < y0 + VOL_BAR_H; ++y)
+        for (int x = VOL_BAR_X0; x < VOL_BAR_X1; ++x)
+            g_vol.draw[y * VOL_W + x] = (uint8_t)(x < fill ? PANEL_FG : PANEL_BG + (PANEL_FG - PANEL_BG) * 3 / 10);
+    for (int i = 0; i < VOL_W * VOL_H; ++i) {
+        const int row = i / VOL_W, col = i % VOL_W;
+        const int src = ((g_spr_flip & 1) ? VOL_H - 1 - row : row) * VOL_W + ((g_spr_flip & 2) ? VOL_W - 1 - col : col);
+        const int sx = src % VOL_W, sy = src / VOL_W;
+        int in = 0;
+        for (int s = 0; s < 16; ++s)
+            in += vol_inside(sx + (s % 4 + 0.5) / 4, sy + (s / 4 + 0.5) / 4);
+        const double t2 = (double)(g_vol.draw[src] - PANEL_BG) / (PANEL_FG - PANEL_BG), bga = g_bg_a / 255.0;
+        const double a = t2 + bga * (1 - t2);
+        const double bg[3] = {g_bg_r, g_bg_g, g_bg_b};
+        for (int k = 0; k < 3; ++k)
+            rgba[4 * i + k] = (uint8_t)(a > 0 ? (255 * t2 + bg[k] * bga * (1 - t2)) / a + 0.5 : 0);
+        rgba[4 * i + 3] = (uint8_t)(a * in / 16 * 255 + 0.5);
+    }
+    g_spr.busy_since = now_ms();
+    g_spr.create(g_spr.app, VOL_ID, rgba, VOL_W, VOL_H);
+    if (!g_vol.created) {
+        g_spr.assign(g_spr.app, VOL_ID, g_spr.window);
+        g_spr.pos(g_spr.app, VOL_ID, VOL_X, VOL_Y);
+        g_spr.size(g_spr.app, VOL_ID, VOL_W, VOL_H);
+        g_vol.created = 1;
+    }
+    g_spr.busy_since = 0;
+}
+
+static void vol_show(int show)
+{
+    if (!g_vol.created || show == g_vol.shown)
+        return;
+    g_spr.busy_since = now_ms();
+    g_spr.visible(g_spr.app, VOL_ID, show);
+    g_spr.busy_since = 0;
+    g_vol.shown = show;
+}
+
+/* --panel, every loop pass (100 ms): a new volume shows the pill, VOL_SHOW_MS later it hides; uploads at most 5/s */
+static void vol_policy(void)
+{
+    if (g_vol.off)
+        return;
+    const long long now = now_ms();
+    char buf[16];
+    const int pct = panel_read(VOLUME_FILE, buf, sizeof(buf)) ? atoi(buf) : -1;
+    if (pct >= 0 && pct <= 100 && pct != g_vol.pct) {
+        if (g_vol.pct >= 0 && g_win.shown == 1) {   /* the level at start is no change */
+            g_vol.until = now + VOL_SHOW_MS;
+            g_vol.dirty = 1;
+        }
+        g_vol.pct = pct;
+    }
+    const int want = g_win.shown == 1 && now < g_vol.until;
+    if (want && g_vol.dirty && now >= g_vol.upload_at) {
+        vol_upload(g_vol.pct);
+        g_vol.dirty = 0;
+        g_vol.upload_at = now + 200;
+    }
+    vol_show(want);
+}
+
+static void panel_open(void)
+{
+    if (g_opt.panel || g_opt.dummy || g_panelc.tried)   /* no master switch any more (user 2026-11-23): iDrive's page decides */
+        return;
+    g_panelc.tried = 1;
+    if (g_opt.width < 1259) {
+        say("panel: window only %d wide (split screen), no overlay", g_opt.width);
+        return;
+    }
+    int p[2];
+    if (pipe(p) != 0) {
+        say("panel: pipe: %s", strerror(errno));
+        return;
+    }
+    fcntl(p[1], F_SETFL, O_NONBLOCK);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    char fps[8];
+    snprintf(fps, sizeof(fps), "%d", g_opt.fps);
+    char* const args[] = {(char*)g_opt.self, (char*)"--panel", (char*)"--fps", fps, 0};
+    pid_t pid;
+#ifdef __QNXNTO__
+    /* QNX's own spawn(): fd_map = the child's 0, 1, 2 (stdout / stderr stay the log) */
+    const int fds[3] = {p[0], 1, 2};
+    struct inheritance inh;
+    memset(&inh, 0, sizeof(inh));
+    inh.flags = SPAWN_NOZOMBIE | SPAWN_SETSIGMASK;
+    sigemptyset(&inh.sigmask);
+    pid = spawn(g_opt.self, 3, fds, &inh, args, environ);
+    const int r = pid == -1 ? errno : 0;
+#else
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, p[0], 0);
+    posix_spawn_file_actions_addclose(&fa, p[0]);
+    const int r = posix_spawn(&pid, g_opt.self, &fa, 0, args, environ);
+    posix_spawn_file_actions_destroy(&fa);
+#endif
+    close(p[0]);
+    if (r != 0) {
+        say("panel: %s --panel could not start: %s", g_opt.self, strerror(r));
+        close(p[1]);
+        return;
+    }
+    g_panelc.fd = p[1];
+    say("panel: process %d started", (int)pid);
+}
+
+/* main process: tell the overlay process whether Android Auto's window is shown (on a change, else every second) */
+static void panel_tell(int show, int force)
+{
+    if (g_panelc.fd < 0)
+        return;
+    const long long now = now_ms();
+    if (!force && show == g_panelc.last && now - g_panelc.sent_at < 1000)
+        return;
+    const char c = show ? '1' : '0';
+    if (write(g_panelc.fd, &c, 1) < 0 && errno != EAGAIN) {
+        say("panel: its process has ended (%s)", strerror(errno));
+        close(g_panelc.fd);
+        g_panelc.fd = -1;
+        return;
+    }
+    g_panelc.last = show;
+    g_panelc.sent_at = now;
+}
+
+static void panel_hide(void)
+{
+    if (!g_opt.panel)
+        panel_tell(0, 1);
+}
+
+/* main process: after the window policy, tell the overlay process; force = Android Auto's window was just set */
+static void panel_policy(int force)
+{
+    if (!g_opt.panel)
+        panel_tell(g_win.shown == 1, force);
+}
+
 /* ---- display thread ---- */
+
+/* car 2026-11-24: after the reverse camera every upload (CPU) or VideoDecode (--hw) waits its full timeout for good; a
+ * new stream in the same process got no window either. decoder.stuck makes native_service ask for a reboot. */
+static void car_stuck(const char* why)
+{
+    static int said;
+    if (said)
+        return;
+    said = 1;
+    say("video: %s, the picture needs a reboot (decoder.stuck)", why);
+    const int fd = open("decoder.stuck", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0)
+        close(fd);
+}
 
 /* the newest picture; with nothing new for repeat_ms while the window is shown, the last one again: the car fades the
  * window out when no picture comes for a short while (car 2026-11-19: YouTube Music, ~6 pictures/s, the picture and
@@ -594,13 +947,16 @@ static void window_policy(void)
         if (g_win.shown == 1 && now < g_win.hide_from)
             show = 1;   /* not yet */
     }
-    if (!g_car.ready || (show == g_win.shown && now < g_win.refresh_at))
+    if (!g_car.ready || (show == g_win.shown && now < g_win.refresh_at)) {
+        panel_policy(0);
         return;
+    }
     if (show != g_win.shown)
         say("window: %s", show ? "shown" : "hidden");
     window_set(show);
     g_win.shown = show;
     g_win.refresh_at = now + 2000;
+    panel_policy(1);
 }
 
 /* ---- decoding ---- */
@@ -835,12 +1191,62 @@ static void to_nv12(const AVFrame* f, struct picture* p)
 
 static void picture_out(const AVFrame* f);
 
+/* --hw (car 2026-11-24): the car decodes only while our window is composited. With the parking camera (or another
+ * screen) in front, VideoDecode waited 3 s per picture, the stream backed up and the phone dropped off USB. So while
+ * hidden, or after a stalled picture, nothing goes to the car until the next IDR; keyframe.request asks the session
+ * (nbt_android_auto) for one once Android Auto is on screen again. */
+#define KEYFRAME_REQUEST "keyframe.request"
+static int g_hw_wait_idr;
+static int g_hw_slow;
+static long long g_hw_asked_at;
+
+static int unit_has_idr(const uint8_t* p, size_t n)
+{
+    for (size_t i = 0; i + 3 < n; ++i)
+        if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1 && (p[i + 3] & 0x1f) == 5)
+            return 1;
+    return 0;
+}
+
+static void hw_ask_keyframe(void)
+{
+    const int fd = open(KEYFRAME_REQUEST, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0)
+        close(fd);
+    g_hw_asked_at = now_ms();
+}
+
+static void hw_wait_idr(const char* why)
+{
+    if (g_hw_wait_idr)
+        return;
+    g_hw_wait_idr = 1;
+    avcodec_flush_buffers(g_dec);
+    hw_ask_keyframe();
+    say("hw: %s, nothing to the car until the next key frame", why);
+}
+
 static void decode(uint8_t* data, size_t size)
 {
     if (!g_dec && decoder_open() < 0) {
         say("decoder: FFmpeg H.264 not available");
         g_quit = 1;
         return;
+    }
+    if (g_hw.active) {
+        if (access(HIDDEN_FILE, F_OK) == 0) {
+            hw_wait_idr("Android Auto hidden");
+            return;
+        }
+        if (g_hw_wait_idr) {
+            if (!unit_has_idr(data, size)) {
+                if (now_ms() - g_hw_asked_at >= 3000 && access(KEYFRAME_REQUEST, F_OK) != 0)
+                    hw_ask_keyframe();   /* the session took the request but no key frame came */
+                return;
+            }
+            g_hw_wait_idr = 0;
+            say("hw: key frame, decoding again");
+        }
     }
     memset(data + size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
     AVPacket pkt;
@@ -854,6 +1260,12 @@ static void decode(uint8_t* data, size_t size)
     g_stat.decode_us += dt;
     if (dt > g_stat.decode_max)
         g_stat.decode_max = dt;
+    if (g_hw.active && dt >= 1000000) {
+        hw_wait_idr("a picture took over 1 s");
+        if (++g_hw_slow >= 3)
+            car_stuck("VideoDecode timed out 3 times in a row");
+    } else if (got)
+        g_hw_slow = 0;
     if (r < 0) {
         ++g_stat.errors;
         return;
@@ -1034,6 +1446,39 @@ static int read_session(int fd)
     return -1;
 }
 
+/* --panel: the overlay process; stdin = the main process's pipe */
+static int run_panel(void)
+{
+    if (spr_open() != 0)
+        return 2;
+    g_vol.off = access(RT_DIR "/volume-osd.off", F_OK) == 0;
+    for (;;) {
+        fd_set in;
+        FD_ZERO(&in);
+        FD_SET(0, &in);
+        struct timeval wait = {0, 100000};
+        if (select(1, &in, 0, 0, &wait) > 0) {
+            char buf[64];
+            const ssize_t n = read(0, buf, sizeof(buf));
+            if (n <= 0)
+                break;
+            g_win.shown = buf[n - 1] == '1';
+        }
+        if (g_quit)
+            break;
+        vol_policy();
+    }
+    say("panel: main process gone, overlay removed");
+    vol_show(0);
+    if (g_vol.created) {
+        g_spr.busy_since = now_ms();
+        g_spr.destroy(g_spr.app, VOL_ID);
+        g_spr.busy_since = 0;
+    }
+    usleep(300000);
+    return 0;
+}
+
 /* --dummy: the placeholder stream, until the main process ends */
 static int run_dummy(void)
 {
@@ -1079,6 +1524,8 @@ static void dummy_start(void)
 
 static int run(void)
 {
+    if (g_opt.panel)
+        return run_panel();
     if (!g_opt.bench && car_open() != 0)
         return 2;
     if (g_opt.dummy)
@@ -1161,6 +1608,8 @@ int main(int argc, char** argv)
             g_opt.hw = 1;
         } else if (!strcmp(a, "--hw-scale")) {
             g_opt.hwscale = 1;
+        } else if (!strcmp(a, "--panel")) {
+            g_opt.panel = 1;
         } else if (!strcmp(a, "--dummy")) {
             g_opt.dummy = 1;
         } else if (!strcmp(a, "--rows") && value) {
@@ -1175,7 +1624,7 @@ int main(int argc, char** argv)
             return usage();
     }
     g_opt.self = argv[0];
-    if (!g_opt.input && !g_opt.dummy)
+    if (!g_opt.input && !g_opt.panel && !g_opt.dummy)
         return usage();
     g_opt.stale_ms = read_number("decoder.stale", 5000);
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
@@ -1185,13 +1634,15 @@ int main(int argc, char** argv)
     char timeout[16];
     snprintf(timeout, sizeof(timeout), "%ld", read_number(RT_DIR "/decoder.timeout", 3000));
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
-    if (g_opt.dummy)
+    if (g_opt.panel)
+        say("nbt_decoder --panel: the overlay (volume pill)");
+    else if (g_opt.dummy)
         say("nbt_decoder --dummy: the placeholder stream");
     else
         say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
-    if (g_opt.bench)   /* decoding only: no video calls, no NvKdLaunch */
+    if (g_opt.bench || g_opt.panel)   /* the overlay is only a WAL client: no video calls, no NvKdLaunch */
         _exit(run());
     /* the video calls need libKD's thread setup: run inside NvKdLaunch */
     void* kd = dlopen("libKD.so", RTLD_NOW | RTLD_GLOBAL);

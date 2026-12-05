@@ -9,6 +9,3 @@
 *.xml text eol=lf
 *.manifest text eol=lf
 *.map text eol=lf
-Makefile text eol=lf
-*.ps1 text eol=crlf
-*.cmd text eol=crlf

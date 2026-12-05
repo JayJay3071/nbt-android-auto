@@ -1,9 +1,11 @@
 """Build every program of the installed package from this repository in the QNX 6.5.0 VM.
 
 What it does:
-  1. checks the NBT-AAD checkout (must be commit 41975f2, unmodified)
+  1. checks the NBT-AAD checkout (must match NBT_AAD_REVISION, unmodified)
   2. downloads Mbed TLS 3.6.7 once (SHA-256 checked, cached in .local/), applies the legacy-UTCTime patch and the
-     QNX configuration
+     QNX configuration; clones FFmpeg n2.8.22 once into .local/ for nbt_decoder (files SHA-256 checked, see
+     scripts/ffmpeg_qnx.py) and assembles its assembly with yasm 1.3.0 (downloaded once on Windows); clones lwIP
+     2.2.1 and Monocypher 4.0.2 once into .local/ for nbt_carplay (commits checked, see scripts/carplay_deps.py)
   3. prepares the NBT-AAD core: upstream milestone-7 + scripts/aa_session_overlay.py + patches/*.patch + our
      Mbed TLS crypto backend (src/android_auto/aa_cryptor_mbedtls.cpp)
   4. sends everything plus src/ and scripts/build-qnx.sh to the VM and runs the build there
@@ -13,13 +15,15 @@ What it does:
 Requirements: Python 3.8+, git, OpenSSH (ssh/scp) to the VM, the VM user must not be root.
 Example:
   git clone https://github.com/Sq00ky/Supra-iDrive6-Android-Auto .local/reference-nbt-aad
-  git -C .local/reference-nbt-aad checkout 41975f269b065dbdbc77af9f568387cd22b9ed27
+  git -C .local/reference-nbt-aad checkout cd1d9f87e330f90109068d8ccc3f7fd61f945d89
   python scripts/build_all.py --host qnx-build --hmi-libs /home/nbtbuild/hmi-libs --compare installer/payload
 """
 import argparse
 import hashlib
 import io
+import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,16 +31,18 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 from aa_session_overlay import harden_session
+from abi_provenance import capture_inputs, write_inputs
 from carplay_deps import add_carplay_deps
 from ffmpeg_qnx import add_ffmpeg
 from mbedtls_legacy_time import patch_x509
 from mbedtls_empty_name import patch_x509_empty_name
 
 ROOT = Path(__file__).resolve().parents[1]
-NBT_AAD_REVISION = "41975f269b065dbdbc77af9f568387cd22b9ed27"
+NBT_AAD_REVISION = "cd1d9f87e330f90109068d8ccc3f7fd61f945d89"
 MBEDTLS_VERSION = "3.6.7"
 MBEDTLS_SHA256 = "a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6"
 MBEDTLS_URL = ("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-%s/mbedtls-%s.tar.bz2"
@@ -44,10 +50,12 @@ MBEDTLS_URL = ("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-%s
 # Mbed TLS options the QNX 6.5 gcc 4.4 cannot build
 MBEDTLS_DISABLED = ["MBEDTLS_AESNI_C", "MBEDTLS_HAVE_ASM", "MBEDTLS_PADLOCK_C"]
 # payload binaries built here (installer/payload/<name>)
-PROGRAMS = {"oneplus_native": "rt", "native_service": "rt", "decode_runner": "rt", "fifo_http": "rt",
-            "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt",
+PROGRAMS = {"nbt_android_auto": "rt", "native_service": "rt", "decode_runner": "rt", "fifo_http": "rt",
+            "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt", "audioconn": "rt",
             "nbt_a2i_play": "rt", "nbt_aa_wms": "rt", "nbt_ipod_tap": "rt", "nbt_aa_ipod": "rt", "nbt_bt_inject": "rt",
-            "libNbtAndroidAuto.so": "plugin", "nbt_decoder": "rt", "nbt_reset": "rt", "nbt_carplay": "rt"}
+            "libNbtAndroidAuto.so": "plugin", "nbt_reset": "rt", "nbt_key": "test",
+            "nbt_a2i_beep": "test", "nbt_decoder": "rt", "nbt_carplay_probe": "test",
+            "nbt_carplay": "rt"}
 
 
 def git(*args, cwd=None):
@@ -91,7 +99,7 @@ def add_mbedtls(archive):
                 continue
             data = source.extractfile(item).read()
             if item.name == top + "/library/x509.c":
-                data = patch_x509_empty_name(patch_x509(data.decode())).encode()   # empty name: CarPlay pair record
+                data = patch_x509_empty_name(patch_x509(data.decode())).encode()
             if item.name.endswith("/include/mbedtls/mbedtls_config.h"):
                 config = data.decode()
                 for option in MBEDTLS_DISABLED:
@@ -111,7 +119,7 @@ def add_nbt_aad(archive, checkout):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         base = checkout / "milestone-7"
-        for folder in ("src", "include"):
+        for folder in ("src", "include", "third_party/speexdsp"):
             for path in (base / folder).rglob("*"):
                 if path.is_file():
                     target = work / "milestone-7" / path.relative_to(base)
@@ -128,16 +136,46 @@ def add_nbt_aad(archive, checkout):
         for patch in sorted((ROOT / "patches").glob("*.patch")):
             subprocess.run(["git", "apply", "--whitespace=nowarn", str(patch)], cwd=work, check=True)
             print("applied", patch.name)
+        # 4. original HU_NBT audio output: A2I input_stereo_3 instead of the libasound shim the car does not have
+        #    (car-verified 2026-11-15 with connection 0xb8, see docs/AA-AUDIO-PLAN.md)
+        for name in ("asound_device.cpp", "asound_device.hpp"):
+            (src / "audio" / name).write_bytes(text(ROOT / "src/android_auto/audio_a2i" / name))
         for path in sorted((work / "milestone-7").rglob("*")):
             if path.is_file():
                 archive.add("reference/" + path.relative_to(work / "milestone-7").as_posix(), path.read_bytes())
 
 
+def hmi_stub_sources(contract):
+    filenames = {"libAppFramework.A.so": "app.c", "libCoreFramework.A.so": "core.c",
+                 "libcpp-ne.so.4": "cpp.c"}
+    stubs = contract.get("stubs") if isinstance(contract, dict) else None
+    if not isinstance(stubs, dict) or set(stubs) != set(filenames):
+        raise ValueError("HMI contract must specify exactly the three stub libraries")
+    sources, seen = {}, set()
+    for library, filename in filenames.items():
+        symbols = stubs[library]
+        if not isinstance(symbols, list) or not symbols or any(
+                not isinstance(symbol, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", symbol)
+                for symbol in symbols):
+            raise ValueError("Invalid HMI stub symbols for " + library)
+        if len(set(symbols)) != len(symbols) or seen.intersection(symbols):
+            raise ValueError("Duplicate HMI stub symbol in " + library)
+        seen.update(symbols)
+        sources[filename] = "".join("void %s(void) {}\n" % symbol for symbol in symbols).encode("ascii")
+    return sources
+
+
 def add_repo_sources(archive):
     for folder in ("src/android_auto", "src/idrive", "src/carplay"):
         for path in sorted((ROOT / folder).rglob("*")):
+            if folder == "src/idrive" and path.relative_to(ROOT / folder).parts[:1] == ("hmi-stubs",):
+                continue
             if path.is_file() and path.suffix in (".c", ".cpp", ".h", ".hpp"):
                 archive.add(path.relative_to(ROOT).as_posix(), text(path))
+    contract = text(ROOT / "toolchain/hmi-stubs/contract.json")
+    for filename, source in hmi_stub_sources(json.loads(contract)).items():
+        archive.add("toolchain/hmi-stubs/" + filename, source)
+    archive.add("toolchain/hmi-stubs/contract.json", contract)
     archive.add("build-qnx.sh", text(ROOT / "scripts/build-qnx.sh"), 0o700)
 
 
@@ -148,6 +186,72 @@ def add_expected(archive, payload):
             archive.add("expected/" + name, path.read_bytes())
 
 
+class OpenSSH:
+    def __init__(self):
+        self.ssh = "ssh"
+        self.scp = "scp"
+
+    def local_path(self, path, forward_slashes=False):
+        return Path(path).as_posix() if forward_slashes else str(path)
+
+    def options(self, config, known_hosts, identity):
+        options = []
+        if config.is_file():
+            options += ["-F", self.local_path(config)]
+        if known_hosts.is_file():
+            options += ["-o", "UserKnownHostsFile=" + self.local_path(known_hosts, forward_slashes=True)]
+        if identity:
+            options += ["-i", self.local_path(identity)]
+        return options + ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+
+    def copy(self, options, source, destination):
+        source = self.local_path(source) if isinstance(source, Path) else source
+        destination = self.local_path(destination) if isinstance(destination, Path) else destination
+        return [self.scp, "-O", "-q", *options, source, destination]
+
+
+def hmi_link_mode(log, requested):
+    modes = re.findall(r"^QNX_HMI_LINK=(real|stubs|missing)\s*$", log, re.MULTILINE)
+    if len(modes) != 1 or modes[0] not in (("stubs",) if requested == "stubs" else ("real", "missing")):
+        raise SystemExit("VM reported missing or unexpected HMI link mode; expected " + requested)
+    return modes[0]
+
+
+def hmi_libs_assignment(path):
+    if path == "$HOME" or path.startswith("$HOME/"):
+        return ' HMI_LIBS="$HOME"' + shlex.quote(path[5:]) if path != "$HOME" else ' HMI_LIBS="$HOME"'
+    return " HMI_LIBS=" + shlex.quote(path)
+
+
+def write_provenance(out, toolchain, mode, build_id):
+    plugin = out / "programs" / "libNbtAndroidAuto.so"
+    digest = hashlib.sha256(plugin.read_bytes()).hexdigest() if plugin.is_file() else None
+    metadata = {"schema": 1, "toolchain": toolchain, "hmi_link": mode, "build_id": build_id,
+                "plugin_sha256": digest}
+    (out / "build-provenance.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+
+
+def fetch_programs(client, options, host, folder, programs, mode):
+    for name in PROGRAMS:
+        if name == "libNbtAndroidAuto.so" and mode == "missing":
+            print("not built:", name)
+            continue
+        fetched = subprocess.run(client.copy(options, "%s:%s/out/%s" % (host, folder, name), programs / name),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if fetched.returncode != 0:
+            raise SystemExit("Failed to fetch %s; VM build files retained at %s:\n%s" %
+                             (name, folder, fetched.stdout.decode(errors="replace")))
+        if not (programs / name).is_file() or (programs / name).stat().st_size == 0:
+            raise SystemExit("Fetched %s is missing or empty; VM build files retained at %s" % (name, folder))
+
+
+def create_vm_build_directory(remote, folder):
+    created = remote("umask 077; mkdir -p .nbt-build && mkdir " + folder)
+    if created.returncode != 0:
+        raise SystemExit("Cannot create unique VM build directory %s:\n%s" %
+                         (folder, created.stdout.decode(errors="replace")))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="qnx-build", help="ssh host of the QNX VM (default: qnx-build)")
@@ -155,30 +259,25 @@ def main():
     parser.add_argument("--known-hosts", type=Path, default=ROOT / ".local/known_hosts")
     parser.add_argument("--identity", type=Path, help="ssh private key for the VM (if not set in the ssh config)")
     parser.add_argument("--nbt-aad", type=Path, default=ROOT / ".local/reference-nbt-aad",
-                        help="NBT-AAD checkout at commit 41975f2")
-    parser.add_argument("--hmi-libs", default="$HOME/.nbt-build/hmi-libs",
-                        help="folder IN THE VM with libAppFramework.A.so and libCoreFramework.A.so from your NBT")
+                        help="NBT-AAD checkout at commit %s" % NBT_AAD_REVISION[:7])
+    hmi = parser.add_mutually_exclusive_group()
+    hmi.add_argument("--hmi-libs", help="folder IN THE VM with libAppFramework.A.so and libCoreFramework.A.so")
+    hmi.add_argument("--hmi-stubs", action="store_true", help="link the HMI plugin against link-only BMW stubs")
     parser.add_argument("--compare", type=Path, help="installer payload folder to compare with (e.g. installer/payload)")
     args = parser.parse_args()
 
-    ssh = []
-    if args.ssh_config.is_file():
-        ssh += ["-F", str(args.ssh_config)]
-    if args.known_hosts.is_file():
-        ssh += ["-o", "UserKnownHostsFile=" + str(args.known_hosts)]
-    if args.identity:
-        ssh += ["-i", str(args.identity)]
-    ssh += ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
+    client = OpenSSH()
+    ssh = client.options(args.ssh_config, args.known_hosts, args.identity)
 
     def remote(command, timeout=60):
-        return subprocess.run(["ssh", *ssh, args.host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        return subprocess.run([client.ssh, *ssh, args.host, command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=timeout)
 
     probe = remote('test "`uname -s`" = QNX && test "`uname -r`" = 6.5.0 && test "`id -u`" != 0 && echo VM_OK')
-    if b"VM_OK" not in probe.stdout:
+    if probe.returncode != 0 or b"VM_OK" not in probe.stdout:
         raise SystemExit("The host is not a QNX 6.5.0 VM with a non-root user:\n" + probe.stdout.decode(errors="replace"))
 
-    run_id = "qnx-build-" + time.strftime("%Y%m%dT%H%M%S")
+    run_id = "qnx-build-" + time.strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:8]
     out = ROOT / "build" / run_id
     out.mkdir(parents=True)
     archive_path = out / "source.tar"
@@ -197,30 +296,46 @@ def main():
     if args.compare:
         add_expected(archive, args.compare.resolve())
     archive.close()
+    inputs = capture_inputs(ROOT, out, toolchain="qnx-sdp", selected=PROGRAMS,
+                            nbt_aad=NBT_AAD_REVISION, mbedtls_sha256=MBEDTLS_SHA256)
 
     folder = ".nbt-build/" + run_id
-    remote("umask 077; mkdir -p " + folder)
-    subprocess.run(["scp", "-O", "-q", *ssh, str(archive_path), "%s:%s/source.tar" % (args.host, folder)],
-                   check=True, timeout=300)
+    create_vm_build_directory(remote, folder)
+    try:
+        subprocess.run(client.copy(ssh, archive_path, "%s:%s/source.tar" % (args.host, folder)), check=True, timeout=300)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise SystemExit("Upload failed; VM build directory retained at %s" % folder) from error
     print("building in the VM:", folder, flush=True)
-    result = remote("cd %s && tar xf source.tar && HMI_LIBS=%s sh build-qnx.sh" % (folder, args.hmi_libs), timeout=1800)
+    mode = "stubs" if args.hmi_stubs else "real"
+    hmi_libs = hmi_libs_assignment(args.hmi_libs or "$HOME/.nbt-build/hmi-libs") if mode == "real" else ""
+    require_real = " HMI_REQUIRE_REAL=1" if args.hmi_libs is not None else ""
+    result = remote("cd %s && tar xf source.tar && HMI_MODE=%s%s%s sh build-qnx.sh" %
+                    (folder, mode, hmi_libs, require_real), timeout=1800)
     log = result.stdout.decode(errors="replace")
     (out / "build.log").write_text(log, encoding="utf-8")
-    print(log[log.find("== oneplus_native"):] if "== oneplus_native" in log else log[-3000:])
+    print(log[log.find("== nbt_android_auto"):] if "== nbt_android_auto" in log else log[-3000:])
     if result.returncode != 0 or "BUILD_QNX_DONE" not in log:
+        cleaned = remote("rm -rf " + folder)
+        if cleaned.returncode != 0:
+            print("VM cleanup failed for %s: %s" % (folder, cleaned.stdout.decode(errors="replace")), file=sys.stderr)
         raise SystemExit("VM build failed, full log: " + str(out / "build.log"))
 
+    actual_mode = hmi_link_mode(log, mode)
     programs = out / "programs"
     programs.mkdir()
-    for name in PROGRAMS:
-        fetched = subprocess.run(["scp", "-O", "-q", *ssh, "%s:%s/out/%s" % (args.host, folder, name), str(programs / name)],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if fetched.returncode != 0:
-            print("not built:", name)
+    fetch_programs(client, ssh, args.host, folder, programs, actual_mode)
+    # every run made a new folder in the VM and nothing removed it: the VM disk filled up ("final link failed: Bad file
+    # descriptor", user 2026-11-12). The programs are fetched now, so the folder goes.
+    cleaned = remote("rm -rf " + folder)
+    if cleaned.returncode != 0:
+        raise SystemExit("VM build succeeded but cleanup failed for %s:\n%s" %
+                         (folder, cleaned.stdout.decode(errors="replace")))
     resources = out / "plugin-resources"
     subprocess.run([sys.executable, str(ROOT / "src/idrive/make_aa_entry_resources.py"), str(resources)], check=True)
     shutil.copy(ROOT / "scripts/nbt-aa-boot.sh", programs / "boot.sh")
     shutil.copy(ROOT / "scripts/nbt-aa-restart.sh", programs / "restart.sh")
+    write_provenance(out, "qnx-sdp", actual_mode, run_id)
+    write_inputs(out, inputs, reused=(), hmi_link=actual_mode)
     print("programs:", programs)
     print("plugin XML/manifest/texts:", resources)
     return 0

@@ -1,8 +1,26 @@
 # Android Auto on original HU_NBT: USB bring-up
 
+Historical executable and source names below have been normalized to current names; paths and commands may not match
+the original builds.
+
 > Development log of the USB/TLS/protocol bring-up (state of 2026-11-06). The video tools mentioned here
 > (`Inspect-NbtVideoCapture.py`, `Test-CinemoPixels.py`, `Prepare-NbtVideoFixture.py`, `test_cinemo_*.c`) now live in
 > [experiments/png-pipeline/](../experiments/png-pipeline/). For the current structure see [src/README.md](../src/README.md).
+
+## Interpreting dropout diagnostics
+
+For current builds, correlate `AA_USB_CAPTURE_TARGET session=...` in the capture log with
+`AA_VIDEO_RECOVERY session=... generation=...` and the matching `fifo-http-<session>.<generation>.log`.
+Compare the earliest monotonic `uptime_ms` events before interpreting the later `AA_VIDEO_CAPTURE_STOP`,
+`AA_USB_CANCEL`, or supervisor reset as the cause. `AA_USB_*_CANCELLED` describes intentional shutdown;
+`AA_USB_*_FAILED` reports the transfer phase, completion result and raw status. `actual_valid=0` means
+the reported byte count is not trusted. `DEV_NOANSWER` does not prove a physical unplug, and partial or
+indeterminate USB transfers are not replayed.
+
+The normal video chain can make one video-only restart per incident while keeping the USB capture alive.
+`paused`, `opened`, and `running` record progress; `running` follows delivery of codec configuration and an
+IDR frame. A failed restart falls back to session teardown. Logs can show where the pipeline stopped, but
+host tests and these diagnostics cannot establish the cause of an EHCI or phone-side USB failure.
 
 Status: 2026-11-06. User selected USB and a OnePlus 7 Pro running OxygenOS 12
 (Android 12). Hello NBT menu and text page are visually confirmed on the car.
@@ -49,7 +67,7 @@ followed by continuous frame delivery.
 ## Bounded real-phone video capture prepared
 
 `aa_video_capture.cpp` connects the hardened AASession protocol core to a
-full-duplex transfer bridge. `oneplus_aoa.c --capture-video BUS DEVICE`, in the
+full-duplex transfer bridge. `nbt_android_auto.c --capture-video BUS DEVICE`, in the
 new capture build, uses separate USB URBs and DMA buffers for IN and OUT.
 The session core performs version negotiation, verified TLS, service discovery,
 video setup/focus and acknowledgments. It replaces the discovery-only probe's
@@ -65,7 +83,7 @@ Malformed Annex-B payloads are refused. Root capture prefixes must begin with
 `/fs/ram3/nbt-aa-`; existing output files are not overwritten.
 
 The latest successful build is
-`build/aa-session-20261106T014542Z-f41e2ba1/oneplus_capture`, SHA-256
+`build/aa-session-20261106T014542Z-f41e2ba1/nbt_aa_capture_probe`, SHA-256
 `e61e5a783ff3145be111dd25fd59083919ed9cf53aa448b4ad7b58da5370605c`.
 The simulator verifies actual TLS authentication, encrypted capabilities,
 video setup/focus, session-specific ACK, exact codec/media bytes and PTS,
@@ -274,7 +292,7 @@ This validates the fixture only; **Cinemo and vehicle decoding are not tested**.
 The pinned imageio-ffmpeg 0.6.0 package is installed only in ignored
 `.local/video-tools`; no software was installed in the car.
 
-`src/android_auto/test_decoder_deadline.c` supplies a VM-only supervisor for
+`src/android_auto/test_decoder_deadline.cpp` supplies a VM-only supervisor for
 `./NmeCmdLine -n -a0 -wd 0 -wi 0 -wm 0 -i pattern-800x480.mp4`. It allows
 15 seconds, then terminates only its own child process group, escalating after
 one further second, and reaps the child. Core dumps are disabled for the child;
@@ -389,7 +407,7 @@ existing-HMI integration analysis, not unverified standalone graphics calls.
 
 ## Real-phone authentication and discovery request, 2026-11-06 00:26 CET
 
-The bounded `oneplus_tls --discover 0 2` probe completed version negotiation and
+The bounded `nbt_aa_tls_probe --discover 0 2` probe completed version negotiation and
 verified TLS, then sent exactly one 8-byte plaintext AUTH_COMPLETE control frame
 with status 0. Plaintext framing for this particular control indication follows
 the pinned [aasdk control-channel implementation](https://github.com/f1xpl/aasdk/blob/046b3b381595509d0939fa84b14a90978f46ff63/src/Channel/Control/ControlServiceChannel.cpp).
@@ -421,7 +439,7 @@ and checked absent. Evidence: `.local/aa-discovery-restoration.txt` and
 
 ## Full real-phone TLS handshake, 2026-11-06 00:19 CET
 
-The bounded `oneplus_tls --tls-handshake 0 2` probe completed the handshake on
+The bounded `nbt_aa_tls_probe --tls-handshake 0 2` probe completed the handshake on
 the original NBT with the OnePlus. After version 1.7/status 0, USB transfers were
 322 bytes out, 2353 in, 1218 out, 57 in, all successful. Final marker:
 `AA_USB_TLS12_HANDSHAKE_OK peer_verified=1 no_auth_complete=1 no_projection=1`.
@@ -435,8 +453,8 @@ Changes enabling this result:
   normalizes the parsed time to UTC. Signed DER/TBS bytes remain unchanged.
   This is a deliberate compatibility extension: RFC 5280 requires Zulu encoding.
   No system library, clock, expiry check or signature verification is changed.
-- `test_legacy_time.c` covers the observed dates, leap days, month/year rollover,
-  malformed offsets and invalid dates. `test_certificate_compat.c` confirms both
+- `test_legacy_time.cpp` covers the observed dates, leap days, month/year rollover,
+  malformed offsets and invalid dates. `test_certificate_compat.cpp` confirms both
   public reference certificates retain their raw bytes and valid signatures
   against the captured issuer key, and rejects a modified TBS digest. The latter
   is signature evidence, not independent authentication of the issuer.
@@ -481,7 +499,7 @@ The six-path root selftest verified expiry, SIGTERM and SIGKILL restoration:
 `build/aa-core-20261105T224150Z-294840bc/window-root.log`. Ordinary non-root VM
 builds report ROOT_REQUIRED for this test, not a successful root runtime test.
 
-After a fresh physical reconnect, `oneplus_aoa.c` exclusively attached to the
+After a fresh physical reconnect, `nbt_android_auto.c` exclusively attached to the
 verified OnePlus 22d9:2764 at bus 0/device 2. GET_PROTOCOL returned 2. Sending
 the six Android Auto identity strings and one START request caused re-enumeration
 as 18d1:2d00. The user confirmed the phone displayed Android Auto connected.
@@ -506,7 +524,7 @@ with explicit identity/trust configuration, before service discovery and media.
 
 ## Real-phone TLS first flight, 2026-11-06
 
-`oneplus_aoa --tls-inspect` now sends one fresh TLS 1.2 ClientHello after a
+`nbt_android_auto --tls-inspect` now sends one fresh TLS 1.2 ClientHello after a
 successful AA version exchange. It captures at most 64 KiB/eight USB transfers,
 then closes without finishing TLS or sending AUTH_COMPLETE or application data.
 The ClientHello is generated by `scripts/Inspect-AndroidAutoTls.py hello` on the
@@ -584,8 +602,9 @@ parser audit above are the evidence for this particular phone and TLS build.
 
 ## Reference audit
 
-Pinned reference: Sq00ky/Supra-iDrive6-Android-Auto commit
-41975f269b065dbdbc77af9f568387cd22b9ed27, under .local/reference-nbt-aad.
+This audit used Sq00ky/Supra-iDrive6-Android-Auto commit
+4328560e33d622243b68e8e1bb0766180fd954e5. The current build pin is documented in
+[DEVELOPMENT.md](DEVELOPMENT.md), with the checkout under .local/reference-nbt-aad.
 Its license is PolyForm Noncommercial 1.0.0; any reused source must retain the
 license and required notice, Copyright (c) 2026 nanaisu. Selected protocol
 sources/tests are built in ignored build directories. The adapted AACryptor
@@ -682,12 +701,12 @@ parse path before copying it; no upstream crypto source was modified to
 suppress the warning. This port has not undergone a full compiler/security
 qualification or target performance test.
 
-Reproduction from the project directory (use the real Python executable):
+Reproduction from the project directory on Linux or WSL:
 
-```powershell
-& $python scripts/Test-AndroidAutoCore.py
-& $python scripts/Test-QnxTls.py
-& $python scripts/Test-AndroidAutoSession.py --core-build build/<core-run> --tls-build build/<tls-run>
+```sh
+python3 scripts/Test-AndroidAutoCore.py
+python3 scripts/Test-QnxTls.py
+python3 scripts/Test-AndroidAutoSession.py --core-build build/<core-run> --tls-build build/<tls-run>
 ```
 
 The latter command uses the two successful result directories from the first
@@ -748,7 +767,7 @@ process was stopped. Accessory endpoint ownership remains unknown;
 do not add a competing reader based only on the existence of `/dev/oap02`.
 
 A kernel-only replacement is now implemented as
-`src/android_auto/connection_inventory.c`. It uses ConnectServerInfo to list
+`src/android_auto/connection_inventory.cpp`. It uses ConnectServerInfo to list
 connections from an explicit client PID to an explicit server PID without
 opening devices or sending io_fdinfo requests. The five-second bounded tool
 checks numeric arguments, enumeration limits and query errors. No arguments
@@ -779,11 +798,10 @@ driver. Local sh -n syntax validation and target execution passed. Save its outp
 
 Using the existing local SSH queue helper with a ready session:
 
-```powershell
-& $python C:\NBT-Project\.local\nbt_request.py 'sh -s' --input-file C:\NBT-Project\scripts\Inspect-NbtAndroidAuto.sh --output-file C:\NBT-Project\.local\aa-inventory.txt
+```sh
+python3 tools/nbt_request.py 'sh -s' --input-file scripts/Inspect-NbtAndroidAuto.sh --output-file .local/aa-inventory.txt
 ```
 
-Here $python is the actual Python executable, not the Windows Store alias.
 The script must retain LF newlines. Missing candidates mean only that these
 specific paths were not found; follow up with targeted searches if needed.
 
@@ -796,7 +814,7 @@ the reference daemon or direct-USB driver takeover on this car unchanged.
 
 ## Primary sources
 
-- https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/tree/41975f269b065dbdbc77af9f568387cd22b9ed27
+- https://github.com/Sq00ky/Supra-iDrive6-Android-Auto/tree/4328560e33d622243b68e8e1bb0766180fd954e5 (reference audited above)
 - https://source.android.com/docs/core/interaction/accessories/aoa
 - https://source.android.com/docs/core/interaction/accessories/aoa2
 - https://support.google.com/androidauto/answer/6348019?hl=de

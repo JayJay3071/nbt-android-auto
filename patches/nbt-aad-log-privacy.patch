@@ -1,0 +1,290 @@
+diff --git a/milestone-7/src/aa_session.cpp b/milestone-7/src/aa_session.cpp
+index 3735aa4..3fd69e2 100644
+--- a/milestone-7/src/aa_session.cpp
++++ b/milestone-7/src/aa_session.cpp
+@@ -3,6 +3,7 @@
+ #include <time.h>
+ #include <fcntl.h>
+ #include "nbt_env.hpp"
++#include "log_privacy.hpp"
+ #include "sdr_builder.hpp"
+ #include "crash_handler.hpp"
+ #include <sys/select.h>
+@@ -649,7 +650,7 @@ void AASession::checkRxRecord(uint8_t channel, uint8_t flags, const std::vector<
+     for (int i = 5; i < 13; ++i) seq = (seq << 8) | p[i];
+     bool odd = type != 0x17 || p[1] != 0x03 || p[2] != 0x03 || rlen + 5 != payload.size();
+     bool jump = rx_seq_known_ && seq != rx_seq_next_;
+-    if (odd || jump || rx_records_ <= 32) {
++    if (odd || jump || (rx_records_ <= 32 && nbt::logVerbose())) {
+         char note[64] = "";
+         if (jump) snprintf(note, sizeof(note), " SEQUENCE JUMP (expected %llu)", (unsigned long long)rx_seq_next_);
+         else if (odd) snprintf(note, sizeof(note), " UNEXPECTED HEADER");
+@@ -1134,9 +1135,9 @@ bool AASession::sendSensorEvent(uint32_t sensor_type) {
+         }
+         buildLocationEvent(f, plain);
+         if (location_sent_++ % 60 == 0)
+-            printf("[AASession] >>> Sensor LOCATION event #%u (%.6f, %.6f, accuracy %.1f m, speed %.2f m/s%s, bearing %.1f%s, "
++            printf("[AASession] >>> Sensor LOCATION event #%u (%s, accuracy %.1f m, speed %.2f m/s%s, bearing %.1f%s, "
+                    "altitude %.1f m%s)\n",
+-                   location_sent_, f.lat_e7 / 1e7, f.lon_e7 / 1e7, f.accuracy_e3 / 1000.0, f.speed_e3 / 1000.0,
++                   location_sent_, nbt::logPosition(f.lat_e7, f.lon_e7).c_str(), f.accuracy_e3 / 1000.0, f.speed_e3 / 1000.0,
+                    f.has_speed ? "" : " not sent", f.bearing_e6 / 1e6, f.has_bearing ? "" : " not sent",
+                    f.altitude_e2 / 100.0, f.has_altitude ? "" : " not sent");
+     } else if (sensor_type == 2) { // COMPASS: the newest heading (postCarCompass)
+@@ -1333,9 +1334,11 @@ void AASession::sessionLoop() {
+         {
+             static unsigned frame_count[256];
+             static int verbose = -1;
+-            if (verbose < 0) verbose = getenv("NBT_VERBOSE") ? 1 : 0;
+-            if (!verbose && (channel == 6 || channel == 9 || channel == 12 || channel == 14 ||
+-                             channel == AA_CH_SYSTEM_AUDIO)) {
++            if (verbose < 0) verbose = nbt::logVerbose() ? 1 : 0;   // NBT_VERBOSE=0 used to count as on
++            // Without NBT_VERBOSE no per-frame lines at all (#324): they fill the log, and the message lines below
++            // ("Received ...", "Sent ...") already say what the phone did. Errors are logged either way.
++            if (!verbose) logit = false;
++            else if (channel == 6 || channel == 9 || channel == 12 || channel == 14 || channel == AA_CH_SYSTEM_AUDIO) {
+                 unsigned n = frame_count[channel]++;
+                 logit = (n < 30) || ((n % 300) == 0);
+             }
+@@ -1643,7 +1646,7 @@ void AASession::sessionLoop() {
+                 printf("[AASession] >>> Received VideoFocusIndication on Channel %u.\n", channel);
+             } else if (msg_id == 0x0000 || msg_id == 0x0001) { // AV Media Data (Live H.264 video frames)
+                 media_frames_++;
+-                if ((media_frames_ % 30) == 1) {
++                if (nbt::logVerbose() && (media_frames_ % 30) == 1) {
+                     printf("[AASession] >>> Streaming Media Frame %u on Channel %u (%u bytes)\n",
+                            media_frames_, channel, static_cast<unsigned int>(frame_data.size()));
+                 }
+@@ -1823,7 +1826,7 @@ void AASession::sessionLoop() {
+                     printf("[AASession] >>> ByeByeResponse from the phone: ending the session\n");
+                     break;
+                 } else if (msg_id == 11) { // PingRequest
+-                    printf("[AASession] >>> Received PingRequest. Replying with PingResponse...\n");
++                    if (nbt::logVerbose()) printf("[AASession] >>> Received PingRequest. Replying with PingResponse...\n");
+                     enum { MSG_PING_RESPONSE = 0x000C, F_TIMESTAMP = 1 };
+                     proto::ProtoWriter ping_resp(MSG_PING_RESPONSE);   // echoes the request's timestamp
+                     uint64_t timestamp;
+diff --git a/milestone-7/src/bluetooth_manager.cpp b/milestone-7/src/bluetooth_manager.cpp
+index 2fa6c02..f0ed44c 100644
+--- a/milestone-7/src/bluetooth_manager.cpp
++++ b/milestone-7/src/bluetooth_manager.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+ #include "bluetooth_manager.hpp"
++#include "log_privacy.hpp"
+ #include "dsi_client.hpp"
+ #include "gap_parse.hpp"
+ #include "spp_direction.hpp"
+@@ -145,7 +146,7 @@ void logServiceList(const uint8_t* pl, uint32_t len, bool withError) {
+         snprintf(st, sizeof(st), "%u", i < L.states.size() ? L.states[i] : 0u);
+         sv += (i ? ", " : "") + L.services[i] + "(" + st + ")";
+     }
+-    printf("[BluetoothManager] [%9.3f] phone %s services: %s%s%s\n", upSecBt(), L.address.c_str(), sv.c_str(),
++    printf("[BluetoothManager] [%9.3f] phone %s services: %s%s%s\n", upSecBt(), logMac(L.address).c_str(), sv.c_str(),
+            err ? " | error " : "", err ? gapErrorText(err) : "");
+ }
+ 
+@@ -164,7 +165,7 @@ void updateDevices(DsiClient* c, const std::vector<GapDevice>& d, const char* fr
+                (unsigned)d.size());
+     else
+         printf("[BluetoothManager] [%9.3f] %s: phone '%s' %s is %s over Bluetooth\n", upSecBt(), from,
+-               d[best].name.c_str(), addr.c_str(), connName(conn));
++               d[best].name.c_str(), logMac(addr).c_str(), connName(conn));
+     if (btTrace() && !addr.empty() && conn >= 2) {   // the phone's services: diagnostics only
+         std::vector<uint8_t> p;
+         DsiClient::putString(p, addr.c_str());
+@@ -207,7 +208,7 @@ void onGapData(DsiClient* c, uint32_t type, uint32_t id, uint32_t, const uint8_t
+         const char* what = id == kInfServiceRequest ? "ServiceRequest"
+                          : (id == kInfServiceRequestComplete ? "ServiceRequestComplete" : "ServiceRequestError");
+         printf("[BluetoothManager] [%9.3f] %s from the phone: %s%s%s service '%s'%s\n", upSecBt(), what,
+-               name.empty() ? "" : "'", name.c_str(), name.empty() ? addr.c_str() : ("' " + addr).c_str(), svc.c_str(),
++               name.empty() ? "" : "'", name.c_str(), name.empty() ? logMac(addr).c_str() : ("' " + logMac(addr)).c_str(), svc.c_str(),
+                r.ok() ? "" : " (payload not fully parsed)");
+         pthread_mutex_lock(&g_dirMx);
+         const uint32_t nowSec = monoSec();
+diff --git a/milestone-7/src/car/gps.cpp b/milestone-7/src/car/gps.cpp
+index be88abc..d37b5d3 100644
+--- a/milestone-7/src/car/gps.cpp
++++ b/milestone-7/src/car/gps.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+ #include "car/gps.hpp"
++#include "log_privacy.hpp"
+ 
+ #include "most/client.hpp"
+ 
+@@ -95,7 +96,7 @@ void CarGps::onFix(const most::View& m) {
+     if (r.repeat) return;
+     if (r.stateChanged) {
+         if (r.ok)
+-            printf("[GPS] car GPS fix: %.6f, %.6f (UTC %04u-%02u-%02u %02u:%02u:%02u)\n", f.lat_e7 / 1e7, f.lon_e7 / 1e7,
++            printf("[GPS] car GPS fix: %s (UTC %04u-%02u-%02u %02u:%02u:%02u)\n", nbt::logPosition(f.lat_e7, f.lon_e7).c_str(),
+                    f.year, f.mon, f.day, f.hh, f.mm, f.ss);
+         else
+             printf("[GPS] car GPS: no fix (%02X/%02X fkt %03X, %u bytes)\n", m.fblock, m.inst, m.fkt, (unsigned)m.len);
+@@ -105,11 +106,11 @@ void CarGps::onFix(const most::View& m) {
+     // direction travelled between lines.
+     if (r.logFields) {
+         if (f.ext)
+-            printf("[GPS] fix #%u %02u:%02u:%02u %.6f, %.6f fix=%u hdop=%u vdop=%u speed=%d heading=%u height=%d%s\n",
+-                   r.fixNo, f.hh, f.mm, f.ss, f.lat_e7 / 1e7, f.lon_e7 / 1e7, f.gpsFix, f.hdop, f.vdop, f.speed,
++            printf("[GPS] fix #%u %02u:%02u:%02u %s fix=%u hdop=%u vdop=%u speed=%d heading=%u height=%d%s\n",
++                   r.fixNo, f.hh, f.mm, f.ss, nbt::logPosition(f.lat_e7, f.lon_e7).c_str(), f.gpsFix, f.hdop, f.vdop, f.speed,
+                    f.heading, f.height, r.fixChanged ? " (fix changed)" : "");
+         else
+-            printf("[GPS] fix #%u %.6f, %.6f (%u-byte payload, no extra fields)\n", r.fixNo, f.lat_e7 / 1e7, f.lon_e7 / 1e7,
++            printf("[GPS] fix #%u %s (%u-byte payload, no extra fields)\n", r.fixNo, nbt::logPosition(f.lat_e7, f.lon_e7).c_str(),
+                    (unsigned)m.len);
+     }
+     const bool usable = positionUsable(haveStatus_, status_, statusMs_, m.rxMs);
+diff --git a/milestone-7/src/dsi_client.cpp b/milestone-7/src/dsi_client.cpp
+index cbd991e..d85b37b 100644
+--- a/milestone-7/src/dsi_client.cpp
++++ b/milestone-7/src/dsi_client.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+ #include "dsi_client.hpp"
++#include "log_privacy.hpp"
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -197,8 +198,9 @@ void DsiClient::onDataTramp(void* self, void* istream) {
+     const uint8_t* pl = *reinterpret_cast<const uint8_t* const*>(s + 0x10);
+     uint32_t len  = *reinterpret_cast<const uint32_t*>(s + 0x08);
+     if (!c->quiet_) {
+-        printf("[DsiClient] RX type=0x%x id=0x%x seq=%u len=%u:", type, id, seq, len);
+-        for (uint32_t i = 0; pl && i < len && i < 48; ++i) printf(" %02x", pl[i]);
++        printf("[DsiClient] RX type=0x%x id=0x%x seq=%u len=%u%s", type, id, seq, len, nbt::logVerbose() ? ":" : "");
++        // The payload bytes carry the phone's name and Bluetooth address (and more): NBT_VERBOSE=1 only (#324).
++        for (uint32_t i = 0; nbt::logVerbose() && pl && i < len && i < 48; ++i) printf(" %02x", pl[i]);
+         printf("\n");
+         fflush(stdout);
+     }
+diff --git a/milestone-7/src/log_privacy.hpp b/milestone-7/src/log_privacy.hpp
+new file mode 100755
+index 0000000..873d1ba
+--- /dev/null
++++ b/milestone-7/src/log_privacy.hpp
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
++// Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
++// What nbt-aad.log may contain by default (#324). Users post their logs publicly, so by default the log leaves out:
++//   - the car's GPS position (car GPS fixes, the LOCATION events sent to the phone),
++//   - the phone's Bluetooth address (all but the last two bytes),
++//   - raw DSI payload bytes (they carry the phone's name and address, contact data, ...).
++// NBT_VERBOSE=1 in nbt-aad.env logs all of it again, together with every Android Auto frame (aa_session.cpp).
++#ifndef NBT_LOG_PRIVACY_HPP
++#define NBT_LOG_PRIVACY_HPP
++
++#include "nbt_env.hpp"
++
++#include <stdio.h>
++#include <string>
++
++namespace nbt {
++
++inline bool logVerbose() {
++    static int v = -1;
++    if (v < 0) v = envFlag("NBT_VERBOSE") > 0 ? 1 : 0;
++    return v == 1;
++}
++
++// "98:98:FB:0F:1A:66" -> "XX:XX:XX:XX:1A:66" unless NBT_VERBOSE=1. Anything not shaped like a MAC comes back unchanged.
++inline std::string logMac(const std::string& a) {
++    if (logVerbose() || a.size() != 17) return a;
++    std::string m = a;
++    for (size_t i = 0; i < 12; ++i)
++        if (m[i] != ':') m[i] = 'X';
++    return m;
++}
++
++// A position for the log: the coordinates with NBT_VERBOSE=1, otherwise only that one was there.
++inline std::string logPosition(long lat_e7, long lon_e7) {
++    if (!logVerbose()) return "(position hidden, NBT_VERBOSE=1 shows it)";
++    char b[64];
++    snprintf(b, sizeof(b), "%.6f, %.6f", lat_e7 / 1e7, lon_e7 / 1e7);
++    return b;
++}
++
++} // namespace nbt
++
++#endif
+diff --git a/milestone-7/src/video_manager.cpp b/milestone-7/src/video_manager.cpp
+index 9bcaeb2..304193b 100644
+--- a/milestone-7/src/video_manager.cpp
++++ b/milestone-7/src/video_manager.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+ #include "video_manager.hpp"
++#include "log_privacy.hpp"
+ #include "nbt_env.hpp"
+ #include "car_config.hpp"
+ #include "lm_geometry.hpp"
+@@ -1931,7 +1932,7 @@ void VideoManager::workerLoop() {
+                 }
+ 
+                 uint32_t next_frame = frame_count + 1;
+-                if (next_frame <= 35 || (next_frame % 30) == 0) {
++                if (nbt::logVerbose() && (next_frame <= 35 || (next_frame % 30) == 0)) {
+                     printf("[VideoManager] mdev frame #%u BEGIN (%u bytes%s, raw=%u, cfg=%u, queue_after_pop=%u)\n",
+                            next_frame,
+                            static_cast<unsigned int>(item.inline_config_size + item.data_length),
+@@ -1971,7 +1972,7 @@ void VideoManager::workerLoop() {
+                     if (!frame_queue_.hasKeyframe()) idr_wanted_ = true;
+                     pthread_mutex_unlock(&queue_mutex_);
+                 }
+-                if (ret != 0 || frame_count <= 35 || (frame_count % 30) == 0) {
++                if (ret != 0 || (nbt::logVerbose() && (frame_count <= 35 || (frame_count % 30) == 0))) {
+                     printf("[VideoManager] mdev frame #%u END (%u bytes%s, raw=%u, cfg=%u, pts=%llu, elapsed=%llu us) -> MsgSendvs_r ret=%d (status: %s)\n",
+                            frame_count, static_cast<unsigned int>(item.inline_config_size + item.data_length),
+                            item.has_inline_config ? " incl-config" : "",
+diff --git a/milestone-7/src/wireless_setup.cpp b/milestone-7/src/wireless_setup.cpp
+index 54e5f11..7b80134 100644
+--- a/milestone-7/src/wireless_setup.cpp
++++ b/milestone-7/src/wireless_setup.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+ // Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
+ #include "wireless_setup.hpp"
++#include "log_privacy.hpp"
+ #include "aa_proto.hpp"
+ 
+ #include <stdio.h>
+@@ -229,7 +230,8 @@ static bool writeAll(int fd, const std::vector<uint8_t>& d) {
+     {
+         struct timeval tv;
+         gettimeofday(&tv, NULL);
+-        printf("[Wireless] RAW TX t=%ld +%u\n", (long)(tv.tv_sec % 100000) * 1000 + tv.tv_usec / 1000, (unsigned)d.size());
++        if (nbt::logVerbose())
++            printf("[Wireless] RAW TX t=%ld +%u\n", (long)(tv.tv_sec % 100000) * 1000 + tv.tv_usec / 1000, (unsigned)d.size());
+     }
+     while (off < d.size()) {
+         ssize_t n = write(fd, &d[off], d.size() - off);
+@@ -313,9 +315,11 @@ static int rxFill(int fd, int timeout_ms) {
+     ssize_t k = read(fd, tmp, sizeof(tmp));
+     if (k == 0) { g_lastReadEnd = 2; return -1; }
+     if (k < 0) { if (errno == EINTR || errno == EAGAIN) return 0; g_lastReadEnd = 3; return -1; }
+-    printf("[Wireless] RAW RX t=%ld +%d:", nowMs(), (int)k);
+-    for (ssize_t i = 0; i < k && i < 48; ++i) printf(" %02x", tmp[i]);
+-    printf("\n");
++    if (nbt::logVerbose()) {   // raw bytes carry the Wi-Fi name and passphrase exchange (#324)
++        printf("[Wireless] RAW RX t=%ld +%d:", nowMs(), (int)k);
++        for (ssize_t i = 0; i < k && i < 48; ++i) printf(" %02x", tmp[i]);
++        printf("\n");
++    }
+     // Only the first message of a new link is inspected. Once an Android Auto frame has been
+     // accepted, later payloads are not scanned (a passphrase or album name can contain anything).
+     if (!g_spokeWpp && g_rxLen == 0 && looksLikeBmwBcl(tmp, (size_t)k)) {
+@@ -361,7 +365,7 @@ static void hexdump(const char* tag, const uint8_t* p, size_t n) {
+ static int handleMsg(int fd, uint16_t id, const std::vector<uint8_t>& pl, const ApInfo& ap, uint16_t port,
+                      bool& sentInfo, int& startRespSeen, bool& startAcked) {
+     printf("[Wireless] RX msg id=%u len=%u\n", id, (unsigned)pl.size());
+-    if (!pl.empty()) { hexdump("   payload", &pl[0], pl.size()); printf("[Wireless]    fields:%s\n", wpp::describeFields(&pl[0], pl.size()).c_str()); }
++    if (!pl.empty()) { if (nbt::logVerbose()) hexdump("   payload", &pl[0], pl.size()); printf("[Wireless]    fields:%s\n", wpp::describeFields(&pl[0], pl.size()).c_str()); }
+     if (id == wpp::kWifiInfoRequest) {
+         std::vector<uint8_t> resp = wpp::buildInfoResponse(ap);
+         printf("[Wireless] TX WifiInfoResponse ssid='%s' bssid='%s' security=%d\n",

@@ -13,10 +13,12 @@ boot.sh (scripts/nbt-aa-boot.sh, started by the HMI plugin 15 s after the HMI)
  │   ├─ nbt_knob .............. iDrive controller (MOST, observe-only) ──▶ input.fifo
  │   ├─ nbt_decoder ........... annexb.fifo ▶ the head unit's video interface, 1280x480 (started once, kept)
  │   └─ per session:
- │       ├─ oneplus_native --switch-aa      phone ▶ Android Open Accessory mode
+ │       ├─ nbt_android_auto --switch-aa      phone ▶ Android Open Accessory mode
  │       ├─ nbt_carplay                     an iPhone instead: the whole CarPlay session, same FIFOs and state files
- │       ├─ (with decoder.off: fifo_http, decode_runner ▶ NmeCmdLine and nbt_hwvideo, the stock player path)
- │       └─ oneplus_native --capture-video  the Android Auto session:
+ │       ├─ fifo_http                       annexb.fifo ▶ http://127.0.0.1:18765
+ │       ├─ decode_runner ▶ NmeCmdLine      stock Cinemo player draws into the stock video window
+ │       ├─ nbt_hwvideo                     VideoApp (MOST) shows that window in front of iDrive
+ │       └─ nbt_android_auto --capture-video  the Android Auto session:
  │             USB ▶ TLS/protocol (NBT-AAD core) ▶ H.264 ▶ annexb.fifo
  │             input.fifo ▶ key events ▶ phone
  │             navigation status ▶ nav.state, media status ▶ media.state
@@ -38,20 +40,18 @@ Runtime directory: `/fs/ram3/nbt-aa-native` (RAM). Installed package: `/var/opt/
 | Program | Sources | Notes |
 |---|---|---|
 | `native_service` | `android_auto/nbt_native_service.c` | Start here: the file header explains the whole session flow and the mode files. |
-| `oneplus_native` | `android_auto/oneplus_aoa.c` (main, USB/AOA), `android_auto/tls_usb_probe.cpp` (TLS over USB), `android_auto/aa_video_capture.cpp` (session glue: video queue, controller input, navigation), `android_auto/aa_cryptor_mbedtls.cpp` + the NBT-AAD core | Built with `-DNBT_AA_TLS_HANDSHAKE -DNBT_AA_CAPTURE`. |
-| `nbt_decoder` | `android_auto/decoder/nbt_decoder.c`, `decoder/nbt_hwdec.h`, FFmpeg 2.8.22 | GPLv3, from valinet's fork. Background: [docs/DECODER.md](../docs/DECODER.md). |
-| `nbt_carplay` | `carplay/` | GPLv3, from valinet's fork. Background: [docs/CARPLAY.md](../docs/CARPLAY.md). |
-| `nbt_reset` | `idrive/reboot/nbt_reset.c` | GPLv3, from valinet's fork. [idrive/reboot/README.md](idrive/reboot/README.md). |
-| `fifo_http` | `android_auto/nbt_fifo_http.c` | Stock player path only (`decoder.off`). |
-| `decode_runner` | `android_auto/nbt_decode_runner.c` | Stock player path only. Explains the NmeCmdLine options and why decoding stays in software there. |
+| `nbt_android_auto` | `android_auto/nbt_android_auto.c` (main, USB/AOA), `android_auto/tls_usb_probe.cpp` (TLS over USB), `android_auto/aa_video_capture.cpp` (session glue: video queue, controller input, navigation), `android_auto/aa_audio.cpp` (Android Auto audio over A2I, see docs/AA-AUDIO-PLAN.md), `android_auto/aa_cryptor_mbedtls.cpp` + the NBT-AAD core | Built with `-DNBT_AA_TLS_HANDSHAKE -DNBT_AA_CAPTURE`. |
+| `fifo_http` | `android_auto/nbt_fifo_http.cpp` | |
+| `decode_runner` | `android_auto/nbt_decode_runner.cpp` | Explains the NmeCmdLine options and why decoding stays in software. |
 | `accessory_window` | `android_auto/accessory_window.c` | Adapted from NBT-AAD. |
-| `nbt_knob` | `android_auto/knob/nbt_knob.cpp` + `knob/ref/` | Radio panel keys for media: `config/mfl.map`. |
-| `nbt_a2i_play` | `android_auto/nbt_a2i_play.c` | Media sound into the amplifier (`sound.args`, `sound.nostop`). |
+| `nbt_knob` | `android_auto/knob/nbt_knob.cpp` + `knob/ref/` | |
+| `nbt_hwvideo` | `android_auto/knob/nbt_hwvideo.cpp` + `knob/ref/` | Background: [docs/HW-VIDEO-PATH.md](../docs/HW-VIDEO-PATH.md). |
+| `nbt_decoder` | `android_auto/decoder/nbt_decoder.c` + FFmpeg 2.8.22 (`decoder/ffmpeg/`, `scripts/ffmpeg_qnx.py`, `scripts/build-ffmpeg-qnx.sh`) | Decoder mode (default, `decoder.off` = the old path). Background: [docs/DECODER.md](../docs/DECODER.md). |
+| `nbt_a2i_play` | `android_auto/nbt_a2i_play.c` | JayJay3071's sound path (opt-in build): media sound into the amplifier (`sound.args`, `sound.nostop`). |
 | `nbt_aa_wms` | `android_auto/nbt_aa_wms.c` | SBC encoder + sound device `/dev/wms/nbtaa` for the iPod mode. |
 | `nbt_ipod_tap` | `android_auto/nbt_ipod_tap.c` | Filter in front of `/fs/avrcp0` (iPod mode). |
 | `nbt_aa_ipod` | `android_auto/nbt_aa_ipod.c` | Takes `/fs/btipod`: track info and skip keys (iPod mode). |
 | `nbt_bt_inject` | `android_auto/nbt_bt_inject.c` | Older alternative: titles on the phone's normal Bluetooth entry (when the iPod mode is off). |
-| `nbt_hwvideo` | `android_auto/knob/nbt_hwvideo.cpp` + `knob/ref/` | Stock player path only. Background: [docs/HW-VIDEO-PATH.md](../docs/HW-VIDEO-PATH.md). |
 | `nbt_cluster` | `android_auto/knob/nbt_cluster.cpp` + `knob/ref/` | Background: [docs/CLUSTER-HUDTERMINAL.md](../docs/CLUSTER-HUDTERMINAL.md). |
 | `libNbtAndroidAuto.so` | `idrive/aa_entry_plugin.cpp`, `idrive/nbt_image_abi.hpp`, `idrive/NbtAndroidAuto.xml`, `idrive/NbtAndroidAuto.manifest`, `idrive/make_aa_entry_resources.py` | Links against two libraries from the head unit (see DEVELOPMENT.md). |
 
@@ -65,17 +65,15 @@ notices kept in every file), adapted to this NBT.
 
 The protocol itself (version exchange, TLS, service discovery, channels) is **NBT-AAD's `AASession`**
 ([Sq00ky/Supra-iDrive6-Android-Auto](https://github.com/Sq00ky/Supra-iDrive6-Android-Auto), `milestone-7/src`, commit
-`41975f2`). It is compiled from that upstream checkout with these changes:
+`cd1d9f8`). It is compiled from that upstream checkout with these changes:
 
 - `android_auto/aa_cryptor_mbedtls.cpp` replaces upstream `aa_cryptor.cpp` (Mbed TLS 3.6.7 instead of OpenSSL).
 - `scripts/aa_session_overlay.py` applies checked edits to upstream `aa_session.cpp` (stricter phase checks, TLS errors).
-- [patches/0001-nbt-aad-aa_session-byebye.patch](../patches/) adds the clean session end (`postByeBye`, ByeByeRequest /
-  ByeByeResponse) that `aa_video_capture.cpp` uses.
-- [patches/0002-nbt-aad-sdr_builder-pixel-aspect.patch](../patches/) adds the pixel aspect ratio for the wide picture mode.
-- [patches/0003-nbt-aad-flow-control-media.patch](../patches/) adds video flow control and the frame-rate limit (the
-  phone never runs ahead of the stock player), the media status channel (track info, cover) and the media keys.
-
-Every change to the NBT-AAD core goes into a new numbered patch here; never change the core only in the build VM.
+- [patches/nbt-aad-sdr_builder-pixel-aspect.patch](../patches/) adds the pixel aspect ratio for the wide picture mode.
+- [patches/nbt-aad-sdr_builder-video-fps.patch](../patches/) lets the service ask the phone for 60 fps (`NBT_VID_FPS`).
+- [patches/nbt-aad-aa_session-video-acks.patch](../patches/) acknowledges video frames once the decoder took them (flow control).
+- [patches/jayjay-41975f2/](../patches/jayjay-41975f2/) holds JayJay3071's flow-control / media patch for the older core
+  41975f2. It is not applied: the pinned core cd1d9f8 plus the patches above cover video acks and the media status.
 
 `scripts/build_all.py` applies all of this automatically and builds every program (see DEVELOPMENT.md).
 - `scripts/mbedtls_legacy_time.py` patches Mbed TLS to accept the old UTCTime format of some phone certificates.
@@ -85,7 +83,7 @@ Every change to the NBT-AAD core goes into a new numbered patch here; never chan
 - `android_auto/test_*.c(pp)`: offline tests run in the QNX VM by `scripts/Test-QnxTls.py`,
   `scripts/Test-AndroidAutoCore.py` and `scripts/Test-AndroidAutoSession.py` (TLS in memory, a simulated phone,
   certificate formats, H.264 splitting, decoder supervision).
-- `android_auto/usb_inventory.c`, `connection_inventory.c`, `tls_capabilities.c`: read-only diagnostics used while
+- `android_auto/usb_inventory.c`, `connection_inventory.cpp`, `tls_capabilities.cpp`: read-only diagnostics used while
   exploring the head unit.
-- `idrive/check_plugin.c`: loads a plugin library in the VM to check its symbols, without starting it.
-- `hello_nbt.c`: toolchain smoke test (`build.cmd`).
+- `idrive/check_plugin.cpp`: loads a plugin library in the VM to check its symbols, without starting it.
+- `hello_nbt.cpp`: toolchain smoke test (`python3 scripts/qnx_vm_setup.py smoke-build`).

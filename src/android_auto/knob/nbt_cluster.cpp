@@ -39,14 +39,21 @@ long long nowMs() { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); retur
 
 const uint16_t kKombi = 0x0101;
 const uint8_t kFb = 0x82;
-const unsigned kIconA = 0x18, kIconB = 0x19;         // RoadIcon bitmap areas, 305 x 44 (the top line)
-const unsigned kLanes = 0x23, kLanesAlt = 0x24;     // flat strip at the bottom, 283 x 40: lane row
-const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw = 0x1f, kOther = 0x20, kBar = 0x35;
+// Drawing handles. The cluster hands them out per boot (car 2026-11-25: iDrive's HUD picture was 06/07 in one boot, 04/05
+// in the next), so they are set at start by resolveLayout(): the 6WB cluster's own set below when it answers there,
+// else the HUD layout (M cluster: what is drawn here shows in the windscreen HUD only). 0 = not used.
+unsigned kIconA = 0x18, kIconB = 0x19;               // RoadIcon bitmap areas, 305 x 44 (the top line)
+unsigned kLanes = 0x23, kLanesAlt = 0x24;           // flat strip at the bottom, 283 x 40: lane row
+unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw = 0x1f, kOther = 0x20, kBar = 0x35;
+bool g_hud = false;                                  // HUD layout: arrows scaled into the HUD picture
+volatile int g_hudW = 0, g_hudH = 0;                 // HUD picture area size (ImageGetSize), 0 = unknown
+unsigned g_hudFront = 0, g_hudBack = 0;              // HUD double buffer, presented by SwitchVisibility (0x20E)
 const int kNear = 1000;                              // metres: the maneuver arrow only from here on
 const uint8_t kColour = 0x02;                        // white in the palette test
 const uint8_t kLaneGrey = 0x0e;                      // grey in the palette test (lanes not to take)
 const uint8_t kLaneLine = 0x03;                      // lane outlines
 const uint8_t kLine = 0x06;                          // outline width (219): 0x16 was far too thick (car 2026-11-08)
+const uint8_t kHudLine = 0x04;                        // HUD arrow outline (car 2026-11-28: 0x0a was too bold)
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
 
@@ -61,11 +68,20 @@ volatile long long g_bmwUntil = 0;
 volatile unsigned g_bmwResults = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
+uint8_t g_terminal = 0;                              // --terminal: HUDTerminal instance (00 cluster; 02 the HUD?)
+// HUD wake (hudWake): the nav unit's address (sender of 52/00 fkt 243, changes per boot) and its answers to us
+pthread_mutex_t g_navMx = PTHREAD_MUTEX_INITIALIZER;
+unsigned g_navDev = 0;
+uint16_t g_navAnsFkt = 0; uint8_t g_navAnsOp = 0; uint8_t g_navAns[8]; size_t g_navAnsLen = 0;
+std::vector<uint8_t> g_seenStart;                    // iDrive's own StartGuidance (C82) payload, saved by hudLearnSave()
+bool g_seenStartNew = false;
+uint8_t g_navPos[64]; size_t g_navPosLen = 0;       // newest fkt 243 payload (the nav unit's position)
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
 void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
+    if (fkt != 0xC04 && data.size() >= 2 && data[0] == 0 && data[1] == 0) return;   // handle 0: not in this layout
     nbt::most::Msg m;
     m.txType = tx; m.varTag = 1; m.varVal = 0;      // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
-    m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
+    m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = g_terminal; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
     m.data = data;
     pthread_mutex_lock(&g_mx);
     Pending& p = g_pend[g_pendNext++ % 128];
@@ -78,6 +94,23 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
 // the last 8 s = the iDrive navigation draws.
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
+// answers per handle for the layout probe: g_ans[fkt kind][handle] = op (0x0D ok, 0x09/0x0F error), 0 = none yet
+enum { kAnsText, kAnsBar, kAnsN };
+volatile uint8_t g_ans[kAnsN][64];
+// learned from iDrive's own drawing (foreign results): panel (205), picture pair (20E), texts (210), bar (227)
+struct Learned { unsigned panel, picA, picB, text[3], nText, bar; } g_learn;
+void learn(const nbt::most::View& m) {
+    if (m.len < 2) return;
+    const unsigned h = (unsigned)((m.data[0] << 8) | m.data[1]);
+    if (m.fkt == 0x205) g_learn.panel = h;
+    else if (m.fkt == 0x20E && m.len >= 4) { g_learn.picA = h < (unsigned)((m.data[2] << 8) | m.data[3]) ? h : (unsigned)((m.data[2] << 8) | m.data[3]);
+                                             g_learn.picB = g_learn.picA + 1; }
+    else if (m.fkt == 0x227) g_learn.bar = h;
+    else if (m.fkt == 0x210) {
+        for (unsigned i = 0; i < g_learn.nText; ++i) if (g_learn.text[i] == h) return;
+        if (g_learn.nText < 3) g_learn.text[g_learn.nText++] = h;
+    }
+}
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (g_benchInst && m.fblock == kFb && m.fkt == 0xC05) {
         if (cls == nbt::most::kTxStatus) printf("[bench] transmit status %u\n", (unsigned)m.varVal);
@@ -88,9 +121,32 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (g_probe && m.fblock == kFb && m.src == kKombi && (m.fkt >= 0xC00 || m.fkt == 0x300 || m.op != 0xD)) {
         char hex[100] = ""; size_t o = 0;
         for (size_t i = 0; i < m.len && i < 24; ++i) o += snprintf(hex + o, sizeof(hex) - o, "%02X ", m.data[i]);
-        printf("[bmp] answer fkt %03X op %X tx %u len %u: %s\n", m.fkt, m.op, m.txType, (unsigned)m.len, hex);
+        printf("[bmp] answer terminal %02X fkt %03X op %X tx %u len %u: %s\n", m.inst, m.fkt, m.op, m.txType, (unsigned)m.len, hex);
     }
-    if (m.fblock != kFb || m.src != kKombi || m.op != 0xD) return;
+    if (m.fblock == 0x52 && m.inst == 0 && cls != nbt::most::kTxStatus) {
+        pthread_mutex_lock(&g_navMx);
+        if (m.fkt == 0x243 && m.op == 0xC) {
+            g_navDev = m.src;
+            g_navPosLen = m.len < sizeof(g_navPos) ? m.len : sizeof(g_navPos);
+            memcpy(g_navPos, m.data, g_navPosLen);
+        } else if (m.fkt == 0xC82 && m.op == 0x6 && m.src != g_most.deviceId() && m.len >= 16 && m.len <= 1400) {
+            g_seenStart.assign(m.data, m.data + m.len);
+            g_seenStartNew = true;
+        }
+        else if (m.dst == g_most.deviceId() && (m.fkt == 0xC82 || m.fkt == 0x275 || m.fkt == 0x263)) {
+            g_navAnsFkt = m.fkt; g_navAnsOp = m.op; g_navAnsLen = m.len < 8 ? m.len : 8;
+            memcpy(g_navAns, m.data, g_navAnsLen);
+        }
+        pthread_mutex_unlock(&g_navMx);
+        return;
+    }
+    if (m.fblock != kFb || m.src != kKombi) return;
+    if ((m.fkt == 0x210 || m.fkt == 0x227) && m.len >= 2 && m.data[0] == 0 && m.data[1] < 64)
+        g_ans[m.fkt == 0x210 ? kAnsText : kAnsBar][m.data[1]] = m.op;
+    if (m.fkt == 0xC04 && m.op == 0xD && m.len >= 7 && (unsigned)((m.data[0] << 8) | m.data[1]) == kDraw) {
+        g_hudW = (m.data[3] << 8) | m.data[4]; g_hudH = (m.data[5] << 8) | m.data[6];   // ImageGetSize [inst][01][w][h]
+    }
+    if (m.op != 0xD) return;
     const long long t = nowMs();
     bool ours = false;
     pthread_mutex_lock(&g_mx);
@@ -102,6 +158,7 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     }
     pthread_mutex_unlock(&g_mx);
     if (!ours) {
+        learn(m);
         // the iDrive navigation draws in bursts (polygons 21D, buffer swaps 20E, cursor C06, bar 227): only several foreign
         // drawing results within 3 s count (car 2026-11-08: single stray results made v2 yield wrongly)
         static long long first = 0; static unsigned count = 0;
@@ -127,6 +184,8 @@ void bar(int value) {
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
+// SwitchVisibility (car 2026-11-27 capture): iDrive presents the picture by swapping the two buffers; b becomes visible
+void switchVis(unsigned a, unsigned b) { std::vector<uint8_t> x; put16(x, a); put16(x, b); send(0x20E, x); }
 // UTF-8 -> ISO-8859-15 (Latin-1 range directly, the euro sign, everything else '?')
 std::string toIso(const std::string& s) {
     std::string o;
@@ -155,7 +214,20 @@ unsigned g_item = 0x80;
 unsigned g_inst = kDraw;                             // instance the polygons go to
 void polyline(const std::vector<Pt>& p, int type) {
     std::vector<uint8_t> b; put16(b, g_inst); put16(b, g_item++); b.push_back((uint8_t)type); b.push_back((uint8_t)p.size());
-    for (size_t i = 0; i < p.size(); ++i) { put16(b, p[i].x); put16(b, p[i].y); }
+    for (size_t i = 0; i < p.size(); ++i) {
+        Pt q = p[i];
+        // HUD picture: our arrow is made for the 6WB plane (centre x 116, y up to ~172 after Y()); fill the HUD picture
+        // area so it is large (car 2026-11-27: it was tiny). Fall back to the old fixed scale if the size is unknown.
+        if (g_hud && (g_inst == kDraw || g_inst == kOther)) {
+            if (g_hudW > 0 && g_hudH > 0) {
+                const double mg = 8, nw = 112, nh = 106, cx = 116, cy = 93, shrink = 0.63;   // arrow box; car 2026-11-30: another 10% smaller (did not always fit)
+                double s = (g_hudW - 2 * mg) / nw; const double sy = (g_hudH - 2 * mg) / nh; if (sy < s) s = sy;
+                s *= shrink;
+                q.x = (int)(g_hudW / 2.0 + (q.x - cx) * s); q.y = (int)(g_hudH / 2.0 + (q.y - cy) * s);
+            } else { q.x = (int)((q.x - 116) * 0.75 + 80); q.y = (int)(q.y * 0.75 + 10); }
+        }
+        put16(b, q.x); put16(b, q.y);
+    }
     send(0x21D, b);
 }
 const double kPi = 3.14159265358979;
@@ -292,9 +364,12 @@ void drawManeuver(int type, bool hasAngle, long long angle, const std::string& e
         case 13: case 15: case 17: case 19: case 21: case 23: case 25: case 27: turnArrow(-35); break;   // ramps, fork, merge left
         case 14: case 16: case 18: case 20: case 22: case 24: case 26: case 28: turnArrow(35); break;    // ... right
         case 29: case 30: case 31: case 32: case 33: case 34: case 35: case 43: case 44: case 45: case 46: {
+            // car 2026-11-28: far roundabouts arrive with no exit angle; a bare ring reads as a weird "O", so show a
+            // plain arrow until AA sends the exit, then draw the roundabout with the real exit (mimics AA's icon)
+            if (!hasAngle) { turnArrow(0); break; }
             // counter-clockwise (right-hand traffic) roundabouts: exit angle counted counter-clockwise from the entry
-            double exitDeg = hasAngle ? 180.0 - (double)angle : 0.0;
-            if (type == 32 || type == 33 || type == 43 || type == 44) exitDeg = hasAngle ? (double)angle - 180.0 : 0.0;
+            double exitDeg = 180.0 - (double)angle;
+            if (type == 32 || type == 33 || type == 43 || type == 44) exitDeg = (double)angle - 180.0;
             roundabout(exitDeg, exits);
             break;
         }
@@ -303,13 +378,13 @@ void drawManeuver(int type, bool hasAngle, long long angle, const std::string& e
     }
 }
 
-struct Nav { int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
+struct Nav { int status, type, unit, type2, speedLimit, exit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
-    n = Nav(); n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
+    n = Nav(); n.status = n.type = n.unit = n.speedLimit = n.exit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
@@ -325,6 +400,7 @@ bool readNav(Nav& n) {
         else if (!strncmp(line, "type2=", 6)) n.type2 = atoi(line + 6);
         else if (!strncmp(line, "road2=", 6)) n.road2 = line + 6;
         else if (!strncmp(line, "lanes=", 6)) n.lanes = line + 6;
+        else if (!strncmp(line, "exit=", 5)) n.exit = atoi(line + 5);
         else if (!strncmp(line, "exits=", 6)) n.exits = line + 6;
     }
     fclose(f);
@@ -336,23 +412,78 @@ bool aaRunning() {
     char buf[160]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[n] = 0;
     return strstr(buf, "state=running") != 0;
 }
+bool aaAudioActive() {
+    if (access("/fs/ram3/nbt-aa-native/audio-route.built", F_OK) == 0) return true;
+    FILE* f = fopen("/fs/ram3/nbt-aa-source", "r");
+    if (!f) return false;
+    unsigned source = 0;
+    const bool active = fscanf(f, "%x", &source) == 1 && source == 0xf6;
+    fclose(f);
+    return active;
+}
+// now playing, written by the AA session (aa_video_capture.cpp): state=, song=, artist=
+struct NowPlaying { int state; std::string song, artist; };
+bool readNowPlaying(NowPlaying& np) {
+    FILE* f = fopen("/fs/ram3/nbt-aa-native/nowplaying", "r");
+    if (!f) return false;
+    np.state = 0; np.song.clear(); np.artist.clear();
+    char line[300];
+    while (fgets(line, sizeof(line), f)) {
+        size_t l = strlen(line);
+        while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+        if (!strncmp(line, "state=", 6)) np.state = atoi(line + 6);
+        else if (!strncmp(line, "song=", 5)) np.song = line + 5;
+        else if (!strncmp(line, "artist=", 7)) np.artist = line + 7;
+    }
+    fclose(f);
+    return true;
+}
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
-std::string fitStreet(const std::string& isoIn) {  // the field shows about 15 characters and cuts on the left
+std::string distFromMeters(long long m, int unit) {   // the phone's display units: 2/3 km, 4/5 mi (3, 5 with a decimal), 6 ft, 7 yd
+    char t[16];
+    switch (unit) {
+    case 2: snprintf(t, sizeof(t), "%.0f", m / 1000.0); break;
+    case 3: snprintf(t, sizeof(t), "%.1f", m / 1000.0); break;
+    case 4: snprintf(t, sizeof(t), "%.0f", m / 1609.344); break;
+    case 5: snprintf(t, sizeof(t), "%.1f", m / 1609.344); break;
+    case 6: snprintf(t, sizeof(t), "%.0f", m * 3.28084); break;
+    case 7: snprintf(t, sizeof(t), "%.0f", m * 1.09361); break;
+    default: snprintf(t, sizeof(t), "%lld", m); break;
+    }
+    return t;
+}
+// m / ft / yd as the phone's own screen shows them (user 2026-12-04: "54 yd", "33 yd" from the raw meters): steps of 10
+// below 100, of 50 below 500, else of 100
+std::string roundShort(const std::string& in, int unit) {
+    std::string d;
+    for (size_t i = 0; i < in.size(); ++i) if (in[i] != ',') d += in[i];   // "1,100": thousands, never a decimal here
+    if ((unit != 1 && unit != 6 && unit != 7) || d.empty() || d.find_first_not_of("0123456789") != std::string::npos) return in;
+    const long v = atol(d.c_str()), step = v < 100 ? 10 : v < 500 ? 50 : 100;
+    char t[16]; snprintf(t, sizeof(t), "%ld", (v + step / 2) / step * step);
+    return t;
+}
+std::string fitStreet(const std::string& isoIn) {  // 6WB cluster: about 15 characters, cut on the left; HUD: more
+    const size_t maxLen = g_hud ? 24 : 15;           // car 2026-11-30: "Street Rd / Example Rd" lost everything after "/"
     std::string iso = isoIn;
+    // HUD (car 2026-11-30): it shows the start of a long name in big letters and drops the rest, so "A / B" ended in "/"
+    if (g_hud) {
+        const size_t slash = iso.find(" / ");
+        if (slash != std::string::npos && slash > 0) iso.erase(slash);
+    }
     const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
     for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
         size_t p = iso.find(longForms[i]);
         if (p != std::string::npos) iso.replace(p, strlen(longForms[i]), i % 2 ? "Str." : "str.");
     }
-    if (iso.size() <= 15) return iso;
+    if (iso.size() <= maxLen) return iso;
     if (iso.compare(0, 9, "Richtung ") == 0) iso.erase(0, 9);   // "Richtung Rhönstr." -> "Rhönstr."
-    if (iso.size() <= 15) return iso;
-    size_t cut = iso.rfind(' ', 15);                 // whole words only
-    if (cut == std::string::npos || cut < 6) cut = 14;
+    if (iso.size() <= maxLen) return iso;
+    size_t cut = iso.rfind(' ', maxLen);             // whole words only
+    if (cut == std::string::npos || cut < 6) cut = maxLen - 1;
     std::string r = iso.substr(0, cut);
-    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.erase(r.size() - 1);
+    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-' || r[r.size() - 1] == '/')) r.erase(r.size() - 1);
     return r;
 }
 
@@ -687,15 +818,259 @@ void mapDemo(long seconds, unsigned a) {
     printf("[mapdemo] %d frames in %lld ms = %.2f frames/s\n", frames, dt, dt > 0 ? frames * 1000.0 / dt : 0.0);
     clearInst(a); visible(a, false); visible(kArea, false);
 }
+
+// ---- layout (car 2026-11-25: M cluster, the windscreen HUD shows what is drawn on 82/00) ---------------------------
+// iDrive's own route that boot: panel 01 (205), picture 04/05 (21D polygons, 20E swap), overlay 08/09, texts 0C 0D 10
+// (210), distance bar 13 (227). Our arrow + "TEST" / "123" / "m" in those handles showed in the HUD. The numbers change
+// per boot (06/07 in an earlier one); the texts sit 8 above the picture in both.
+const char* const kLayoutFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.layout";
+// the cluster's answers come late and bunched (car 2026-11-25: four 210 answers in one burst, seconds after the requests)
+void textProbe(const unsigned* hs, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) if (hs[i] && hs[i] < 64) { g_ans[kAnsText][hs[i]] = 0; text(hs[i], ""); }
+    for (int i = 0; i < 150 && !g_stop; ++i) {
+        bool all = true;
+        for (unsigned k = 0; k < n; ++k) if (hs[k] && hs[k] < 64 && !g_ans[kAnsText][hs[k]]) all = false;
+        if (all) break;
+        usleep(20000);
+    }
+}
+bool textOk(unsigned h) { if (!h || h >= 64) return false; textProbe(&h, 1); return g_ans[kAnsText][h] == 0xD; }
+void useHud(unsigned panel, unsigned pic, unsigned street, unsigned dist, unsigned unit, unsigned barH, const char* how) {
+    g_hud = true;
+    kArea = panel; kDist = dist; kDraw = pic; kOther = pic + 1; kStreet = street; kUnit = unit; kBar = barH;
+    // car 2026-11-30: handle 11 accepts text but is not shown once 205 presents the panel; the unit field (0x10) shows
+    // "77 yd", the distance field (0x0D) digits only: the whole "48 yd" goes to the unit field, the distance field stays empty
+    kIconA = kIconB = kLanes = kLanesAlt = 0;
+    g_inst = kDraw;
+    printf("[cluster] HUD layout (%s): panel %02X picture %02X/%02X texts %02X %02X %02X bar %02X\n", how, kArea, kDraw,
+           kOther, kStreet, kDist, kUnit, kBar);
+    FILE* f = fopen(kLayoutFile, "w");
+    if (f) { fprintf(f, "%x %x %x %x %x %x\n", kArea, kDraw, kStreet, kDist, kUnit, kBar); fclose(f); }
+    // ask the HUD picture area its size so the arrow is scaled to fill it (car 2026-11-27)
+    g_hudW = g_hudH = 0;
+    { std::vector<uint8_t> b; put16(b, kDraw); b.push_back(1); send(0xC04, b); }
+    for (int i = 0; i < 100 && !g_stop && !g_hudW; ++i) usleep(15000);
+    printf("[cluster] HUD picture %02X size %dx%d\n", kDraw, g_hudW, g_hudH);
+    if (g_hudW <= 0 || g_hudH <= 0) { g_hudW = g_hudH = 128; }   // the polygon surface reports 0x0; its coords reach 127
+    g_hudFront = kOther; g_hudBack = kDraw;
+}
+// the 6WB cluster's fixed set when its street field answers; else the saved HUD layout if its texts answer; else probed
+bool resolveLayout(char* how, size_t n) {
+    if (textOk(0x1A)) { snprintf(how, n, "6WB cluster layout"); return true; }
+    unsigned v[6];
+    FILE* f = fopen(kLayoutFile, "r");
+    if (f) {
+        const bool got = fscanf(f, "%x %x %x %x %x %x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6;
+        fclose(f);
+        if (got) { v[2] = v[1] + 8; v[3] = v[1] + 9; v[4] = v[1] + 12; textProbe(&v[2], 3); }   // texts from the picture, as below
+        if (got && g_ans[kAnsText][v[2] & 63] == 0xD && g_ans[kAnsText][v[3] & 63] == 0xD && g_ans[kAnsText][v[4] & 63] == 0xD) {
+            useHud(v[0], v[1], v[2], v[3], v[4], v[5], "saved");
+            snprintf(how, n, "HUD %02X/%02X texts %02X %02X %02X (saved)", v[1], v[1] + 1, v[2], v[3], v[4]);
+            return true;
+        }
+    }
+    unsigned t0 = 0, all[0x2F];
+    for (unsigned h = 0x01; h < 0x30; ++h) all[h - 1] = h;
+    textProbe(all, 0x2F);
+    for (unsigned h = 0x01; h < 0x30 && !t0; ++h) if (g_ans[kAnsText][h] == 0xD) t0 = h;
+    {
+        char seen[200] = ""; size_t o = 0;
+        for (unsigned h = 0x01; h < 0x30 && o + 8 < sizeof(seen); ++h)
+            if (g_ans[kAnsText][h]) o += snprintf(seen + o, sizeof(seen) - o, " %02X:%X", h, g_ans[kAnsText][h]);
+        printf("[cluster] layout probe, text answers (handle:op, D ok, 9 error):%s\n", o ? seen : " none");
+    }
+    // car 2026-11-25: text fields 0C..12 (iDrive used 0C street, 0D distance, 10 unit), bars 13/14, picture 04/05: the
+    // roles by their place after the first text field
+    if (t0 < 9 || t0 + 4 >= 0x30 || g_ans[kAnsText][t0 + 4] != 0xD) {
+        snprintf(how, n, "no HUD layout found (first text field %02X)", t0);
+        return false;
+    }
+    useHud(1, t0 - 8, t0, t0 + 1, t0 + 4, t0 + 7, "probed");
+    snprintf(how, n, "HUD %02X/%02X texts %02X %02X %02X bar %02X (probed)", t0 - 8, t0 - 7, t0, t0 + 1, t0 + 4, t0 + 7);
+    return true;
+}
+// iDrive's own route drew: take its panel and picture; the texts sit 8, 9 and 12 above the picture, as in the probe
+// (car 2026-11-30: iDrive's own text writes went to 0E 0F 11, taking those hid the distance)
+void adoptLearned() {
+    const Learned L = g_learn;
+    if (!L.panel || !L.picA || L.picA + 12 >= 0x30) return;
+    if (g_hud && kArea == L.panel && kDraw == L.picA) return;
+    useHud(L.panel, L.picA, L.picA + 8, L.picA + 9, L.picA + 12, L.bar ? L.bar : kBar, "learned from iDrive");
+}
+
+// HUD wake (car 2026-11-29): after a boot the HUD handles only exist once an iDrive route ran. Start one on the nav unit
+// with iDrive's own StartGuidance (52/00 fkt C82), wait for the layout, then stop it as iDrive does (fkt 275 [id], 263
+// [id][guidance]). The handles stay. The payload is learned: every route the driver starts in iDrive is saved to
+// $R/hud-wake.hex (so it works on any car after one iDrive route). Its destination is moved to about 1 km from the car
+// (position from fkt 243) so the route is always short; if that start is refused, the saved one is used as it is.
+// Off: $R/hud-wake-off; $R/hud-wake-fixed keeps the saved destination. At start, then at most every 10 min while no
+// layout is found (car slept).
+const char* const kWakeFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake.hex";
+bool navCall(uint16_t fkt, const std::vector<uint8_t>& data, uint8_t* ans, size_t& ansLen) {
+    pthread_mutex_lock(&g_navMx);
+    const unsigned dev = g_navDev;
+    g_navAnsFkt = 0;
+    pthread_mutex_unlock(&g_navMx);
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 2; m.varVal = 0;       // as iDrive sends it
+    m.dst = (uint16_t)dev; m.src = 0; m.fblock = 0x52; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
+    m.data = data;
+    g_most.send(m);
+    for (int i = 0; i < 100 && !g_stop; ++i) {
+        usleep(50000);
+        pthread_mutex_lock(&g_navMx);
+        const bool got = g_navAnsFkt == fkt;
+        const uint8_t op = g_navAnsOp;
+        if (got) { ansLen = g_navAnsLen; memcpy(ans, g_navAns, ansLen); }
+        pthread_mutex_unlock(&g_navMx);
+        if (got) return op == 0xD;
+    }
+    ansLen = 0;
+    return false;
+}
+// a new iDrive route start seen on the bus: keep it as the wake route (main loop, not the DSI thread)
+void hudLearnSave() {
+    std::vector<uint8_t> p;
+    pthread_mutex_lock(&g_navMx);
+    if (g_seenStartNew) { p = g_seenStart; g_seenStartNew = false; }
+    pthread_mutex_unlock(&g_navMx);
+    if (p.empty()) return;
+    const std::string tmp = std::string(kWakeFile) + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    for (size_t i = 0; i < p.size(); ++i) fprintf(f, "%02x", p[i]);
+    fprintf(f, "\n");
+    fclose(f);
+    chmod(tmp.c_str(), 0600);
+    rename(tmp.c_str(), kWakeFile);
+    printf("[hudwake] learned the route start of an iDrive route (%u bytes)\n", (unsigned)p.size());
+}
+// Coordinates are big-endian int32 pairs (longitude, latitude) in 360/2^32 degree units, as in the C82 payload.
+int32_t rd32(const uint8_t* p) { return (int32_t)(((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]); }
+void wr32(uint8_t* p, int32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+const double kSemiDeg = 360.0 / 4294967296.0;
+// both parts away from 0 (> ~0.005 deg): small counters and flags in the payload are not taken for a place
+bool plausible(int32_t lon, int32_t lat) { return abs(lon) > 0x10000 && abs(lat) > 0x10000 && fabs(lat * kSemiDeg) <= 85.0; }
+// The destination: the coordinate pair that occurs most often in the payload (the C82 capture holds it 3 times).
+bool findDest(const std::vector<uint8_t>& p, int32_t& lon, int32_t& lat) {
+    unsigned best = 1;
+    for (size_t i = 0; i + 8 <= p.size(); ++i) {
+        const int32_t a = rd32(&p[i]), b = rd32(&p[i + 4]);
+        if (!plausible(a, b)) continue;
+        unsigned n = 0;
+        for (size_t j = 0; j + 8 <= p.size(); ++j) if (rd32(&p[j]) == a && rd32(&p[j + 4]) == b) ++n;
+        if (n > best) { best = n; lon = a; lat = b; }
+    }
+    return best > 1;
+}
+// The car's position in the nav unit's fkt 243 (layout not documented): the first pair within ~300 km of the saved
+// destination, which is the driver's own region.
+bool findCar(const uint8_t* p, size_t n, int32_t dLon, int32_t dLat, int32_t& lon, int32_t& lat, size_t& at) {
+    for (size_t i = 0; i + 8 <= n; ++i) {
+        const int32_t a = rd32(p + i), b = rd32(p + i + 4);
+        if (!plausible(a, b) || (a == dLon && b == dLat)) continue;
+        if (fabs((a - dLon) * kSemiDeg) < 5.0 && fabs((b - dLat) * kSemiDeg) < 3.0) { lon = a; lat = b; at = i; return true; }
+    }
+    return false;
+}
+// Moves every coordinate pair near the destination (within ~5 km: destination, entry points, box) by the same offset.
+std::vector<uint8_t> relocate(const std::vector<uint8_t>& p, int32_t dLon, int32_t dLat, int32_t toLon, int32_t toLat, unsigned& moved) {
+    std::vector<uint8_t> o(p);
+    const int32_t dx = toLon - dLon, dy = toLat - dLat;
+    const int32_t box = (int32_t)(0.05 / kSemiDeg);
+    moved = 0;
+    for (size_t i = 0; i + 8 <= o.size();) {
+        const int32_t a = rd32(&o[i]), b = rd32(&o[i + 4]);
+        if (plausible(a, b) && abs(a - dLon) < box && abs(b - dLat) < box) {
+            wr32(&o[i], a + dx); wr32(&o[i + 4], b + dy); ++moved; i += 8;
+        } else ++i;
+    }
+    return o;
+}
+bool hudWake() {
+    if (!access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake-off", F_OK)) { printf("[hudwake] off (hud-wake-off)\n"); return false; }
+    // only while the cluster answers (the probe just before this): a route started while the car falls asleep may still run
+    // when the head unit powers off, and iDrive then offers to resume it at the next start (user 2026-11-30)
+    bool awake = false;
+    for (unsigned h = 1; h < 0x30 && !awake; ++h) awake = g_ans[kAnsText][h] != 0;
+    if (!awake) { printf("[hudwake] the cluster does not answer (car asleep?): no route\n"); return false; }
+    std::vector<uint8_t> start;
+    if (FILE* f = fopen(kWakeFile, "r")) {
+        unsigned b;
+        while (fscanf(f, "%2x", &b) == 1) start.push_back((uint8_t)b);
+        fclose(f);
+    }
+    if (start.size() < 16) {
+        printf("[hudwake] no route learned yet (%s): start any route in iDrive once, it is saved for next time\n", kWakeFile);
+        return false;
+    }
+    for (int i = 0; i < 1200 && !g_stop; ++i) {   // the nav unit sends its position about once a second once it runs
+        pthread_mutex_lock(&g_navMx); const bool known = g_navDev != 0; pthread_mutex_unlock(&g_navMx);
+        if (known) break;
+        usleep(100000);
+    }
+    if (!g_navDev) { printf("[hudwake] nav unit not seen in 120 s (52/00 fkt 243)\n"); return false; }
+    uint8_t ans[8]; size_t n = 0;
+    bool ok = false;
+    int32_t dLon = 0, dLat = 0, cLon = 0, cLat = 0;
+    size_t at = 0;
+    uint8_t pos[64]; size_t posLen;
+    pthread_mutex_lock(&g_navMx); posLen = g_navPosLen; memcpy(pos, g_navPos, posLen); pthread_mutex_unlock(&g_navMx);
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake-fixed", F_OK) && findDest(start, dLon, dLat)) {
+        if (findCar(pos, posLen, dLon, dLat, cLon, cLat, at)) {
+            unsigned moved = 0;
+            const int32_t toLat = cLat + (int32_t)(0.009 / kSemiDeg);   // ~1 km north of the car
+            std::vector<uint8_t> nearby = relocate(start, dLon, dLat, cLon, toLat, moved);
+            const double km = sqrt(pow((cLat - dLat) * kSemiDeg * 111.0, 2) + pow((cLon - dLon) * kSemiDeg * 69.0, 2));
+            ok = navCall(0xC82, nearby, ans, n) && n >= 4;
+            printf("[hudwake] route ~1 km from the car (position at byte %u of fkt 243, %u pairs moved, saved route was ~%.0f km "
+                   "away): %s\n", (unsigned)at, moved, km, ok ? "accepted" : "refused, using the saved route");
+        } else printf("[hudwake] car position not found in fkt 243 (%u bytes), using the saved route\n", (unsigned)posLen);
+    }
+    if (!ok) ok = navCall(0xC82, start, ans, n) && n >= 4;
+    if (!ok) {
+        printf("[hudwake] start route to nav %04X: %s (%u bytes:%s%02X %02X %02X)\n", g_navDev, n ? "error" : "no answer",
+               (unsigned)n, " ", n > 0 ? ans[0] : 0, n > 1 ? ans[1] : 0, n > 2 ? ans[2] : 0);
+        return false;
+    }
+    const uint8_t guidance[2] = { ans[2], ans[3] };
+    printf("[hudwake] route started on nav %04X (guidance %02X%02X), waiting for the HUD layout\n", g_navDev, guidance[0], guidance[1]);
+    bool found = false;
+    char how[120] = "";
+    for (int i = 0; i < 5 && !g_stop && !found; ++i) {   // found at the first check on the car: keep the route short
+        sleep(2);
+        adoptLearned();
+        found = g_hud || resolveLayout(how, sizeof(how));
+    }
+    printf("[hudwake] layout %s%s\n", found ? "found " : "NOT found after 10 s", how);
+    std::vector<uint8_t> id(start.begin(), start.begin() + 2), stop(id);
+    stop.push_back(guidance[0]); stop.push_back(guidance[1]);
+    const bool s1 = navCall(0x275, id, ans, n);
+    const bool s2 = navCall(0x263, stop, ans, n);
+    printf("[hudwake] route stopped: 275 %s, 263 %s\n", s1 ? "ok" : "FAILED", s2 ? "ok" : "FAILED");
+    return found;
+}
 }
 
 int main(int argc, char** argv) {
     long seconds = 0;
-    bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
+    bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false, sizes = false;
+    unsigned mapInst = 0x21;
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
+    unsigned frameInst[3], frameW[3], frameH[3], panelInst = 0; int nFrame = 0;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--terminal") && i + 1 < argc) g_terminal = (uint8_t)strtoul(argv[++i], 0, 16);
+        else if (!strcmp(argv[i], "--sizes")) sizes = true;   // ImageGetSize for surfaces 01..60: which ones exist
+        else if (!strcmp(argv[i], "--panel") && i + 1 < argc) panelInst = (unsigned)strtoul(argv[++i], 0, 16);   // shown during --frame
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
+        else if (!strcmp(argv[i], "--frame") && i + 3 < argc) {   // --frame INST(hex) W H: only that surface (up to 3 times)
+            if (nFrame < 3) {
+                frameInst[nFrame] = (unsigned)strtoul(argv[i + 1], 0, 16); frameW[nFrame] = (unsigned)atoi(argv[i + 2]);
+                frameH[nFrame] = (unsigned)atoi(argv[i + 3]); ++nFrame;
+            }
+            i += 3; frames = true;
+        }
         else if (!strcmp(argv[i], "--bench")) doBench = true;
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
         else if (!strcmp(argv[i], "--mapdemo")) doMapDemo = true;   // with --seconds
@@ -713,14 +1088,26 @@ int main(int argc, char** argv) {
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
     if (doBench) { bench(); fflush(stdout); _exit(0); }
+    if (sizes) {
+        g_probe = true;
+        for (unsigned s = 1; s <= 0x60 && !g_stop; ++s) { std::vector<uint8_t> b; put16(b, s); b.push_back(1); send(0xC04, b); usleep(60000); }
+        for (int i = 0; i < 30 && !g_stop; ++i) usleep(100000);
+        printf("[sizes] done\n"); fflush(stdout); _exit(0);
+    }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
     if (doMapDemo) { mapDemo(seconds ? seconds : 40, mapInst); fflush(stdout); _exit(0); }
     if (frames) {
         // frame around each area (sizes from ImageGetSize) + a mark: 0x21 an X, 0x23 a middle line, 0x1D nothing inside
         g_probe = true;
         struct F { unsigned inst, w, h; int mark; } fs[3] = { { 0x21, 221, 158, 1 }, { 0x23, 283, 40, 2 }, { 0x1D, 145, 44, 0 } };
+        int nf = 3;
+        if (nFrame) {
+            for (int k = 0; k < nFrame; ++k) { fs[k].inst = frameInst[k]; fs[k].w = frameW[k]; fs[k].h = frameH[k]; fs[k].mark = 1; }
+            nf = nFrame;
+        }
         visible(kArea, true);
-        for (int i = 0; i < 3; ++i) {
+        if (panelInst) visible(panelInst, true);
+        for (int i = 0; i < nf; ++i) {
             const F& f = fs[i];
             g_inst = f.inst; g_item = 0x80;
             clearInst(f.inst); colour(f.inst, kColour); lineWidth(f.inst, kLine);
@@ -740,7 +1127,8 @@ int main(int argc, char** argv) {
         }
         printf("[frames] drawn, holding %ld s\n", seconds ? seconds : 60);
         for (long i = 0; i < (seconds ? seconds : 60) * 10 && !g_stop; ++i) usleep(100000);
-        for (int i = 0; i < 3; ++i) { clearInst(fs[i].inst); visible(fs[i].inst, false); }
+        for (int i = 0; i < nf; ++i) { clearInst(fs[i].inst); visible(fs[i].inst, false); }
+        if (panelInst) visible(panelInst, false);
         visible(kArea, false);
         printf("[frames] done\n"); fflush(stdout); _exit(0);
     }
@@ -752,11 +1140,29 @@ int main(int argc, char** argv) {
         printf("[bmp] done\n"); fflush(stdout); _exit(0);
     }
 
+    bool layoutOk;
+    {
+        char how[120];
+        layoutOk = resolveLayout(how, sizeof(how));
+        printf("[cluster] layout: %s%s\n", how, layoutOk ? "" : " (again in 20 s)");
+        if (!layoutOk && !demo && hudWake()) layoutOk = true;
+    }
+    long long nextResolve = nowMs() + 20000, nextWake = nowMs() + 600000;
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
+    std::string heldDist, heldStep;   // last distance of this step: shown while the phone sends none (no blank field)
     int lastBar = -1; unsigned lastBmw = 0;
+    // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
+    // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
+    // is shown in the top text line, like iDrive's own track pop-up: the title for 5 s, then the artist for 5 s (the HUD
+    // has only this one wide text line). Off unless hud-track.on is in the package ("Song on HUD" on the AA page, user
+    // 2026-12-04); read every second, so the switch works at once. Same car-verified commands as the guidance (204, 210).
+    const char* const trackFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
+    bool trackShown = false;
+    long long trackUntil = 0, artistAt = 0, nextTrackRead = 0;
+    std::string lastTrack, trackArtist;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
         Nav n;
@@ -771,13 +1177,27 @@ int main(int argc, char** argv) {
         } else haveNav = readNav(n);
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
+        hudLearnSave();
+        if (bmw) { adoptLearned(); layoutOk = layoutOk || g_hud; }
+        // car 2026-11-25: right after boot the HUD terminal's handles do not exist yet; car 2026-11-26: after the car slept
+        // they appear only once an iDrive route ran, so keep looking while Android Auto guides too, then show again
+        if (!layoutOk && t >= nextResolve) {
+            char how[120];
+            layoutOk = resolveLayout(how, sizeof(how));
+            printf("[cluster] layout: %s\n", how);
+            if (!layoutOk && !demo && nowMs() >= nextWake) { nextWake = nowMs() + 600000; layoutOk = hudWake(); }
+            nextResolve = nowMs() + 20000;
+            if (layoutOk) shown = false;
+        }
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
         if (want && !shown) {
+            trackShown = false;                          // the guidance takes the area (and the text line) over
             printf("[cluster] show (AA navigation active)\n");
-            visible(kOther, false); clearInst(kDraw);
+            clearInst(kDraw); if (g_hud) clearInst(kOther);
             visible(kLanesAlt, false); clearInst(kLanes);
-            visible(kArea, true); visible(kDraw, true); visible(kLanes, true);
+            visible(kArea, true); visible(kLanes, true);
+            if (g_hud) { g_hudFront = kOther; g_hudBack = kDraw; } else { visible(kOther, false); visible(kDraw, true); }
             visible(kStreet, true); visible(kDist, true); visible(kUnit, true);
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear();
@@ -786,9 +1206,11 @@ int main(int argc, char** argv) {
             const int big = n.type;                       // the current step, always (bar = its distance)
             const long long ang = n.hasAngle ? n.angle : -999;
             if (big != drawn || ang != drawnAngle || n.lanes != drawnLanes || n.exits != drawnExits) {
-                printf("[cluster] big arrow: type %d (%lld m), next: type %d '%s'\n", big, n.dist, n.type2, n.road2.c_str());
-                clearInst(kDraw); g_item = 0x80;
-                colour(kDraw, kColour); lineWidth(kDraw, kLine);
+                printf("[cluster] big arrow: type %d (%lld m) exit %d, next: type %d '%s'\n", big, n.dist, n.exit, n.type2, n.road2.c_str());
+                const unsigned buf = g_hud ? g_hudBack : kDraw;   // HUD: draw into the hidden buffer, then swap it in
+                g_inst = buf;
+                clearInst(buf); g_item = 0x80;
+                colour(buf, kColour); lineWidth(buf, g_hud ? kHudLine : kLine);
                 std::vector<Lane> lanes = parseLanes(n.lanes);
                 g_dy = 0;                                 // lanes have their own strip now
                 drawManeuver(big, n.hasAngle, n.angle, n.exits);
@@ -796,11 +1218,31 @@ int main(int argc, char** argv) {
                     if (!lanes.empty()) { printf("[cluster] lanes %s\n", n.lanes.c_str()); drawLanes(lanes); }
                     else clearInst(kLanes);
                 }
+                if (g_hud) {                              // present the just-drawn buffer, iDrive-style (SwitchVisibility)
+                    switchVis(g_hudFront, buf);
+                    // iDrive follows every swap with 205 [panel][01]; without it the HUD shows no arrow (car 2026-11-30)
+                    { std::vector<uint8_t> b; put16(b, kArea); b.push_back(1); send(0x205, b); }
+                    // car 2026-11-30: from the build with 205 on, the distance number was gone: show the texts again after it
+                    visible(kStreet, true); visible(kUnit, true);
+                    shownStreet = shownDist = shownUnit = "\x01";
+                    g_hudBack = g_hudFront; g_hudFront = buf;
+                    clearInst(g_hudBack);
+                }
+                g_inst = kDraw;
                 drawn = big; drawnAngle = ang; drawnLanes = n.lanes; drawnExits = n.exits;
             }
             // top line: street and distance of the current step (user 2026-11-08: the following step later)
             std::string street = fitStreet(toIso(n.road));
             std::string dist = n.distText;
+            if ((dist.empty() || dist == "0") && n.dist > 0) dist = distFromMeters(n.dist, n.unit);   // the phone's text is "0" at times
+            dist = roundShort(dist, n.unit);
+            // user 2026-12-04: with the arrow up the distance went blank for a few seconds now and then (no text from the
+            // phone): keep this step's last one
+            char step[32]; snprintf(step, sizeof(step), "%d|%d|", n.type, n.unit);
+            const std::string stepKey = step + n.road;
+            if (stepKey != heldStep) { heldStep = stepKey; heldDist.clear(); }
+            if (!dist.empty()) heldDist = dist;
+            else if (!heldDist.empty()) dist = heldDist;
             // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
             for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
             if (dist.size() > 5) dist = dist.substr(0, 5);
@@ -820,9 +1262,25 @@ int main(int argc, char** argv) {
                 shownShield = key;
             }
             if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-            if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
-            if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
-            if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
+            // HUD: number and unit together in the unit field (see useHud)
+            std::string distField = dist, unitField = unit;
+            if (g_hud) {
+                unitField = dist.empty() ? "" : dist + " " + unit;
+                // the HUD shows 5 characters at most ("77 yd" ok, "4.6 mi" stayed empty, "593 yd" split): squeeze
+                if (unitField.size() > 5) unitField = dist + unit;
+                if (unitField.size() > 5 && dist.find('.') != std::string::npos) unitField = dist.substr(0, dist.find('.')) + unit;
+                if (unitField.size() > 5) unitField = dist;   // "1100yd" would stay empty: the number alone
+                distField.clear();
+            }
+            if (street != shownStreet) {
+                if (shownStreet != "\x01") printf("[cluster] street '%s', distance '%s'\n", street.c_str(), (g_hud ? unitField : distField).c_str());
+                text(kStreet, street); shownStreet = street;
+            }
+            if (distField != shownDist) { text(kDist, distField); shownDist = distField; }
+            if (unitField != shownUnit) {
+                if (unitField.empty() && shownUnit != "\x01") printf("[cluster] distance blank (phone: '%s', %lld m)\n", n.distText.c_str(), n.dist);
+                text(kUnit, unitField); shownUnit = unitField;
+            }
             // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
             if (n.dist >= 0 && n.dist < kNear) {
                 const int v = (int)(n.dist * 255 / kNear);
@@ -833,11 +1291,39 @@ int main(int argc, char** argv) {
         if (!want && shown) {
             if (!bmw) {
                 printf("[cluster] hide\n");
-                clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
+                clearInst(kDraw); if (g_hud) clearInst(kOther); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
                 visible(kIconA, false); visible(kIconB, false); clearInst(kLanes); visible(kLanes, false);
                 visible(kBar, false); visible(kArea, false);
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
+        }
+        if (!demo && !shown && t >= nextTrackRead) {
+            nextTrackRead = t + 1000;
+            NowPlaying np;
+            const bool trackOn = access(trackFlag, F_OK) == 0;
+            const bool playing = trackOn && readNowPlaying(np) && np.state == 2 && !np.song.empty() && aaAudioActive() && aaRunning();
+            const std::string key = np.song + "\x01" + np.artist;
+            if (playing && !bmw && key != lastTrack) {
+                std::string line = fitStreet(toIso(np.song));
+                trackArtist = np.artist.empty() ? "" : fitStreet(toIso(np.artist));
+                printf("[cluster] track: %s / %s\n", line.c_str(), trackArtist.c_str());
+                visible(kArea, true); visible(kStreet, true);
+                text(kStreet, line);
+                trackShown = true;
+                artistAt = trackArtist.empty() ? 0 : t + 5000;
+                trackUntil = t + (trackArtist.empty() ? 5000 : 10000);
+            }
+            if (playing) lastTrack = key;
+            if (!trackOn && trackShown) trackUntil = t;   // switched off while showing
+        }
+        if (trackShown && !shown && !bmw && artistAt && t >= artistAt && t < trackUntil) {
+            text(kStreet, trackArtist);
+            artistAt = 0;
+        }
+        if (trackShown && !shown && (t >= trackUntil || bmw)) {
+            // iDrive's own navigation took over: its street text is already there, never blank it
+            if (!bmw) { text(kStreet, ""); visible(kStreet, false); visible(kArea, false); }
+            trackShown = false;
         }
         usleep(250000);
     }
