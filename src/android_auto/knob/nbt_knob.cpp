@@ -766,8 +766,8 @@ void tripIfNeeded(nbt::most::Client& most) {
     const long long now = nowMs();
     struct stat st;
     static bool wasOpen = false;
-    const bool open = stat("/fs/ram3/nbt-carpanel.lines", &st) == 0 && time(0) - st.st_mtime <= 5;
-    if (open && (!wasOpen || now >= g_tripNextGet)) {
+    const bool pageOpen = stat("/fs/ram3/nbt-carpanel.lines", &st) == 0 && time(0) - st.st_mtime <= 5;
+    if (pageOpen && (!wasOpen || now >= g_tripNextGet)) {
         g_tripNextGet = now + 30000;
         static const uint16_t fkts[] = { 0x509, 0x510, 0x511 };
         for (size_t i = 0; i < 3; ++i) {
@@ -778,7 +778,7 @@ void tripIfNeeded(nbt::most::Client& most) {
             most.send(q);
         }
     }
-    wasOpen = open;
+    wasOpen = pageOpen;
     pthread_mutex_lock(&g_tripMx);
     if (!g_tripDirty) { pthread_mutex_unlock(&g_tripMx); return; }
     g_tripDirty = false;
