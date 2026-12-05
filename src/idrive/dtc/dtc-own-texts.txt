@@ -1,0 +1,369 @@
+# Fault code texts written for this project (GPL-3.0-only). Installed as dtc-own.txt next to nbt_dtc.
+# nbt_dtc uses them when there is no text from your own ISTA data (dtc-texts.txt, docs/CARPANEL.md).
+#   A <address>|<unit>                  a control unit to ask, and its name
+#   C <address>[,<address>] <code>|<text>   our short text for one of its codes
+# Codes are the 6 hex digits nbt_dtc shows. Keep texts short (one iDrive line) and in our own words.
+
+A 00|Junction box
+A 01|Airbag
+A 02|Steering column switches
+A 04|Rear active roll bar
+A 05|Rear doors
+A 06|Surround view cameras
+A 07|High-voltage battery
+A 08|Lane change warning
+A 09|Range extender engine
+A 0A|High-voltage starter generator
+A 0B|AdBlue exhaust treatment
+A 0D|Tailgate opener
+A 0E|Speed-dependent steering
+A 0F|Differential lock
+A 10|Gateway
+A 11|Ethernet switch
+A 12|Engine
+A 13|Engine 2
+A 14|Charging socket
+A 15|Charging electronics
+A 16|Active steering
+A 17|Fuel pump
+A 18|Gearbox
+A 19|Transfer box (xDrive)
+A 1A|Electric motor electronics
+A 1B|High-voltage battery module
+A 1C|Chassis management
+A 1D|Fuel tank pressure
+A 1E|Rear right light module
+A 20|Tyre pressure
+A 21|Active cruise control
+A 22|Optional extras
+A 24|Convertible top
+A 25|Front active roll bar
+A 26|Rear seat entertainment
+A 27|Gateway 2
+A 29|Stability control (DSC)
+A 2A|Parking brake
+A 2B|Rear-axle steering
+A 2C|Parking assistant
+A 2D|Exterior sound
+A 2E|Power control unit
+A 30|Power steering
+A 31|DVD changer
+A 32|Car sharing
+A 34|Clock
+A 35|Touchpad
+A 36|Multimedia box
+A 37|Amplifier
+A 38|Ride height control
+A 39|Damping control
+A 3A|Electric motor electronics 2
+A 3D|Head-up display
+A 3E|Audio control panel
+A 3F|Active sound
+A 40|Keys and locking
+A 41|Left headlight driver
+A 42|Right headlight driver
+A 43|Left headlight
+A 44|Right headlight
+A 45|Driver camera
+A 46|Left spotlight
+A 47|Right spotlight
+A 48|Video switch
+A 49|Security module
+A 4A|Security module 2
+A 4B|Video module
+A 4D|Left belt reel
+A 4E|Right belt reel
+A 4F|Light effects
+A 50|Alarm
+A 53|Front left seat air module
+A 54|Gesture camera
+A 56|Roof functions
+A 57|Night vision
+A 59|Front right seat air module
+A 5A|Rear left seat air module
+A 5B|Rear right seat air module
+A 5D|Driver assistance camera
+A 5E|Gear selector
+A 5F|High-beam assist
+A 60|Instrument cluster
+A 61|Telematics and emergency call
+A 63|Head unit
+A 64|Parking sensors (PDC)
+A 65|Steering column adjustment
+A 67|iDrive controller
+A 68|Rear iDrive controller
+A 69|Rear left seat
+A 6A|Rear right seat
+A 6B|Tailgate lift
+A 6D|Driver seat
+A 6E|Passenger seat
+A 71|Trailer
+A 72|Footwell module (lights)
+A 73|Central display
+A 74|Rear display
+A 75|Rear display 2
+A 76|Damping control 2
+A 77|Surround view cameras 2
+A 78|Climate control
+A 79|Rear climate
+A 7A|Active pedal
+A 7B|Rear climate 2
+A A5|Damper front left
+A A6|Damper front right
+A A7|Damper rear left
+A A8|Damper rear right
+
+# engine
+C 12,13 180001|Catalytic converter not cleaning well enough
+C 12,13 140001|Misfires on several cylinders, fuel cut off
+C 12,13 140002|Misfires on several cylinders after start
+C 12,13 140004|Misfires on several cylinders, bad for the cat
+C 12,13 140010|Misfires on several cylinders
+C 12,13 140101|Misfire cylinder 1, fuel cut off
+C 12,13 140102|Misfire cylinder 1 after start
+C 12,13 140104|Misfire cylinder 1, bad for the cat
+C 12,13 140110|Misfire cylinder 1
+C 12,13 140201|Misfire cylinder 2, fuel cut off
+C 12,13 140202|Misfire cylinder 2 after start
+C 12,13 140204|Misfire cylinder 2, bad for the cat
+C 12,13 140210|Misfire cylinder 2
+C 12,13 140301|Misfire cylinder 3, fuel cut off
+C 12,13 140302|Misfire cylinder 3 after start
+C 12,13 140304|Misfire cylinder 3, bad for the cat
+C 12,13 140310|Misfire cylinder 3
+C 12,13 140401|Misfire cylinder 4, fuel cut off
+C 12,13 140402|Misfire cylinder 4 after start
+C 12,13 140404|Misfire cylinder 4, bad for the cat
+C 12,13 140410|Misfire cylinder 4
+C 12,13 140501|Misfire cylinder 5, fuel cut off
+C 12,13 140502|Misfire cylinder 5 after start
+C 12,13 140504|Misfire cylinder 5, bad for the cat
+C 12,13 140601|Misfire cylinder 6, fuel cut off
+C 12,13 140602|Misfire cylinder 6 after start
+C 12,13 140604|Misfire cylinder 6, bad for the cat
+C 12,13 118601|Mixture too rich (seen after the cat)
+C 12,13 118602|Mixture too lean (seen after the cat)
+C 12,13 128101|Front O2 sensor stuck lean
+C 12,13 128301|Front O2 sensor stuck rich
+C 12,13 128901|Front O2 sensor slow
+C 12,13 128B01|Front O2 sensor sees extra air (exhaust leak?)
+C 12,13 128E01|Front O2 sensor wire broken
+C 12,13 129001|Front O2 sensor wire shorted
+C 12,13 129002|Front O2 sensor wire shorted
+C 12,13 12A308|Rear O2 sensor slow (rich to lean)
+C 12,13 12BE08|Rear O2 sensor slow (lean to rich)
+C 12,13 12A701|Rear O2 sensor wire shorted
+C 12,13 12A902|Rear O2 sensor wire shorted
+C 12,13 12AB04|Rear O2 sensor wire broken
+C 12,13 12B101|Front O2 sensor heater circuit fault
+C 12,13 12B102|Front O2 sensor heater circuit fault
+C 12,13 12B104|Front O2 sensor heater circuit broken
+C 12,13 12B301|Rear O2 sensor heater circuit fault
+C 12,13 12B302|Rear O2 sensor heater circuit fault
+C 12,13 12B304|Rear O2 sensor heater circuit broken
+C 12,13 12B701|Rear O2 sensor heater worn out
+C 12,13 1D2008|Thermostat stuck open (slow warm-up)
+C 12,13 1D2401|Thermostat heater circuit fault
+C 12,13 1D2402|Thermostat heater circuit fault
+C 12,13 1D2404|Thermostat heater circuit broken
+C 12,13 20A701|Water pump speed wrong
+C 12,13 20A801|Water pump off: too hot
+C 12,13 20A802|Water pump off: voltage too high
+C 12,13 20A804|Water pump off: blocked
+C 12,13 20A902|Water pump weak: voltage too low
+C 12,13 20A904|Water pump weak: getting hot
+C 12,13 20A908|Water pump weak: too hot
+C 12 20AB08|Water pump: no emergency mode signal
+C 12,13 CD9010|Water pump not answering
+C 12,13 210201|Alternator electrical fault
+C 12,13 210301|Alternator output not plausible
+C 12,13 210401|Alternator too hot
+C 12,13 210601|Alternator mechanical fault
+C 12,13 210801|Wrong alternator fitted
+C 12,13 213B01|Battery worn out
+C 12,13 215701|Battery sensor (IBS) faulty
+C 12,13 215801|Battery sensor (IBS) wake-up wire shorted
+C 12,13 215901|Battery sensor (IBS) wrong version
+C 12,13 215A01|Battery sensor (IBS) wake-up wire broken
+C 12,13 130001|Intake VANOS valve circuit fault
+C 12,13 130002|Intake VANOS valve circuit fault
+C 12,13 130004|Intake VANOS valve circuit broken
+C 12,13 130108|Intake VANOS does not reach position
+C 12,13 130201|Exhaust VANOS valve circuit fault
+C 12,13 130202|Exhaust VANOS valve circuit fault
+C 12,13 130204|Exhaust VANOS valve circuit broken
+C 12,13 130308|Exhaust VANOS does not reach position
+C 12,13 133201|Valvetronic motor circuit fault
+C 12,13 133202|Valvetronic motor circuit fault
+C 12,13 133304|Valvetronic shut off to protect parts
+C 12,13 133B04|Valvetronic cannot adjust
+C 12,13 134A02|Valvetronic motor overloaded
+C 12,13 120408|Boost control off after another fault
+C 12,13 119001|Fuel rail pressure sensor shorted
+C 12,13 119201|Fuel feed pressure sensor shorted
+C 12,13 119202|Fuel feed pressure sensor shorted
+C 12,13 119208|Fuel feed pressure sensor stuck
+C 12,13 11A031|Fuel pump pressure too low
+C 12,13 11A032|Fuel pump pressure too low, tank nearly empty
+C 12,13 11A201|Fuel feed pressure too high
+C 12,13 11A204|Fuel feed pressure too low
+C 12,13 11B209|Fuel pump not delivering enough
+C 12,13 1C4002|Engine oil level too low
+C 12,13 1C4110|Oil level sensor fault
+C 12,13 1C3108|Oil pressure sensor stuck
+C 12,13 1C0301|Oil pressure valve stuck (low pressure)
+C 12,13 1C0302|Oil pressure valve stuck (high pressure)
+C 12,13 100001|Throttle stuck for a moment
+C 12,13 100101|Throttle stuck
+C 12,13 100201|Throttle slow
+C 12,13 101401|Throttle not learned yet
+C 12,13 101402|Throttle not learned yet
+C 12,13 101408|Throttle not learned yet
+C 12,13 101F01|Intake air amount not plausible (air leak?)
+C 12,13 101F02|Intake air amount not plausible (air leak?)
+C 12,13 102001|Intake air amount too high
+
+# gearbox
+C 18 420511|Gearbox: voltage too low
+C 18 420521|Gearbox: voltage too high
+
+# brakes, parking brake, tyres
+C 29 480A11|Front brake pads worn: replace
+C 29 480A12|Rear brake pads worn: replace
+C 29 480A13|Front brake pad sensor not plausible
+C 29 480A14|Rear brake pad sensor not plausible
+C 2A 480510|Parking brake button stuck
+C 2A 480529|Parking brake button faulty (press)
+C 2A 48052A|Parking brake button faulty (pull)
+C 2A 48052F|Parking brake readjusted too often
+C 2A 480513|Wheel speed sensor: no signal
+C 2A 480515|Parking brake: voltage too low
+C 20 481F84|Tyre positions not learned
+C 20 481F8B|Tyre sensor front left not received
+C 20 481F8C|Tyre sensor front right not received
+C 20 481F8D|Tyre sensor rear left not received
+C 20 481F8E|Tyre sensor rear right not received
+C 20 481FA0|Tyre sensor front left faulty
+C 20 481FA1|Tyre sensor front right faulty
+C 20 481FA2|Tyre sensor rear left faulty
+C 20 481FA3|Tyre sensor rear right faulty
+C 20 481FA4|A tyre sensor is faulty
+C 20 481FA5|Tyre pressure unit: voltage too low
+C 20 481FBE|Tyre pressure radio disturbed
+
+# parking sensors
+C 64 80320A|PDC rear outer left: wire shorted or broken
+C 64 80320C|PDC rear outer left: sensor faulty
+C 64 80320D|PDC rear outer left: sensor not answering
+C 64 803210|PDC rear centre left: wire shorted or broken
+C 64 803212|PDC rear centre left: sensor faulty
+C 64 803213|PDC rear centre left: sensor not answering
+C 64 803216|PDC rear centre right: wire shorted or broken
+C 64 803218|PDC rear centre right: sensor faulty
+C 64 803219|PDC rear centre right: sensor not answering
+C 64 80321C|PDC rear outer right: wire shorted or broken
+C 64 80321E|PDC rear outer right: sensor faulty
+C 64 80321F|PDC rear outer right: sensor not answering
+C 64 803228|PDC front side left: wire shorted or broken
+C 64 80322A|PDC front side left: sensor faulty
+C 64 80322B|PDC front side left: sensor not answering
+C 64 80322E|PDC front outer left: wire shorted or broken
+C 64 803230|PDC front outer left: sensor faulty
+C 64 803231|PDC front outer left: sensor not answering
+C 64 803234|PDC front centre left: wire shorted or broken
+C 64 803236|PDC front centre left: sensor faulty
+C 64 803237|PDC front centre left: sensor not answering
+C 64 80323A|PDC front centre right: wire shorted or broken
+C 64 80323C|PDC front centre right: sensor faulty
+C 64 80323D|PDC front centre right: sensor not answering
+C 64 803240|PDC front outer right: wire shorted or broken
+C 64 803242|PDC front outer right: sensor faulty
+C 64 803243|PDC front outer right: sensor not answering
+C 64 803246|PDC front side right: wire shorted or broken
+C 64 803248|PDC front side right: sensor faulty
+C 64 803249|PDC front side right: sensor not answering
+C 64 80325C|PDC front centre: wire shorted or broken
+C 64 80325E|PDC front centre: sensor faulty
+C 64 80325F|PDC front centre: sensor not answering
+
+# keys, cluster, airbag
+C 40 804414|Rear remote battery low
+C 40 804415|Key battery low
+C 40 8040F4|A key from another car was seen
+C 40 804094|Fuse 11 (terminal 30F) blown
+C 60 B7F654|Outside temperature sensor shorted
+C 60 B7F655|Outside temperature sensor shorted
+C 01 9309ED|Passenger seat sensor not activated
+C 01 930A08|Passenger seat sensor fault
+C 01 930A14|Passenger seat sensor not talking
+C 01 930AA8|Passenger seat sensor internal fault
+C 01 9309CA|Passenger belt buckle wire broken
+
+# head unit (NBT)
+C 63 B7F8E5|Head unit opened for access (normal with this mod)
+C 63 B7F8E4|Head unit internal recording on
+C 63 E1C440|Head unit restarted
+C 63 E1C442|Head unit switched off: too hot
+C 63 E1C441|MOST ring broken
+C 63 E1C445|MOST network reset
+C 63 E1C447|A MOST unit dropped out
+C 63 E1C448|MOST: not all units present
+C 63 B7F80F|GPS antenna wire broken
+C 63 B7F811|GPS antenna wire shorted
+C 63 B7F813|GPS receiver faulty
+C 63 B7F89C|No GPS in the last 20 km
+C 63 B7F821|Speaker front left: wire broken
+C 63 B7F822|Speaker front left: wire shorted
+C 63 B7F823|Speaker front left: wire shorted
+C 63 B7F824|Speaker front left: wires touching
+C 63 B7F825|Speaker front right: wire broken
+C 63 B7F826|Speaker front right: wire shorted
+C 63 B7F827|Speaker front right: wire shorted
+C 63 B7F828|Speaker front right: wires touching
+C 63 B7F829|Speaker rear left: wire broken
+C 63 B7F82A|Speaker rear left: wire shorted
+C 63 B7F82B|Speaker rear left: wire shorted
+C 63 B7F82C|Speaker rear left: wires touching
+C 63 B7F82D|Speaker rear right: wire broken
+C 63 B7F82E|Speaker rear right: wire shorted
+C 63 B7F82F|Speaker rear right: wire shorted
+C 63 B7F830|Speaker rear right: wires touching
+C 63 B7F84D|Microphone wire broken
+C 63 B7F84E|Microphone wire shorted
+C 63 B7F84F|Microphone wire shorted
+C 63 B7F85A|FM antenna amplifier wire broken
+C 63 B7F8AF|USB port off: overload
+C 63 B7F8E6|USB port 2 off: overload
+C 63 B7F8B8|Bluetooth antenna wire broken
+C 63 B7F8BB|Bluetooth chip fault
+C 63 B7F86A|Head unit keeps the car awake
+C 63 B7F86B|Head unit: voltage too low
+C 63 B7F86C|Head unit: voltage too high
+C 63 B7F867|Head unit too hot
+C 63 B7F883|Head unit main board fault
+C 63 B7F884|Head unit software error
+C 63 B7F8DD|Head unit keeps restarting
+C 63 B7F8AD|Ethernet link to the gateway not OK
+C 63 B7F8C3|No connection to the central display
+C 63 B7F8C6|Central display dimmed: too hot
+
+# telematics, climate, others
+C 61 B7F311|Telematics: SIM not reachable
+C 61 B7F316|Telematics GPS antenna wire broken
+C 61 B7F341|Emergency call battery faulty
+C 61 B7F343|Emergency call battery due for replacement
+C 78 8011AD|Interior temperature sensor fault
+C 78 8011AE|Interior temperature sensor fault
+C 78 8011AF|Evaporator temperature sensor fault
+C 78 8011B0|Evaporator temperature sensor fault
+C 78 801204|Blower motor short circuit
+C 78 801207|Blower motor wire broken
+C 78 801208|Blower motor drawing too much current
+C 3D 800181|HUD backlight faulty
+C 3D 800182|HUD: voltage too low
+C 3D 8001A1|HUD LEDs too hot
+C 5E 80268E|Gear selector P button sticking
+C 5E 802692|Gear selector sensor fault
+C 5E 802694|Gear selector sensors fault
+C 67 801400|iDrive controller position not plausible
+C 67 801405|iDrive controller: voltage too low

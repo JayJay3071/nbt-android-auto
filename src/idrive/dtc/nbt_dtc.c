@@ -10,10 +10,12 @@
  * logs/dtc-probe.txt. Through the gateway (car 2026-11-25,
  * laptop on the ENET port) all 36 units answer.
  * Output: plain lines for iDrive's Car Panel (logs into /fs/ram3/nbt-dtc.txt via the plugin): one line per code,
- * "<addr> <unit>: <code> <text>", then a tab and the details (status, module) for the code's page.
- * Texts: dtc-texts.txt in the package (tools/build_dtc_texts.py, BMW's texts, so not in the repository): the units of
- * every F / G / i car by address + SGBD index (22 F150) -> ECU type, the types' names and their codes' texts. Every
- * address there is asked; without the file only this car's units (kUnits), codes without text.
+ * "<unit>: <code> <text>", then a tab and the details (status, module) for the code's page.
+ * Texts: dtc-texts.txt in the package (built from the user's own ISTA / EDIABAS data by the installer or
+ * tools/build_dtc_texts.py, BMW's texts, so not in the repository): the units of every F / G / i car by address + SGBD
+ * index (22 F150) -> ECU type, the types' names and their codes' texts. Else dtc-own.txt (src/idrive/dtc/
+ * dtc-own-texts.txt, our own words): unit names and short texts for common codes. Without either, this car's units
+ * (kUnits) and codes without text.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +37,9 @@
 #define GATEWAY_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/dtc.gateway"   /* not "gateway": nbt_reset's */
 #ifndef TEXTS_FILE
 #define TEXTS_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/dtc-texts.txt"
+#endif
+#ifndef OWN_FILE
+#define OWN_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/dtc-own.txt"
 #endif
 
 /* this car's units (gateway scan 2026-11-25); names from PSdZData 4.62.35 (F001 series: logical links "NAME_<addr>_<bus>"
@@ -351,13 +356,24 @@ static struct { unsigned char addr; char index[8]; char type[24]; } g_u[MAX_U];
 static struct { char type[24]; char name[72]; } g_n[MAX_N];
 static int g_nu, g_nn;
 static unsigned char g_ask[256];   /* addresses to ask */
+static char g_own_name[256][40];   /* dtc-own.txt's "A <addr>|<name>" */
 
 static void load_types(void)
 {
     char line[256];
     unsigned i;
-    FILE *f = fopen(TEXTS_FILE, "r");
+    FILE *f = fopen(OWN_FILE, "r");
     for (i = 0; i < sizeof(kUnits) / sizeof(kUnits[0]); ++i) g_ask[kUnits[i].addr] = 1;
+    while (f && fgets(line, sizeof(line), f)) {
+        unsigned a;
+        char *bar = strchr(line, '|');
+        if (line[0] != 'A' || !bar || sscanf(line, "A %2x", &a) != 1) continue;
+        bar[1 + strcspn(bar + 1, "\r\n")] = 0;
+        snprintf(g_own_name[a & 0xFF], sizeof(g_own_name[0]), "%s", bar + 1);
+        g_ask[a & 0xFF] = 1;
+    }
+    if (f) fclose(f);
+    f = fopen(TEXTS_FILE, "r");
     if (!f) return;
     while (fgets(line, sizeof(line), f) && line[0] != 'C') {
         unsigned a;
@@ -405,6 +421,7 @@ static const char *type_name(const char *type)
 static const char *unit_name(unsigned char addr)
 {
     unsigned i;
+    if (g_own_name[addr][0]) return g_own_name[addr];
     for (i = 0; i < sizeof(kUnits) / sizeof(kUnits[0]); ++i)
         if (kUnits[i].addr == addr && kUnits[i].name[0]) return kUnits[i].name;
     return 0;
@@ -438,6 +455,32 @@ static void find_texts(void)
             }
             bar[1 + strcspn(bar + 1, "\r\n")] = 0;
             snprintf(g_codes[i].text, sizeof(g_codes[i].text), "%s", bar + 1);
+        }
+    }
+    fclose(f);
+}
+
+/* codes still without text: dtc-own.txt's "C <addr>[,<addr>] <code>|<text>" */
+static void find_own_texts(void)
+{
+    char line[256];
+    FILE *f;
+    if (!g_ncodes || !(f = fopen(OWN_FILE, "r"))) return;
+    while (fgets(line, sizeof(line), f)) {
+        char addrs[32], code[8], *bar = strchr(line, '|');
+        int i;
+        if (line[0] != 'C' || !bar || sscanf(line, "C %31s %6[0-9A-F]", addrs, code) != 2) continue;
+        bar[1 + strcspn(bar + 1, "\r\n")] = 0;
+        for (i = 0; i < g_ncodes; ++i) {
+            char *a;
+            if (g_codes[i].text[0] || strcmp(g_codes[i].code, code)) continue;
+            for (a = addrs; *a; a += strcspn(a, ","), a += *a == ',') {
+                unsigned v;
+                if (sscanf(a, "%2x", &v) == 1 && v == g_codes[i].addr) {
+                    snprintf(g_codes[i].text, sizeof(g_codes[i].text), "%s", bar + 1);
+                    break;
+                }
+            }
         }
     }
     fclose(f);
@@ -521,15 +564,16 @@ static int read_all(int s, int *units_out, int tunnel)
     }
     if (tunnel) units += tunnel_read(0);
     find_texts();
+    find_own_texts();
     for (i = 0; i < g_ncodes && g_used + 600 < sizeof(g_lines); ++i) {
         const char *type = g_codes[i].type ? g_codes[i].type : g_codes[i].guess, *name = type_name(type),
                    *shortname = unit_name(g_codes[i].addr);
         const char *text = g_codes[i].text[0] ? g_codes[i].text : "(no text)";
         g_used += (size_t)snprintf(g_lines + g_used, sizeof(g_lines) - g_used,
-                                   "%02X %s: %s %s\t%s / %s / Module %02X: %s%s%s%s\n", g_codes[i].addr,
-                                   shortname ? shortname : name ? name : "unit", g_codes[i].code, text,
+                                   "%s: %s %s\t%s / %s / Module: %s%s%s%s\n",
+                                   shortname ? shortname : name ? name : "Unit", g_codes[i].code, text,
                                    (g_codes[i].status & 1) ? "Present now" : "Not present now, stored", text,
-                                   g_codes[i].addr, name ? name : shortname ? shortname : "unknown",
+                                   name ? name : shortname ? shortname : "unknown",
                                    type ? " (" : "", type ? type : "", !type ? "" : g_codes[i].type ? ")" : "?)");
     }
     *units_out = units;
@@ -561,7 +605,7 @@ int main(int argc, char **argv)
             if (n <= 0) continue;
             ++tried;
             if (r[0] == 0x54) ++ok;
-            else printf("%02X %s: not cleared (7F %02X)\n", a, unit_name((unsigned char)a) ? unit_name((unsigned char)a) : "unit",
+            else printf("%s: not cleared (7F %02X)\n", unit_name((unsigned char)a) ? unit_name((unsigned char)a) : "Unit",
                         n >= 3 ? r[2] : 0);
         }
         printf("Cleared %d of %d units\n", ok, tried);

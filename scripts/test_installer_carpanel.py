@@ -13,9 +13,10 @@ import nbt_aa_installer as inst  # noqa: E402
 
 
 class FakeNbt:
-    def __init__(self, carpanel_present=False):
+    def __init__(self, carpanel_present=False, missing=()):
         self.written, self.commands = {}, []
         self.carpanel_present = carpanel_present
+        self.missing = tuple(missing)
 
     def run(self, command, stdin=b'', timeout=120, check=True):
         self.commands.append(command)
@@ -26,7 +27,7 @@ class FakeNbt:
         if command.startswith('test -f') or command.startswith('test -d') or command.startswith('test -x') \
                 or command.startswith('test -e') or command.startswith('test -s'):
             # the preflight needs the standard files, a missing nbt_decoder / gateway file answers like a first install
-            missing = ('nbt_decoder', 'gateway', 'vid.dpi', 'NbtAad')
+            missing = ('nbt_decoder', 'gateway', 'vid.dpi', 'NbtAad', 'dtc-texts') + self.missing
             return (1 if any(m in command for m in missing) else 0), b'', b''
         return 0, b'', b''
 
@@ -97,6 +98,34 @@ class CarPanelOptional(unittest.TestCase):
         nbt, _ = self.install(False)
         removal = [c for c in nbt.commands if c.startswith('rm -f') and 'nbt_ipod_tap' in c]
         self.assertTrue(removal and "'%s/iap.sh'" % inst.RT_DIR in removal[0])
+
+
+class FaultCodeTexts(unittest.TestCase):
+    def setUp(self):
+        import dtc_texts
+        self.real_build = dtc_texts.build
+        self.addCleanup(setattr, dtc_texts, 'build', self.real_build)
+        dtc_texts.build = lambda diagdoc, prg, log: ('U 12 0F1234 dme\nC dme 180001|text\n', '1 ECU type')
+
+    def test_built_on_the_pc_and_written_to_the_head_unit(self):
+        nbt, messages = FakeNbt(), []
+        inst.upload_dtc_texts(nbt, messages.append, 'DiagDocDb.sqlite', 'Ecu')
+        self.assertEqual(nbt.written[inst.RT_DIR + '/dtc-texts.txt'], b'U 12 0F1234 dme\nC dme 180001|text\n')
+        self.assertIn(inst.tr('dtc_done'), messages)
+
+    def test_needs_the_car_panel_on_the_head_unit(self):
+        with self.assertRaises(inst.InstallError):
+            inst.upload_dtc_texts(FakeNbt(missing=('nbt_dtc',)), print, 'DiagDocDb.sqlite', 'Ecu')
+
+    def test_bad_inputs_give_a_plain_message(self):
+        import dtc_texts
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(dtc_texts.DtcTextsError):
+                self.real_build(Path(tmp) / 'DiagDocDb.sqlite', tmp)
+            (Path(tmp) / 'DiagDocDb.sqlite').write_bytes(b'not sqlite')
+            (Path(tmp) / 't_grtb.prg').write_bytes(b'')
+            with self.assertRaisesRegex(dtc_texts.DtcTextsError, 'plain SQLite'):
+                self.real_build(Path(tmp) / 'DiagDocDb.sqlite', tmp)
 
 
 if __name__ == '__main__':
