@@ -481,6 +481,7 @@ struct update_usb {
     struct usbd_urb* urb;
     struct usbd_pipe *input, *output;
     unsigned char* dma;
+    unsigned in_timeout_ms, failures;
 };
 static int update_transfer(void* context, int input, unsigned char* data, unsigned* size) {
     struct update_usb* c = (struct update_usb*)context;
@@ -489,14 +490,23 @@ static int update_transfer(void* context, int input, unsigned char* data, unsign
     if (*size > 16384) return 0;
     if (!input) memcpy(c->dma, data, *size);
     rc = bulk_transfer_t(c->urb, input ? c->input : c->output, c->dma, *size, input, &status, &actual,
-                         &completion_rc, input ? 10000 : 5000, 0, 0, 0, 0);
+                         &completion_rc, input ? c->in_timeout_ms : 5000, 0, 0, 0, 0);
     pthread_mutex_lock(&lock);
     removed_now = gone;
     pthread_mutex_unlock(&lock);
     if (removed_now) return -1;
     if (rc != EOK || completion_rc != EOK || (status & USBD_URB_STATUS_MASK) != USBD_STATUS_CMP || actual > *size ||
-        (!input && actual != *size)) return 0;
+        (!input && actual != *size)) {
+        if (++c->failures <= 5 || c->failures % 50 == 0)
+            printf("UPDATE_USB_%s_FAILED n=%u rc=%d completion_rc=%d status=%08x bytes=%u uptime_ms=%lld\n",
+                   input ? "IN" : "OUT", c->failures, rc, completion_rc, (unsigned)status, (unsigned)actual,
+                   monotonic_ms());
+        if (input && c->failures > 1000) return -1;   /* a broken pipe fails at once: do not spin */
+        return 0;
+    }
     if (input) memcpy(data, c->dma, actual);
+    /* the first read waits for the app (Android may ask the user first); later ones only for the next chunk */
+    if (input && actual) c->in_timeout_ms = 30000;
     *size = actual;
     return 1;
 }
@@ -616,6 +626,7 @@ static int version_probe(struct usbd_device* device, const usbd_device_instance_
     if (inspect_tls == 5) {
         struct update_usb c;
         c.urb = urb; c.input = input; c.output = output; c.dma = buffer;
+        c.in_timeout_ms = 170000; c.failures = 0;
         result = nbt_update_run(update_transfer, &c);
         goto done;
     }
