@@ -1156,12 +1156,15 @@ int main(int argc, char** argv) {
     int lastBar = -1; unsigned lastBmw = 0;
     // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
     // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
-    // is shown in the top text line, like iDrive's own track pop-up: the title for 5 s, then the artist for 5 s (the HUD
-    // has only this one wide text line). Off unless hud-track.on is in the package ("Song on HUD" on the AA page, user
-    // 2026-12-04); read every second, so the switch works at once. Same car-verified commands as the guidance (204, 210).
+    // is shown in the top text line, like iDrive's own track pop-up, for 8 s. HUD (user 2026-12-05): the artist on a second
+    // line, iDrive's text field picture + 0x0A by default (it writes 0E 0F 11 during its routes; which one shows is not
+    // car-verified): hud.artistfield in the package = another offset (hex), 0 = title then artist in the top line, as on
+    // the 6WB cluster. Off unless hud-track.on is in the package ("Song on HUD" on the AA page, user 2026-12-04); read
+    // every second, so the switch works at once. Same car-verified commands as the guidance (204, 210).
     const char* const trackFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
     bool trackShown = false;
     long long trackUntil = 0, artistAt = 0, nextTrackRead = 0;
+    unsigned artistH = 0;
     std::string lastTrack, trackArtist;
     while (!g_stop && (!seconds || nowMs() - t0 < seconds * 1000LL)) {
         const long long t = nowMs();
@@ -1193,6 +1196,7 @@ int main(int argc, char** argv) {
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
         if (want && !shown) {
             trackShown = false;                          // the guidance takes the area (and the text line) over
+            if (artistH) { text(artistH, ""); visible(artistH, false); artistH = 0; }
             printf("[cluster] show (AA navigation active)\n");
             clearInst(kDraw); if (g_hud) clearInst(kOther);
             visible(kLanesAlt, false); clearInst(kLanes);
@@ -1306,12 +1310,29 @@ int main(int argc, char** argv) {
             if (playing && !bmw && key != lastTrack) {
                 std::string line = fitStreet(toIso(np.song));
                 trackArtist = np.artist.empty() ? "" : fitStreet(toIso(np.artist));
-                printf("[cluster] track: %s / %s\n", line.c_str(), trackArtist.c_str());
+                if (artistH) { text(artistH, ""); visible(artistH, false); }
+                artistH = 0;
+                if (g_hud && !trackArtist.empty()) {
+                    unsigned off = 0xA;
+                    if (FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.artistfield", "r")) {
+                        unsigned v;
+                        if (fscanf(f, "%x", &v) == 1 && v < 0x20) off = v;
+                        fclose(f);
+                    }
+                    if (off && kDraw + off < 0x30) artistH = kDraw + off;
+                }
+                printf("[cluster] track: %s / %s (artist %s %02X)\n", line.c_str(), trackArtist.c_str(),
+                       artistH ? "in field" : "after the title, field", artistH);
                 visible(kArea, true); visible(kStreet, true);
                 text(kStreet, line);
                 trackShown = true;
-                artistAt = trackArtist.empty() ? 0 : t + 5000;
-                trackUntil = t + (trackArtist.empty() ? 5000 : 10000);
+                if (artistH) {
+                    visible(artistH, true); text(artistH, trackArtist);
+                    artistAt = 0; trackUntil = t + 8000;
+                } else {
+                    artistAt = trackArtist.empty() ? 0 : t + 5000;
+                    trackUntil = t + (trackArtist.empty() ? 5000 : 10000);
+                }
             }
             if (playing) lastTrack = key;
             if (!trackOn && trackShown) trackUntil = t;   // switched off while showing
@@ -1323,10 +1344,12 @@ int main(int argc, char** argv) {
         if (trackShown && !shown && (t >= trackUntil || bmw)) {
             // iDrive's own navigation took over: its street text is already there, never blank it
             if (!bmw) { text(kStreet, ""); visible(kStreet, false); visible(kArea, false); }
+            if (artistH) { if (!bmw) { text(artistH, ""); visible(artistH, false); } artistH = 0; }
             trackShown = false;
         }
         usleep(250000);
     }
+    if (artistH && !(nowMs() < g_bmwUntil)) { text(artistH, ""); visible(artistH, false); }
     if (shown && !(nowMs() < g_bmwUntil)) {
         clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, ""); visible(kIconA, false); visible(kIconB, false);
         clearInst(kLanes); visible(kLanes, false); visible(kBar, false); visible(kArea, false);
