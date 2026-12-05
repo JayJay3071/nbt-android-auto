@@ -241,6 +241,8 @@ unsigned readStatus(bool* running) {
     // system" below on the same page)
     return strstr(buf,"reboot=1")?kTxtReboot:text;
 }
+// user 2026-12-05: the picture over page 13 covered its Restart system button and nbt_knob sent the push to the phone
+bool restartNeeded() { bool r; const unsigned t=readStatus(&r); return t==kTxtReboot||t==kTxtRestartFirst; }
 class Entry;
 // --- hold states (car 2026-11-07, second design) ---------------------------------------------------------------------
 // Problem: every tilt LEFT acted as BACK and every tilt RIGHT opened the split screen; each was undone with a focus event
@@ -532,6 +534,7 @@ public:
             shownRestart=restart;
             if(restart)plog("status asks for a restart: Restart system button shown",(int)text);
         }
+        if(restart&&holdFocused()&&access(kHidden,F_OK)!=0){touch(kHidden);plog("restart needed: picture hidden on page 13",0);}
         int mode=modeIs169()?1:2;
         if(mode!=shownMode){
             bmw::TextID a(mode==1?kTxt169On:kTxt169),b(mode==2?kTxtWideOn:kTxtWide);
@@ -720,7 +723,7 @@ public:
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
         if(focused&&!e->exitPending){
-            unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
+            unlink(kLeave);if(!g_pdcActive&&!restartNeeded())unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
             if(unlink(kStopped)==0){plog("Open Android Auto: starting the stopped service",0);launchService();}
         }
         else {
@@ -819,7 +822,7 @@ void TargetPoll::run() {
         unlink(kLeave);                    // an iDrive key from before this request (written also while hidden)
         if(!running)plog("show request ignored: Android Auto not running",0);
         else if(e->holdFocused()){
-            if(!g_pdcActive&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
+            if(!g_pdcActive&&!restartNeeded()&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
             else plog("show request: already on screen",0);
         }
         else e->showHold("show request");
