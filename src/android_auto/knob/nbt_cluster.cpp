@@ -1156,11 +1156,10 @@ int main(int argc, char** argv) {
     int lastBar = -1; unsigned lastBmw = 0;
     // Track line (user report 2026-11-19: the current Android Auto track did not show in the HUD). While Android Auto is
     // the car's audio source and plays, and no navigation (Android Auto's or iDrive's) uses the guidance area, a new title
-    // is shown in the top text line, like iDrive's own track pop-up, for 8 s. HUD (user 2026-12-05): the artist on a second
-    // line. Which of iDrive's other text fields shows on the HUD is not known yet (picture + 0A did not, car 2026-12-05), so
-    // the artist goes to every offset in hud.artistfield (hex, default "b d e" = 0F 11 12 with picture 04); "0" = title
-    // then artist in the top line, as on the 6WB cluster. Off unless hud-track.on is in the package ("Song on HUD" on the
-    // AA page, user 2026-12-04); read every second, so the switch works at once. Same commands as the guidance (204, 210).
+    // is shown in the top text line, like iDrive's own track pop-up: the title for 5 s, then the artist for 5 s. The HUD has
+    // no second text line (car 2026-12-05: the artist written to iDrive's other text fields 0E, 0F, 11, 12 never showed);
+    // hud.artistfield (hex offsets from the picture handle) still writes it there, for tests. Off unless hud-track.on is
+    // in the package ("Song on HUD" on the AA page, user 2026-12-04); read every second, so the switch works at once.
     const char* const trackFlag = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-track.on";
     bool trackShown = false;
     long long trackUntil = 0, artistAt = 0, nextTrackRead = 0;
@@ -1315,7 +1314,7 @@ int main(int argc, char** argv) {
                 for (unsigned i = 0; i < nArtist; ++i) { text(artistH[i], ""); visible(artistH[i], false); }
                 nArtist = 0;
                 if (g_hud && !trackArtist.empty()) {
-                    unsigned off[4] = {0xB, 0xD, 0xE, 0}, n = 3;
+                    unsigned off[4] = {0, 0, 0, 0}, n = 0;
                     if (FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.artistfield", "r")) {
                         unsigned v;
                         n = 0;
