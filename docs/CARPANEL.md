@@ -44,9 +44,9 @@ Units (km / miles, L/100 km / mpg, litres / gallons, °C / °F) follow what the 
 ## Fault codes
 
 **Car Panel → Fault codes ... → Read fault codes** runs `nbt_dtc`, which sends UDS *ReadDTCInformation* (`19 02 0C`)
-to the control units and lists up to 16 codes as `<address> <unit>: <code> <text>`. Open a line for its details
-(status bits, module). **Clear all fault codes ...** asks for a confirmation, then sends *ClearDiagnosticInformation*
-(`14 FF FF FF`).
+to the control units and lists up to 16 codes as `<unit>: <code> <text>`, for example
+`Engine: 180001 Catalytic converter not cleaning well enough`. Open a line for its details (status, module).
+**Clear all fault codes ...** asks for a confirmation, then sends *ClearDiagnosticInformation* (`14 FF FF FF`).
 
 ### Without an adapter (confirmed on the developer's car)
 
@@ -69,13 +69,41 @@ own port. A report of what it saw goes to `logs/dtc-probe.txt` for the next log 
 
 ### Texts
 
-The code texts and unit names are **BMW's data**, so they are not in this repository and not in the release. You can
-make them from your own ISTA / EDIABAS files and put them next to the program:
+There are two kinds of text for a code:
 
-    python tools/build_dtc_texts.py --diagdoc <readable DiagDocDb.sqlite> --prg <folder with the EDIABAS .prg files>
+- **Our own texts (always there).** The Car Panel ships with short texts we wrote ourselves for the codes people hit
+  most: misfires, oxygen sensors, catalytic converter, thermostat, water pump, battery sensor, VANOS / Valvetronic,
+  oil level, fuel pressure, brake pads, tyre pressure sensors, every PDC sensor, key battery, head unit (speakers, GPS,
+  USB, microphone, MOST) and a few more, plus a plain name for every control unit ("Engine", "Parking sensors (PDC)",
+  "Head unit", ...). They are in [`src/idrive/dtc/dtc-own-texts.txt`](../src/idrive/dtc/dtc-own-texts.txt) (our
+  own words, so they can be in the repository and the release) and go to the car as `dtc-own.txt`. A code we have no
+  text for shows as `(no text)`: look it up with the code, or add the full texts below. New lines for the file are
+  welcome (format at the top of the file; keep the text short and in your own words).
+- **Full texts from your own BMW software (optional).** ISTA and EDIABAS know a text for almost every code (about
+  90 000). Those texts are BMW's, so we can't ship them, but the installer can build them on your PC from your own
+  copy and put them on your car. They then win over our own texts.
 
-The output goes to `.local/dtc-texts.txt` (ignored by git); `installer/make_payload.py` includes it in a payload you
-build yourself. **Without the file the codes show as codes, without a text** (units: this car's list only).
+#### Adding the full texts
+
+You need:
+
+- the Car Panel installed (tick *Car Panel*, see below) and the laptop connected to the car as for installing;
+- ISTA's **`DiagDocDb.sqlite`** (in ISTA's `SQLiteDBs` folder). It has to open as a normal SQLite file: copies from
+  older ISTA versions do, the encrypted ones of newer versions do not (the installer tells you);
+- the **EDIABAS `Ecu` folder** with the `.prg` files (usually `C:\EDIABAS\Ecu`; it must contain `t_grtb.prg`).
+
+Then, in the installer window, **Fault code texts ...**: pick `DiagDocDb.sqlite`, then the `Ecu` folder. The installer
+builds the table on the PC (a minute or so), writes it to the head unit as `dtc-texts.txt` (about 8 MB) and says
+*Fault code texts are on the head unit*. Read the codes again in the Car Panel. Without a window:
+
+    python installer/nbt_aa_installer.py --cli dtc-texts --diagdoc <DiagDocDb.sqlite> --prg <Ecu folder>
+
+The file stays on the car through later installs and updates (with the Car Panel ticked); installing without the Car
+Panel or *Uninstall* removes it. Do it once per car. Nothing of it goes anywhere but your car.
+
+For developers: `python tools/build_dtc_texts.py --diagdoc ... --prg ...` writes the same table to
+`.local/dtc-texts.txt` (ignored by git), and `installer/make_payload.py --dtc-texts .local/dtc-texts.txt` puts it into
+a payload **for your own car only**. Never publish such a payload.
 
 ### Clearing: read this first
 
@@ -91,8 +119,9 @@ codes first.
 - Without a window: `python installer/nbt_aa_installer.py --cli install --carpanel`.
 - Install without the tick, or **Uninstall**: the Car Panel is removed.
 
-It writes `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` (the plugin) and `nbt_dtc`, `dtc-texts.txt` (if the package has
-it) in `/var/opt/hmi/data/rw/NbtAndroidAutoRT/`; later it adds `dtc.gateway` and `carpanel.trip` there (the trip's
+It writes `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` (the plugin) and `nbt_dtc`, `dtc-own.txt` (and `dtc-texts.txt`
+if you added the full texts) in `/var/opt/hmi/data/rw/NbtAndroidAutoRT/`; later it adds `dtc.gateway` and
+`carpanel.trip` there (the trip's
 start altitude and tank level, so a restart in the middle of a trip keeps them).
 
 ## For developers
@@ -108,5 +137,7 @@ start altitude and tank level, so a restart in the middle of a trip keeps them).
   to the package folder by `boot.sh`; `nbt_dtc` writes `logs/dtc-probe.txt` itself. What the page shows right now:
   `/fs/ram3/nbt-carpanel.lines`.
 - `nbt_knob --diag <ecu>,<uds hex>` sends one UDS request through the MOST tunnel and prints `DIAG <ecu> <reply hex>`.
-- `scripts/test_installer_carpanel.py` tests the installer's optional handling against a simulated head unit.
+- `scripts/test_installer_carpanel.py` tests the installer's optional handling against a simulated head unit;
+  `scripts/test_dtc_own_texts.py` checks `dtc-own-texts.txt` and runs `nbt_dtc` built for the PC against a fake
+  diagnostic port.
 - Never run `/sbin/shutdown` on the head unit (see [AGENTS.md](../AGENTS.md)); nothing here needs it.

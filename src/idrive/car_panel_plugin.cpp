@@ -548,7 +548,7 @@ bool detailFocus(void* self,const bmw::Parcel& p) {
     static char text[kDetailLines][72];
     unsigned n=0;
     const char* d=g_detail[i];
-    if(g_row[i]){   // "12 DME engine: 180001" of the line
+    if(g_row[i]){   // "Engine: 180001" of the line
         const char* sp=strchr(g_row[i],':');
         sp=sp?strchr(sp+2,' '):0;
         wrap(g_row[i],sp?(size_t)(sp-g_row[i]):strlen(g_row[i]),text,n,kDetailLines,"  ");
