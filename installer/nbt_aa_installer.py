@@ -10,13 +10,16 @@ What it changes on the head unit (and nothing else):
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
 Optional, only when asked for (checkbox "Car Panel" / --carpanel, docs/CARPANEL.md):
   /var/opt/hmi/data/rw/Plugins/NbtCarPanel/     second HMI plugin ("Car Panel" entry under Multimedia)
-  .../NbtAndroidAutoRT/nbt_dtc, dtc-texts.txt   the fault code reader and its texts (the texts only if the package has them)
+  .../NbtAndroidAutoRT/nbt_dtc, dtc-own.txt     the fault code reader and our own short texts
+  .../NbtAndroidAutoRT/dtc-texts.txt            full texts, only built on this PC from the user's own ISTA / EDIABAS
+                                                files (button "Fault code texts ..." / --cli dtc-texts)
 Installing without the Car Panel removes an earlier one, so the car ends up with what was asked for.
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
 running HMI never sees a half-written file. Uninstall removes exactly these directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs [--host 169.254.199.99] [--carpanel]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--carpanel]
+      python3 nbt_aa_installer.py --cli dtc-texts --diagdoc <DiagDocDb.sqlite> --prg <EDIABAS Ecu folder>
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install "paramiko>=3.4,<4").
 """
 import argparse
@@ -44,7 +47,7 @@ DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 CARPANEL_DIR = '/var/opt/hmi/data/rw/Plugins/NbtCarPanel'
-CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
+CARPANEL_RT_FILES = ('nbt_dtc', 'dtc-own.txt', 'dtc-texts.txt')    # in RT_DIR, belong to the optional Car Panel
 # JayJay3071's sound path: boot.sh switches it on when these are in RT_DIR, so stale ones from an older install must go
 # (car 2026-11-30: leftovers of 2026-11-27 turned on the iPod mode and the head unit restarted when Android Auto started)
 SOUND_RT_FILES = ('nbt_a2i_play', 'nbt_aa_wms', 'nbt_ipod_tap', 'nbt_aa_ipod', 'iap.sh', 'nbt_bt_inject', 'bt-inject.sh')
@@ -76,7 +79,13 @@ T = {
     'carpanel_hint': 'Car Panel: Multimedia -> Car Panel (after the NBT restart). Reading fault codes works without a '
                      'cable in the car for the head unit (NBT) and the engine computer (DME); every control unit only '
                      'through the gateway.',
-    'carpanel_notexts': 'Note: this package has no fault code texts (dtc-texts.txt): codes are shown without text.',
+    'carpanel_notexts': 'Fault codes show our own short texts for common codes. For BMW\'s full texts use '
+                        '"Fault code texts ..." with your own ISTA and EDIABAS files (docs/CARPANEL.md).',
+    'dtc': 'Fault code texts ...',
+    'dtc_pick_db': 'Pick ISTA\'s DiagDocDb.sqlite',
+    'dtc_pick_ecu': 'Pick the EDIABAS "Ecu" folder (with t_grtb.prg)',
+    'dtc_no_carpanel': 'Install the Car Panel first: the fault code reader (nbt_dtc) is not on the head unit.',
+    'dtc_done': 'Fault code texts are on the head unit. Read the fault codes again in the Car Panel.',
     'no_paramiko': 'The Python package "paramiko" is missing: pip install paramiko',
     'error': 'Error',
     'version_unknown': 'unknown (not in the system log)',
@@ -395,7 +404,8 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
     log('  %d of %d files unchanged, not written again' % (skipped, len(files)))
     if carpanel:
         log(tr('carpanel_hint'))
-        if not any(e['target'].endswith('/dtc-texts.txt') for e in files):
+        if not any(e['target'].endswith('/dtc-texts.txt') for e in files) and \
+                nbt.run("test -s '%s/dtc-texts.txt'" % (root + RT_DIR), check=False)[0] != 0:
             log(tr('carpanel_notexts'))
     elif not root:
         had = nbt.run("test -e '%s'" % CARPANEL_DIR, check=False)[0] == 0
@@ -427,6 +437,22 @@ def install(nbt, log, root='', force=False, restart=False, allow_qnx_hmi_stubs=F
             log('Done. Android Auto runtime restarted.')
         return
     log(tr('done_install'))
+
+
+def upload_dtc_texts(nbt, log, diagdoc, prg, root=''):
+    """Builds dtc-texts.txt from the user's own ISTA / EDIABAS files on this PC and writes it to the head unit. BMW's
+    texts, so they only go from the user's PC to the user's car. Kept by later installs with the Car Panel."""
+    from dtc_texts import DtcTextsError, build
+    if nbt.run("test -x '%s/nbt_dtc'" % (root + RT_DIR), check=False)[0] != 0:
+        raise InstallError(tr('dtc_no_carpanel'))
+    try:
+        text, summary = build(diagdoc, prg, log)
+    except DtcTextsError as exc:
+        raise InstallError(str(exc)) from exc
+    data = text.encode('utf-8')
+    log('%s, %d KB' % (summary, len(data) // 1024))
+    nbt.put(data, root + RT_DIR + '/dtc-texts.txt', '644')
+    log(tr('dtc_done'))
 
 
 def uninstall(nbt, log, root=''):
@@ -482,6 +508,8 @@ ACTIONS = {'install': install, 'uninstall': uninstall, 'restart': restart}
 def run_cli(args):
     if args.cli == 'install':
         check_install_allowed(load_manifest(), args.allow_qnx_hmi_stubs)
+    if args.cli == 'dtc-texts' and not (args.diagdoc and args.prg):
+        sys.exit('dtc-texts needs --diagdoc <DiagDocDb.sqlite> and --prg <EDIABAS Ecu folder>')
     if paramiko is None:
         sys.exit(tr('no_paramiko'))
     password = None if args.key else getpass.getpass('%s %s@%s: ' % (tr('password'), args.user, args.host))
@@ -491,6 +519,8 @@ def run_cli(args):
         if args.cli == 'logs':
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
+        elif args.cli == 'dtc-texts':
+            upload_dtc_texts(nbt, print, args.diagdoc, args.prg, args.root)
         else:
             if args.cli == 'install':
                 install(nbt, print, args.root, force=args.force, restart=args.restart,
@@ -579,6 +609,8 @@ def run_gui(args):
                           known_hosts=args.known_hosts)
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
+                elif action == 'dtc':
+                    upload_dtc_texts(nbt, log, extra[0], extra[1], args.root)
                 else:
                     if action == 'install':
                         install(nbt, log, args.root, allow_qnx_hmi_stubs=allow_stubs, carpanel=carpanel)
@@ -609,8 +641,17 @@ def run_gui(args):
         if messagebox.askyesno(APP_NAME, tr('confirm_restart')):
             start('restart')
 
+    def do_dtc():
+        diagdoc = filedialog.askopenfilename(title=tr('dtc_pick_db'),
+                                             filetypes=[('DiagDocDb', '*.sqlite'), ('*', '*')])
+        if not diagdoc:
+            return
+        prg = filedialog.askdirectory(title=tr('dtc_pick_ecu'))
+        if prg:
+            start('dtc', (diagdoc, prg))
+
     for column, (key, command) in enumerate([('install', lambda: start('install')), ('uninstall', do_uninstall),
-                                             ('logs', do_logs), ('restart', do_restart)]):
+                                             ('logs', do_logs), ('restart', do_restart), ('dtc', do_dtc)]):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
@@ -633,7 +674,8 @@ def run_gui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart', 'dtc-texts'],
+                        help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')
@@ -647,6 +689,8 @@ def main():
     parser.add_argument('--carpanel', action='store_true',
                         help='install: also install the optional Car Panel (menu entry with car data and fault codes); '
                              'without it an earlier Car Panel is removed')
+    parser.add_argument('--diagdoc', help='dtc-texts: ISTA\'s DiagDocDb.sqlite (your own copy)')
+    parser.add_argument('--prg', help='dtc-texts: the EDIABAS Ecu folder with the .prg files')
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
     parser.add_argument('--root', default='', help=argparse.SUPPRESS)

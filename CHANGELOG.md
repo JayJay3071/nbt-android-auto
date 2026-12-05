@@ -4,6 +4,15 @@ Versions are named after the build date of the installer payload.
 
 ## Unreleased
 
+- **Fault codes with text out of the box.** The Car Panel now ships our own short texts for the most common codes
+  (misfires, O2 sensors, cat, thermostat, water pump, battery sensor, VANOS, oil level, brake pads, tyre and PDC
+  sensors, key battery, head unit, ...) and a plain name for every control unit (`src/idrive/dtc/dtc-own-texts.txt`).
+  Lines read `Engine: 180001 ...` now, without the hex address.
+- **Installer: "Fault code texts ..."** (CLI `--cli dtc-texts --diagdoc ... --prg ...`): builds BMW's full texts on
+  your PC from your own ISTA `DiagDocDb.sqlite` and EDIABAS `Ecu` folder and puts them on your car. They are never in
+  the repository or a release. `make_payload.py` no longer picks up `.local/dtc-texts.txt` by itself (`--dtc-texts`,
+  own car only). See [docs/CARPANEL.md](docs/CARPANEL.md#texts).
+
 - **Restart from the error message:** when the page says "Please restart the system" (or "Restart the NBT first"), a
   *Restart system* button shows right under it, on the menu page and on the Open Android Auto page. It opens the usual
   "Restart the head unit now?" page, so no need to go back and scroll down the menu. Hidden the rest of the time.
