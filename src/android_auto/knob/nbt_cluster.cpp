@@ -1180,8 +1180,10 @@ int main(int argc, char** argv) {
         hudLearnSave();
         if (bmw) { adoptLearned(); layoutOk = layoutOk || g_hud; }
         // car 2026-11-25: right after boot the HUD terminal's handles do not exist yet; car 2026-11-26: after the car slept
-        // they appear only once an iDrive route ran, so keep looking while Android Auto guides too, then show again
-        if (!layoutOk && t >= nextResolve) {
+        // they appear only once an iDrive route ran, so keep looking while Android Auto guides too, then show again.
+        // Only while a session runs (user 2026-12-05: the NBT stayed on with the ignition off; probing 47 handles every
+        // 20 s and the wake route keep MOST busy)
+        if (!layoutOk && t >= nextResolve && (demo || aaRunning())) {
             char how[120];
             layoutOk = resolveLayout(how, sizeof(how));
             printf("[cluster] layout: %s\n", how);

@@ -731,7 +731,9 @@ void playSwitchIfNeeded(nbt::most::Client& most) {
 //   510 BordcomputerTravelStart  00 00 07ea 17 0c 04 0b: u16, year, day, hour, minute, month (start 12:04)
 //   511 BordcomputerTravelData   00 00 0000 2c 001e 0000: u16, hours (assumed: 0 here), minutes, km, s16 (not traced)
 // The cluster also sends them to iDrive's notification registrations; the route sees those copies too. A Get from our
-// own device every 30 s keeps them fresh (the cluster answers us and iDrive's registrations alike, as on the car).
+// own device keeps them fresh, but only while the Car Panel page is open (it rewrites /fs/ram3/nbt-carpanel.lines every
+// second): user 2026-12-05, the NBT stayed on after the ignition was off, and a Get to the cluster every 30 s, forever,
+// is MOST traffic that can keep the ring from going to sleep.
 // Latest values go to /fs/ram3/nbt-aa-tripkombi (key=value lines) whenever one changes. NBT_TRIP=0 off.
 const char* const kTripKombi = "/fs/ram3/nbt-aa-tripkombi";
 pthread_mutex_t g_tripMx = PTHREAD_MUTEX_INITIALIZER;
@@ -762,7 +764,10 @@ void onTripStatus(const nbt::most::View& m, void*) {
 void tripIfNeeded(nbt::most::Client& most) {
     if (!g_trip || most.state() != nbt::most::kUp) return;
     const long long now = nowMs();
-    if (now >= g_tripNextGet) {
+    struct stat st;
+    static bool wasOpen = false;
+    const bool open = stat("/fs/ram3/nbt-carpanel.lines", &st) == 0 && time(0) - st.st_mtime <= 5;
+    if (open && (!wasOpen || now >= g_tripNextGet)) {
         g_tripNextGet = now + 30000;
         static const uint16_t fkts[] = { 0x509, 0x510, 0x511 };
         for (size_t i = 0; i < 3; ++i) {
@@ -773,6 +778,7 @@ void tripIfNeeded(nbt::most::Client& most) {
             most.send(q);
         }
     }
+    wasOpen = open;
     pthread_mutex_lock(&g_tripMx);
     if (!g_tripDirty) { pthread_mutex_unlock(&g_tripMx); return; }
     g_tripDirty = false;
