@@ -78,7 +78,7 @@ example to attach to a bug report.
 |---|---|
 | `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Service, cluster navigation, certificates, `boot.sh`, `restart.sh`, `vid.dpi`, `logs/`, `snapshots/` |
 | `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | iDrive plugin (menu entry) |
-| `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` | Only with the Car Panel: its iDrive plugin (plus `nbt_dtc` and `dtc-texts.txt` in `NbtAndroidAutoRT/`) |
+| `/var/opt/hmi/data/rw/Plugins/NbtCarPanel/` | Only with the Car Panel: its iDrive plugin (plus `nbt_dtc`, `dtc-own.txt` and, if you added them with *Fault code texts ...*, `dtc-texts.txt` in `NbtAndroidAutoRT/`; see [docs/CARPANEL.md](../docs/CARPANEL.md#texts)) |
 
 Each file is first written as `.tmp`, read back and compared byte for byte, and only then renamed. No other system
 files are changed.

@@ -73,6 +73,7 @@ def built_files(built, pem_dir):
     # it is on the car
     result.append((programs / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'))
     result.append((programs / 'nbt_dtc', 'rt/nbt_dtc', RT + '/nbt_dtc', '700'))   # Car Panel: fault codes
+    result.append((REPO / 'src' / 'idrive' / 'dtc' / 'dtc-own-texts.txt', 'rt/dtc-own.txt', RT + '/dtc-own.txt', '644'))
     return result
 
 
@@ -108,6 +109,9 @@ def main():
     parser.add_argument('--decoder', type=Path,
                         help='nbt_decoder to include (decoder mode). Default: the one --built has '
                              '(src/android_auto/decoder/nbt_decoder.c)')
+    parser.add_argument('--dtc-texts', type=Path,
+                        help='BMW fault code texts (tools/build_dtc_texts.py) for a payload for your own car only: '
+                             'never for a release')
     args = parser.parse_args()
     version = args.version
     built = args.built.resolve() if args.built else latest_build().resolve()
@@ -135,10 +139,9 @@ def main():
     # Valentin Radu's permission for binary releases wants its full text next to his programs (NOTICE.md)
     files.append((REPO / 'PERMISSION-valinet-binary-releases.txt', 'rt/PERMISSION-valinet-binary-releases.txt',
                   RT + '/PERMISSION-valinet-binary-releases.txt', '644'))
-    dtc_texts = REPO / '.local' / 'dtc-texts.txt'   # tools/build_dtc_texts.py: BMW's texts, local and car only
-    if dtc_texts.is_file():
-        files.append((dtc_texts, 'rt/dtc-texts.txt', RT + '/dtc-texts.txt', '644'))
-        print('including', dtc_texts, '(fault code texts for the Car Panel)')
+    if args.dtc_texts:   # BMW's texts: only in a payload for the user's own car
+        files.append((args.dtc_texts, 'rt/dtc-texts.txt', RT + '/dtc-texts.txt', '644'))
+        print('including', args.dtc_texts, '(BMW fault code texts: do not publish this payload)')
     try:
         provenance = json.loads((built / 'build-provenance.json').read_text(encoding='utf-8'))
         data_by_name = {name: source.read_bytes() for source, name, _, _ in files}
@@ -159,7 +162,7 @@ def main():
         destination.write_bytes(data)
         entry = {'source': name, 'target': target, 'mode': mode, 'size': len(data),
                  'sha256': hashlib.sha256(data).hexdigest()}
-        optional = name.startswith('carpanel/') or name in ('rt/nbt_dtc', 'rt/dtc-texts.txt')
+        optional = name.startswith('carpanel/') or name in ('rt/nbt_dtc', 'rt/dtc-own.txt', 'rt/dtc-texts.txt')
         if optional:
             entry['component'] = 'carpanel'     # written only with --carpanel / the installer's checkbox
         entries.append(entry)
