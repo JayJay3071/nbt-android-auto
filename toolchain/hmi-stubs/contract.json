@@ -21,7 +21,7 @@
   },
   "libc_imports": [
     "__get_errno_ptr", "access", "atoi", "clock_gettime", "close", "environ", "fclose", "fopen", "fscanf",
-    "open", "pthread_attr_destroy", "pthread_attr_init", "pthread_attr_setdetachstate", "pthread_create",
+    "lseek", "open", "pthread_attr_destroy", "pthread_attr_init", "pthread_attr_setdetachstate", "pthread_create",
     "read", "rename", "sigemptyset", "sigfillset", "snprintf", "spawn", "sscanf", "stat", "strchr", "strlen", "strstr",
     "time", "unlink", "write"
   ],

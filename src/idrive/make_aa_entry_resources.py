@@ -78,6 +78,8 @@ ENGLISH = {
     54: 'Song on HUD: on',
     55: 'Song on HUD: off',
     56: 'Song on HUD',
+    57: 'Install update from phone',
+    58: 'Update from phone',
 }
 languages = ['de', 'en-UK', 'en-US', 'es-US', 'es-ES', 'fr-FR', 'fr-CA', 'it', 'pt', 'ru']
 with zipfile.ZipFile(output / 'NbtAndroidAuto_ALL_Texts.zip', 'w', zipfile.ZIP_DEFLATED) as archive:

@@ -241,6 +241,8 @@ unsigned readStatus(bool* running) {
     // system" below on the same page)
     return strstr(buf,"reboot=1")?kTxtReboot:text;
 }
+// user 2026-12-05: the picture over page 13 covered its Restart system button and nbt_knob sent the push to the phone
+bool restartNeeded() { bool r; const unsigned t=readStatus(&r); return t==kTxtReboot||t==kTxtRestartFirst; }
 class Entry;
 // --- hold states (car 2026-11-07, second design) ---------------------------------------------------------------------
 // Problem: every tilt LEFT acted as BACK and every tilt RIGHT opened the split screen; each was undone with a focus event
@@ -532,6 +534,7 @@ public:
             shownRestart=restart;
             if(restart)plog("status asks for a restart: Restart system button shown",(int)text);
         }
+        if(restart&&holdFocused()&&access(kHidden,F_OK)!=0){touch(kHidden);plog("restart needed: picture hidden on page 13",0);}
         int mode=modeIs169()?1:2;
         if(mode!=shownMode){
             bmw::TextID a(mode==1?kTxt169On:kTxt169),b(mode==2?kTxtWideOn:kTxtWide);
@@ -720,7 +723,7 @@ public:
         plog(focused?"hold focus 1, level":"hold focus 0, level",(int)s->idx);
         e->target.start();
         if(focused&&!e->exitPending){
-            unlink(kLeave);if(!g_pdcActive)unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
+            unlink(kLeave);if(!g_pdcActive&&!restartNeeded())unlink(kHidden);touch(kRequest);e->ignoredHolds=0;e->startPolling(500);
             if(unlink(kStopped)==0){plog("Open Android Auto: starting the stopped service",0);launchService();}
         }
         else {
@@ -819,7 +822,7 @@ void TargetPoll::run() {
         unlink(kLeave);                    // an iDrive key from before this request (written also while hidden)
         if(!running)plog("show request ignored: Android Auto not running",0);
         else if(e->holdFocused()){
-            if(!g_pdcActive&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
+            if(!g_pdcActive&&!restartNeeded()&&unlink(kHidden)==0)plog("show request: page still focused, picture shown again",0);
             else plog("show request: already on screen",0);
         }
         else e->showHold("show request");
@@ -849,6 +852,8 @@ void Checker::run() {
     if(!e||e->stopping||!e->app||e->holdFocused())return;    // BACK only climbed one hold level: nothing to do
     readStatus(&e->running);
     if(e->exitPending||unlink(kLeave)==0){unlink(kLeave);e->exitPending=false;plog("check: leave iDrive page");g_driverLeftMs=now_ms();g_pdcFromAa=false;touch(kHidden);e->showUntilMs=0;e->showRetryAtMs=0;return;}
+    // car 2026-12-05: the Restart system button opened page 33 and this took it for a popup and went back to page 13
+    if(restartNeeded()){plog("check: restart needed, page left (no hold)");touch(kHidden);e->showUntilMs=0;e->showRetryAtMs=0;return;}
     {   // BACK guard (nbt_knob): its tilt right moved the focus into the split screen; the driver's BACK release brings it
         // back. Wait for that instead of sending a hold event (up to 1.5 s after the guard).
         struct stat st;
@@ -1050,6 +1055,76 @@ bool logsFocus(void*,const bmw::Parcel& p) {
 }
 
 int g_sysHandlerObject=0;   // a null delegate object makes the HMI skip the handler (car 2026-11-12)
+
+// --- "Install update from phone" (page 43) ------------------------------------------------------------------------------
+// Its focus writes kUpdateRequest; native_service then switches the phone to the NBT Updater app and nbt_android_auto
+// --update installs the signed package from it (src/android_auto/aa_update.c). The page shows the last lines of
+// kUpdateLog (models 131..142, the logs page's) every second while it has the focus.
+const unsigned kUpdateState=43, kUpdateLines=12;
+const char* const kUpdateRequest="/fs/ram3/nbt-aa-update-request";
+const char* const kUpdateLog="/fs/ram3/nbt-aa-update.log";
+long long g_lastUpdateAskMs=-100000;
+void updateLine(const char* text) {
+    int fd=open(kUpdateLog,O_WRONLY|O_CREAT|O_APPEND,0644);
+    if(fd>=0){ssize_t r=write(fd,text,strlen(text));r=write(fd,"\n",1);(void)r;close(fd);}
+}
+class UpdateView : public bmw::Runnable {
+public:
+    bmw::PluginApp* app; bool active, focused;
+    UpdateView():app(0),active(false),focused(false) {}
+    void run() {
+        active=false;
+        if(!app)return;
+        static char buf[4096];
+        static char text[64][kLogsWrap+1];
+        unsigned count=0;
+        int fd=open(kUpdateLog,O_RDONLY);
+        ssize_t n=0;
+        if(fd>=0){
+            off_t size=lseek(fd,0,SEEK_END);
+            lseek(fd,size>(off_t)sizeof(buf)-1?size-(off_t)(sizeof(buf)-1):0,SEEK_SET);
+            n=read(fd,buf,sizeof(buf)-1);close(fd);
+        }
+        buf[n>0?n:0]=0;
+        for(char* p=buf;*p&&count<64;){                   // every line wrapped, the last kUpdateLines shown
+            char* nl=strchr(p,'\n');
+            const size_t len=nl?(size_t)(nl-p):strlen(p);
+            for(size_t at=0;at<len&&count<64;at+=kLogsWrap){
+                const size_t k=len-at<kLogsWrap?len-at:kLogsWrap;
+                snprintf(text[count],sizeof(text[count]),"%.*s",(int)k,p+at);++count;
+            }
+            if(!nl)break;
+            p=nl+1;
+        }
+        const unsigned first=count>kUpdateLines?count-kUpdateLines:0;
+        for(unsigned i=0;i<kUpdateLines;++i)app->updateModel(logsModel(i),first+i<count?text[first+i]:"");
+        if(focused){active=true;app->post(this,1000);}
+    }
+};
+UpdateView g_update;
+bool updateFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    g_update.focused=focused;
+    if(!focused||!g_update.app)return true;
+    const long long tm=now_ms();
+    bool running;
+    if(!g_entrySeen)plog("update from phone ignored: page 10 not opened in this boot (restored state)",0);
+    else if(access(kUpdateRequest,F_OK)==0||tm-g_lastUpdateAskMs<5000)plog("update from phone: already asked",0);
+    else{
+        g_lastUpdateAskMs=tm;
+        unlink(kUpdateLog);
+        if(readStatus(&running)==kTxtServiceDown){
+            updateLine("The Android Auto service is not running: use Restart service first");
+            plog("update from phone refused: service not running",0);
+        } else {
+            updateLine("Update from phone: plug in the phone with NBT Updater installed");
+            touch(kUpdateRequest);
+            plog("update from phone requested",0);
+        }
+    }
+    if(!g_update.active){g_update.active=true;g_update.app->post(&g_update,300);}
+    return true;
+}
 bool sysAskFocus(void*,const bmw::Parcel& p) {
     bool focused=false;p.readBool(focused);
     if(focused){g_sysAsk=mono_s();plog("system restart page focus",1);}
@@ -1119,6 +1194,9 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     g_logs.app=app;
     bmw::ActionDelegate onLogs={&g_sysHandlerObject,&logsFocus};
     app->addHandler(kLogsState,kFocus,onLogs);
+    g_update.app=app;
+    bmw::ActionDelegate onUpdate={&g_sysHandlerObject,&updateFocus};
+    app->addHandler(kUpdateState,kFocus,onUpdate);
     created=true;
     // iDrive restarted without a head-unit boot (user report: "one time the entire iDrive rebooted"): /fs/ram3 survives
     // an HMI restart, so a marker from an earlier load means HmiMain3D started again. boot.sh's watcher then saves an
@@ -1143,7 +1221,7 @@ void destroy(bmw::IPluginApp* p) {
     if(!created)return;
     entry.stopping=true;
     touch(kHidden);
-    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;g_logs.app=0;
+    entry.checker.e=0;entry.verifier.e=0;entry.back.app=0;entry.target.app=0;g_sysApp=0;g_logs.app=0;g_update.app=0;
     delete reinterpret_cast<bmw::PluginApp*>(p);   // native handler drops the queued runnable (entry is static)
     entry.app=0;
     created=false;

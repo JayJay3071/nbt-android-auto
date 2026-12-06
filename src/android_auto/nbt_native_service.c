@@ -54,6 +54,9 @@
 #define PKG_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
 #define HMI_STATE_FILE "/fs/ram3/nbt-aa-state"
 #define HMI_REQUEST_FILE "/fs/ram3/nbt-aa-request"
+/* "Install update from phone" on the Android Auto page (aa_entry_plugin.cpp); progress lines in UPDATE_LOG_FILE */
+#define UPDATE_REQUEST_FILE "/fs/ram3/nbt-aa-update-request"
+#define UPDATE_LOG_FILE "/fs/ram3/nbt-aa-update.log"
 #define CINEMO_LIBRARY_PATH "/opt/mm/lib/cinemo:/opt/mm/lib:/lib:/usr/lib"
 #define SYSTEM_LIBRARY_PATH "/opt/sys/lib:/lib:/usr/lib"
 #define DECODER_LIBRARY_PATH "/proc/boot:/lib:/usr/lib:/opt/sys/lib"
@@ -732,6 +735,83 @@ static void reset_phone(int bus, int device, int type, int n)
         usleep(100000);
     end(&c);
     unsetenv("NBT_RESET_AOA");
+}
+
+static void update_line(const char* text)
+{
+    FILE* f = fopen(UPDATE_LOG_FILE, "a");
+    printf("[native] update: %s\n", text);
+    if (f) {
+        fprintf(f, "%s\n", text);
+        fclose(f);
+        chmod(UPDATE_LOG_FILE, 0644);
+    }
+}
+
+/* "Install update from phone": the phone goes to accessory mode as NBT Updater instead of Android Auto and
+ * nbt_android_auto --update takes the signed package from it (aa_update.c). One try per request; the phone is reset
+ * afterwards so Android Auto comes back. */
+static void phone_update(int bus, int device, int type, unsigned session)
+{
+    char bus_text[16], device_text[16], id[16];
+    char* sw_args[] = {"./nbt_android_auto", "--switch-update", bus_text, device_text, 0};
+    char* up_args[] = {"./nbt_android_auto", "--update", bus_text, device_text, 0};
+    Child c;
+    int reenumerated;
+    report("connecting", session);
+    if (type == PHONE_ACCESSORY) { /* still in Android Auto's accessory mode: back to its normal mode first */
+        long long limit;
+        update_line("Phone: leaving Android Auto");
+        reset_phone(bus, device, type, 1);
+        limit = ms() + 15000;
+        while (!stopping && ms() < limit && (type = find_phone(&bus, &device)) != PHONE_NORMAL) {
+            keep_reported(session);
+            usleep(500000);
+        }
+        if (type != PHONE_NORMAL) {
+            update_line("The phone did not come back: unplug it and plug it in again");
+            unlink(UPDATE_REQUEST_FILE);
+            return;
+        }
+    }
+    snprintf(bus_text, sizeof(bus_text), "%d", bus);
+    snprintf(device_text, sizeof(device_text), "%d", device);
+    snprintf(id, sizeof(id), "%04x:%04x", found_v, found_p);
+    setenv("NBT_PHONE_ID", id, 1);
+    c = spawn(sw_args, 0, "update-switch.log");
+    while (!stopping && alive(&c))
+        usleep(100000);
+    end(&c);
+    if (switch_log_action("update-switch.log") != AOA_SWITCH_WAIT) {
+        update_line("This phone did not switch to the updater: unplug it and try again");
+        unlink(UPDATE_REQUEST_FILE);
+        return;
+    }
+    reenumerated = wait_for_accessory(&bus, &device, session);
+    if (reenumerated <= 0) {
+        if (!reenumerated)
+            update_line("The phone did not come back as NBT Updater: unplug it and try again");
+        unlink(UPDATE_REQUEST_FILE);
+        return;
+    }
+    snprintf(bus_text, sizeof(bus_text), "%d", bus);
+    snprintf(device_text, sizeof(device_text), "%d", device);
+    if (found_aoa == AOA_PRODUCT_ACCESSORY_ADB)
+        setenv("NBT_AOA_PRODUCT", "2d01", 1);
+    else
+        unsetenv("NBT_AOA_PRODUCT");
+    c = spawn(up_args, 0, "update.log");
+    while (!stopping && alive(&c)) {
+        keep_reported(session);
+        usleep(200000);
+    }
+    end(&c);
+    plog_line("update from the phone ended (%s)",
+              c.status >= 0 && WIFEXITED(c.status) && WEXITSTATUS(c.status) == 0 ? "installed" : "not installed",
+              session);
+    unlink(UPDATE_REQUEST_FILE);
+    /* out of the updater's accessory mode, so the phone comes back for Android Auto */
+    reset_phone(bus, device, PHONE_ACCESSORY, 1);
 }
 
 /* read and discard everything currently in a non-blocking descriptor */
@@ -1485,7 +1565,7 @@ int main(int argc, char** argv)
         audio_route_cleanup();
         /* Optional HMI gate (file gate.mode in the runtime directory): the phone is only touched after the Android Auto
          * page in the HMI was opened, which creates /fs/ram3/nbt-aa-request (see src/idrive/aa_entry_plugin.cpp). */
-        if (gate && access(HMI_REQUEST_FILE, F_OK)) {
+        if (gate && access(HMI_REQUEST_FILE, F_OK) && access(UPDATE_REQUEST_FILE, F_OK)) {
             find_phone(&bus, &device);
             report("waiting_for_hmi", session);
             sleep(1);
@@ -1500,10 +1580,25 @@ int main(int argc, char** argv)
             if (ms() - absent_since > 10000)
                 resets = 0;
             report(g_phone_present ? "several_devices" : "waiting_for_phone", session);
+            if (!access(UPDATE_REQUEST_FILE, F_OK) && access("/fs/ram3/nbt-aa-update.wait", F_OK)) {
+                int fd = open("/fs/ram3/nbt-aa-update.wait", O_WRONLY | O_CREAT, 0644);
+                if (fd >= 0)
+                    close(fd);
+                update_line(g_phone_present ? "More than one USB device: leave only the phone plugged in"
+                                            : "Plug the phone into the car's USB port");
+            }
             sleep(1);
             continue;
         }
         absent_since = 0;
+        unlink("/fs/ram3/nbt-aa-update.wait");
+        if (!access(UPDATE_REQUEST_FILE, F_OK) && type != PHONE_CARPLAY) {
+            phone_update(bus, device, type, session);
+            attempts = resets = 0;
+            if (!stopping)
+                sleep(2);
+            continue;
+        }
         /* An iPhone (CarPlay mode): nbt_carplay does everything itself (USB configuration, pairing, iAP2, AirPlay)
          * and writes the picture into annexb.fifo for nbt_decoder, as nbt_android_auto does; it ends when the iPhone is
          * unplugged or the session fails. Three short runs in a row: the iPhone is left alone until it is unplugged.
@@ -1702,6 +1797,7 @@ int main(int argc, char** argv)
                 unsigned video_generation = 0;
                 long long last_video_recovery = 0;
                 int recovery_failed = 0;
+                int update_requested = 0;
                 const Child* ended = NULL;
                 const char* phone = getenv("NBT_PHONE_ID");
                 char detail[112];
@@ -1744,6 +1840,10 @@ int main(int argc, char** argv)
                     }
                     if (ended)
                         break;
+                    if (!access(UPDATE_REQUEST_FILE, F_OK)) { /* "Install update from phone": this session ends */
+                        update_requested = 1;
+                        break;
+                    }
                     if (dmode)
                         kind_note("android");
                     usleep(200000);
@@ -1788,6 +1888,9 @@ int main(int argc, char** argv)
                     snprintf(detail, sizeof(detail), "%s ended after %llds, pid=%ld %s=%d",
                              ended->name ? ended->name : "unknown child", (ms() - began) / 1000,
                              (long)ended->started_pid, outcome, code);
+                } else if (update_requested) {
+                    snprintf(detail, sizeof(detail), "ended for the update from the phone after %llds",
+                             (ms() - began) / 1000);
                 } else {
                     snprintf(detail, sizeof(detail), "service stopping after %llds, signal=%d", (ms() - began) / 1000,
                              (int)stopping);
@@ -1820,7 +1923,7 @@ int main(int argc, char** argv)
          * signal, cancels outstanding URBs and joins first, so allow that path to finish rather than SIGKILLing the
          * process while io-usb still owns a callback. */
         end_after(&capture, 10000);
-        if (*session_end && !stopping)
+        if (*session_end && !stopping && access(UPDATE_REQUEST_FILE, F_OK))
             incident("session-end", session_end, 30000);
         audio_route_cleanup();
         if (!live)

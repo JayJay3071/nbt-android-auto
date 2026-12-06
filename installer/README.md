@@ -124,6 +124,26 @@ the head unit is no longer available. Logs may contain vehicle and phone details
 - For testing in a QNX VM, the hidden `--key <ssh-key>` and `--root <test-directory>` options install under a test
   directory instead of the system paths.
 
+## Update from the phone (no laptop)
+
+Once a version with this feature is on the car (first install from the laptop as above), later releases can come
+from the phone over the normal USB cable:
+
+1. Install the **NBT Updater** app (`NbtUpdater.apk` from the release) on the Android phone.
+2. At home, with internet: open it and tap **Download latest**. It takes the newest release from GitHub and checks it
+   against `SHA256SUMS.txt`.
+3. In the car: plug the phone into the USB port, then **Android Auto → Install update from phone**. Android Auto
+   stops, the phone opens NBT Updater by itself (tap OK if Android asks) and sends the files. The iDrive page and
+   the app both show the progress.
+4. When it says *Installed*: **Restart system** on the same page.
+
+The head unit only installs a package whose `manifest.json` is signed with the maintainer's key
+(`manifest.json.sig`, ECDSA P-256; the public key is in `src/android_auto/aa_update.c`) and every file must match its
+SHA-256. Files are written as `.new` first and only put in place when all of them arrived, so pulling the cable
+halfway leaves the old version. The Car Panel files are updated only when the Car Panel is already installed.
+Release builds: `make_payload.py --sign-key <key.pem>` (or `NBT_UPDATE_KEY`) writes the signature;
+`scripts/build-apk.sh` builds the app.
+
 Installs CarPlay and Android Auto on an original BMW NBT (QNX). Afterwards **Multimedia** has the entry
 **Android Auto**. The installer only needs SSH access to the NBT: IP address and root password. The password
 is not stored anywhere. Its window is in German or English, following the computer's language.
