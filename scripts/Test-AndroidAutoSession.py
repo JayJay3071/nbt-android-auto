@@ -70,7 +70,7 @@ def main():
                 raise RuntimeError("TLS library hash mismatch")
             files["lib/" + name] = data
 
-    reference = ROOT / ".local/reference-nbt-aad"
+    reference = ROOT / "local/reference-nbt-aad"
     if run(["git", "-C", str(reference), "rev-parse", "HEAD"]).decode().strip() != REVISION:
         raise RuntimeError("Reference revision mismatch")
     if run(["git", "-C", str(reference), "status", "--porcelain"]).strip():
@@ -157,7 +157,7 @@ static int endedAdd(int value) {
             archive.addfile(info, io.BytesIO(data))
     (out / "inputs.json").write_text(json.dumps({"reference": REVISION, "tls_build": str(tls),
         "core_build": str(core), "files_sha256": {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}}, indent=2))
-    opts = ["-F", str(ROOT / ".local/ssh_config"), "-o", "UserKnownHostsFile=" + str(ROOT / ".local/known_hosts"),
+    opts = ["-F", str(ROOT / "local/ssh_config"), "-o", "UserKnownHostsFile=" + str(ROOT / "local/known_hosts"),
             "-o", "GlobalKnownHostsFile=none", "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes",
             "-o", "ClearAllForwardings=yes", "-o", "ProxyCommand=none", "-o", "ProxyJump=none",
             "-o", "PermitLocalCommand=no", "-o", "ForwardAgent=no"]

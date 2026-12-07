@@ -1,7 +1,4 @@
 /* nbt_decoder: Android Auto's picture through the car's own video path (2026-11-19).
- * SPDX-License-Identifier: GPL-3.0-only
- * Copyright (C) 2026 Valentin Radu
- * (license and the author's additional permissions: NOTICE.md, "GPLv3 parts by Valentin Radu")
  *
  * The phone's H.264 (Annex B, from native_service's FIFO) is decoded on the CPU with FFmpeg 2.8 (H.264 only, with its
  * SIMD assembly, scripts/ffmpeg_qnx.py) and handed to libnmsdk's INvVideo, which converts every picture into its own
@@ -60,11 +57,6 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
-#ifdef __QNXNTO__
-#include <spawn.h>   /* spawn(), struct inheritance */
-#else
-#include <spawn.h>   /* posix_spawn (host tests) */
-#endif
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -81,20 +73,13 @@
 #include "libavutil/cpu.h"
 #include "libavutil/pixdesc.h"
 #include "nbt_hwdec.h"
+#include "nbt_panel_font.h"
 
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 #define HIDDEN_FILE "/fs/ram3/nbt-aa-hidden"
 #define STATE_FILE "/fs/ram3/nbt-aa-state"
 #define LAYER_VIDEO 1052
 #define STREAM_ID (-28)   /* -> layer 1024, EARLYVIDEO */
-/* NBT project 2026-11-24 (F07, no camera): the first KD stream becomes the window server's "driving stream"
- * (slog: "NEW STREAM ... drivingStream <ours>, stream[0] <ours>, stream[1] 0") and its surfaces never come back:
- * VideoFrame failed 0x800f0053 from the 5th picture on, no picture at all. As manakievska-source described in
- * issue #8, a placeholder stream has to exist first. It is made by a second process (nbt_decoder --dummy, started
- * by the main one; valinet's second stream in the same process took over the window): a small stream on the
- * stock VIDEO layer (id 0 -> 1052), kept hidden and never fed. */
-#define DUMMY_STREAM_ID 0
-static int g_stream_id = STREAM_ID;
 
 /* ---- the car's interfaces ---- */
 
@@ -148,22 +133,20 @@ static struct {
     long stale_ms, repeat_ms;
     int rows;   /* 0 = the whole picture */
     int hw;     /* --hw */
-    const char* self;
     int hwscale; /* --hw-scale: hardware decoding with --rows into stream buffers of the whole coded height (scaled twice) */
-    int dummy;   /* --dummy: this process only holds the placeholder stream (see DUMMY_STREAM_ID) */
-} g_opt = {0, 0, 1280, 480, 30, 0, 5000, 50, 0, 0, 0, 0, 0};
+} g_opt = {0, 0, 1280, 480, 30, 0, 5000, 50, 0, 0, 0};
 
 /* rows of a decoded picture that are shown */
 static int shown_rows(int height) { return g_opt.rows && height > g_opt.rows ? g_opt.rows : height; }
 
 static volatile sig_atomic_t g_quit;
-extern char** environ;
 
 static struct {
+    void* lib;   /* libnmsdk.so */
     void* nv;
     void* stream;
     void* buffers[BUFFERS];
-    int w, h, ready;
+    int w, h, out_h, ready;
     void* wal;
     wal_place_fn place;
     wal_order_fn order;
@@ -194,13 +177,19 @@ static struct {
     int running, stale_said;
 } g_win = {-1, 0, 0, 0, 0, 0, 1, 0};
 
-/* statistics per interval (the display thread's part under g_box.lock) */
+/* statistics per interval (the display thread's part under g_box.lock), logged every 5 s: received = access units
+ * from the FIFO (pictures the phone sent), decoded = pictures the decoder returned (counted when the call, VideoDecode
+ * with --hw included, has come back), shown = new pictures the car took (VideoFrame / VideoRenderFrame succeeded),
+ * repeated = the last picture again, replaced = decoded but never shown (a newer one came first) */
 static struct {
     long long since;
-    unsigned long decoded, errors, replaced, shown, hidden, repeated;
+    unsigned long received, decoded, errors, replaced, shown, hidden, repeated, present_errors;
     long long decode_us, decode_max, upload_us, upload_max;
     unsigned long total;
 } g_stat;
+
+/* pictures shown since the start (repeats not counted), for the frame rate overlay (decoder.showfps); under g_box.lock */
+static unsigned long g_fps_shown;
 
 static AVCodecContext* g_dec;
 static AVFrame* g_frame;
@@ -265,6 +254,7 @@ static int car_open(void)
 {
     void* lib = dlopen("libnmsdk.so", RTLD_NOW | RTLD_GLOBAL);
     void* (*get)(void) = lib ? (void* (*)(void))dlsym(lib, "_ZN8INvVideo10GetNvVideoEv") : 0;
+    g_car.lib = lib;
     g_car.nv = get ? get() : 0;
     if (!g_car.nv) {
         say("video: libnmsdk.so not usable (%s)", lib ? "no INvVideo" : dlerror());
@@ -293,6 +283,10 @@ static int car_open(void)
     return 0;
 }
 
+static void panel_open(void);
+static void sub_mixer(int w, int h, int out_h);
+static void vol_base(int muted, int type);
+
 /* the stream, sized like the first picture: decoder 0 = pictures from VideoFrame, DECODER_H264 = from VideoDecode;
  * source = the part of the picture shown, destination = where it goes in the stream's buffers (both 0 = the whole
  * picture); out_h = the height of those buffers (the window shows a whole buffer), h for the whole picture */
@@ -311,13 +305,14 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         return -1;
     }
     const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)g_opt.fps, 0, decoder, 0, 0, 0, 50000000u, 0,
-                                    surfaces, g_stream_id};
+                                    surfaces, STREAM_ID};
     r = ((nv_configure_fn)nv_method(nv, NV_CONFIGURE))(nv, g_car.stream, &conf);
     if (r < 0) {
         say("video: VideoConfigure failed 0x%08x", r);
         car_release(0);
         return -1;
     }
+    sub_mixer(w, h, out_h);
     for (int i = 0; i < BUFFERS; ++i) {
         r = ((nv_buffer_fn)nv_method(nv, NV_BUFFER))(nv, &g_car.buffers[i], (uint32_t)w, (uint32_t)out_h, 0.0f, 0);
         if (r < 0) {
@@ -337,20 +332,17 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
     ((nv_rect_fn)nv_method(nv, NV_DEST))(nv, g_car.stream, destination ? destination : &all);
     g_car.w = w;
     g_car.h = h;
+    g_car.out_h = out_h;
     g_car.ready = 1;
     {   /* for native_service: a car stream was set up in this boot (another nbt_decoder would need a reboot) */
         const int fd = open("decoder.streamed", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd >= 0)
             close(fd);
     }
-    if (!g_opt.dummy) {   /* for native_service: the stream for the phone's picture exists (its format is fixed now) */
-        const int fd = open("decoder.picture", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0)
-            close(fd);
-    }
     say("video: stream %dx%d (buffers %dx%d) at %d fps, id %d, %s (window %lu, %dx%d on the display)", w, h, w, out_h,
-        g_opt.fps, g_stream_id, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
+        g_opt.fps, STREAM_ID, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
         g_opt.height);
+    panel_open();
     return 0;
 }
 
@@ -361,7 +353,9 @@ static void window_set(int show)
     if (!g_car.wal)
         return;
     if (show) {
-        const struct { uint32_t id; uint16_t a, b; } order = {(uint32_t)g_car.window, 0, 0};
+        /* OrderTypeDef (libwal_nvidia setZOrder): window id, then the z value as 16 bits; sent to WalServer. z 64, not 0:
+         * another NBT project (2026-11-26) found z 0 has side effects in WalServer and uses 64 */
+        const struct { uint32_t id; uint16_t z, pad; } order = {(uint32_t)g_car.window, 64, 0};
         g_car.place(g_car.wal, g_car.window, 0, 0, (unsigned long)g_opt.width, (unsigned long)g_opt.height);
         g_car.order(g_car.wal, &order, 1);
     }
@@ -392,6 +386,9 @@ static void car_release(int streamed)
     say("video: stream closed (stream 0x%08x, buffers 0x%08x, close 0x%08x)", r1, r2, r3);
 }
 
+/* the trip computer box is in the stream's mixer (panel code), and a VideoRenderFrame failed while it was */
+static volatile int g_sub_live, g_sub_failed;
+
 static pthread_t g_display;
 static int g_display_started;
 
@@ -415,7 +412,7 @@ static void car_close(void)
 static unsigned long g_turn;
 
 /* --hw: show a surface the car decoded (no copy) */
-static void car_present_surface(const struct picture* p)
+static void car_present_surface(const struct picture* p, int repeat)
 {
     uint8_t params[64];
     memset(params, 0, sizeof(params));
@@ -428,8 +425,17 @@ static void car_present_surface(const struct picture* p)
     const long long dt = now_us() - t0;
     if (r < 0)
         say("video: VideoRenderFrame failed 0x%08x (picture %lu, surface %p)", r, p->number, p->surface);
+    if (r < 0 && g_sub_live)
+        g_sub_failed = 1;
     pthread_mutex_lock(&g_box.lock);
-    ++g_stat.shown;
+    if (r < 0)
+        ++g_stat.present_errors;
+    else if (repeat)
+        ++g_stat.repeated;
+    else {
+        ++g_stat.shown;
+        ++g_fps_shown;
+    }
     g_stat.upload_us += dt;
     if (dt > g_stat.upload_max)
         g_stat.upload_max = dt;
@@ -437,11 +443,11 @@ static void car_present_surface(const struct picture* p)
 }
 
 /* upload and present one picture; the buffer turns over with every picture the car took */
-static void car_present(const struct picture* p)
+static void car_present(const struct picture* p, int repeat)
 {
     static unsigned long presented;
     if (p->surface) {
-        car_present_surface(p);
+        car_present_surface(p, repeat);
         return;
     }
     const uint8_t* planes[3] = {p->y, p->uv, 0};
@@ -453,6 +459,9 @@ static void car_present(const struct picture* p)
     const long long dt = now_us() - t0;
     if (r < 0) {
         say("video: VideoFrame failed 0x%08x after %lld ms (picture %lu)", r, dt / 1000, p->number);
+        pthread_mutex_lock(&g_box.lock);
+        ++g_stat.present_errors;
+        pthread_mutex_unlock(&g_box.lock);
         return;
     }
     uint8_t params[64];
@@ -462,14 +471,1338 @@ static void car_present(const struct picture* p)
     r = ((nv_render_fn)nv_method(g_car.nv, NV_RENDER))(g_car.nv, g_car.buffers[g_turn++ % BUFFERS], g_car.stream, params);
     if (r < 0)
         say("video: VideoRenderFrame failed 0x%08x (picture %lu)", r, p->number);
+    if (r < 0 && g_sub_live)
+        g_sub_failed = 1;
     pthread_mutex_lock(&g_box.lock);
-    ++g_stat.shown;
+    if (r < 0)
+        ++g_stat.present_errors;
+    else if (repeat)
+        ++g_stat.repeated;
+    else {
+        ++g_stat.shown;
+        ++g_fps_shown;
+    }
     g_stat.upload_us += dt;
     if (dt > g_stat.upload_max)
         g_stat.upload_max = dt;
     pthread_mutex_unlock(&g_box.lock);
 }
 
+
+/* ---- trip computer box (2026-11-23; shown per "Show info overlay" in iDrive) ----
+ * User: instead of iDrive's split screen, a box over Android Auto at x 880, y 100, 380 x 136 with the trip computer (20 px from the right edge, icons before the values).
+ * Car 2026-11-23, a stream of its own for the box: (1) in this process it took over Android Auto's window (only its
+ * top-left 280 x 100 was left, as the reference decoder's 64x64 stream created first was taken over by the real one);
+ * (2) in a process of its own it never showed, with stream id -27 or 0 (slog: window 1052=VIDEO placed at 1000/120,
+ * 280/100, visible, z 1, nothing on screen): a window shows the stream its owner accepts (kdAcceptClientStreamNV), and
+ * 1052 belongs to another application (conn 151586_2).
+ * Then a WAL sprite (2026-11-23 to 11-26, a process of its own, nbt_decoder --panel). Removed: the head unit went down
+ * on 2026-11-26 19:40 with "NVRM: PUSHER RESERVED CMD ERROR", Fifo Parse Error on channel 1 (WalServer); in
+ * WalServer's GPU command ring (NVshm_44) a later command batch had been written into the middle of our sprite's
+ * pixel upload (the 2D engine's SIFC data, ~60 % of the ring each second): two writers in one ring.
+ * Now libnmsdk's subpicture (2026-11-26): our own stream's video mixer blends it into every picture in
+ * VideoRenderFrame, in our process's GPU channel; the WalServer only sees the finished buffers, as before. Traced in
+ * libnmsdk.so (2014):
+ *   - SubPictureConfigure (method 21, {width, height}): an NVVA output surface of that size for the stream
+ *   - SubPicturePalette (22): 16 entries of Y, Cr, Cb bytes, converted to RGB with alpha 255
+ *   - SubPictureFrame (23, h, format (unused), bits, start, end, 0): NVVAOutputSurfacePutBitsIndexed of the whole
+ *     surface, one byte per pixel, alpha in the high 4 bits and the palette index in the low 4, pitch = width; sets
+ *     the stream's subpicture flag. VideoRenderFrame adds the surface as a layer over the whole picture (no source or
+ *     destination rectangle) while start <= the stream's time <= end (unsigned 64 bit; without a clock the start
+ *     itself)
+ *   - SubPictureAbort (24) clears the flag; SubPictureEnd / Display / RegisterSubPictureAsync only trace (unsupported)
+ *   - but the stream's mixer is created without room for a layer: see sub_mixer, which replaces it
+ * So the subpicture is as large as the stream's buffers (1280 x 480 for the full window, one byte per pixel, 600 KB
+ * per upload) with the box in it and the rest transparent; uploaded only when the box's picture changed (at most once
+ * a second; the video itself is 0.9 MB per picture on the CPU path). It shows and hides with Android Auto's window by
+ * itself, and also with hardware decoding. No box if the buffers are not the window's size (it would be scaled).
+ * Position in the window: decoder.panelx / decoder.panely (default 875 + 384 - the box's width / 96: the right edge;
+ * with the phone's navigation bar on the right, the left edge; "Alternative overlay position": next to the bar, see
+ * g_lay).
+ * Data: /fs/ram3/nbt-aa-tripkombi (nbt_knob, from the cluster: trip start, duration, distance, averages) and
+ * /fs/ram3/nbt-aa-trip (HMI plugin, CDS: range, tank, temperatures, instantaneous consumption, averages as fallback).
+ *   12:04        44 min        30 km
+ *   7.4 L/100km           42.1 km/h
+ *   833 km        52 L        0.7 L/h (stationary) / 6.3 L/100km (moving)
+ *   11.5°C    E 80°    O 73°    B 85%
+ * White text on a translucent black background. Shown while Android Auto's window is shown full width and
+ * /fs/ram3/nbt-aa-panel-off does not exist ("Show info overlay" in iDrive). */
+#define PANEL_OFF_FILE "/fs/ram3/nbt-aa-panel-off"
+#define TRIP_KOMBI_FILE "/fs/ram3/nbt-aa-tripkombi"
+#define TRIP_CDS_FILE "/fs/ram3/nbt-aa-trip"
+/* user 2026-11-23: icons before the values, 22 px font, 4 px between lines (380 x 136, x 880, 20 px from the right edge, 12 px inner padding); at y 100, corners rounded like Android Auto's (radius 12), 20 px font
+ * at full precision ("-12.5°C  E 105°  O 120°  B 100%" and "1036 km  57 L  112.5 L/100km" fit), inner padding 16 px
+ * left / right and 8 px top / bottom: 356 x 112 */
+enum { PANEL_PAD_X = 12, PANEL_PAD_Y = 8 };
+enum { PANEL_LINE = PANEL_FONT_HEIGHT + 4 };   /* line pitch: 31 px at 22 px */
+enum { PANEL_X = 875, PANEL_Y = 96, PANEL_W = 384, PANEL_H = 2 * 8 + 4 * PANEL_LINE + PANEL_FONT_HEIGHT, PANEL_BG = 24, PANEL_FG = 235, PANEL_RADIUS = 16 };
+/* small box (user 2026-11-23): "Widget size" in iDrive's Android Auto page, decoder.panelsize in RT_DIR (read when
+ * the session starts): "full" = the full box; none (the default) or "small" = a third narrower (256 px, the right edge where the full box's
+ * is, so x 1003), two pages of a title and four lines ("Trip": start, duration, distance, average consumption, average
+ * speed; "Vehicle", "Car" until 2026-12-03: range, tank, instantaneous consumption, temperatures, battery), as tall as the full box,
+ * page 2 while /fs/ram3/nbt-aa-panel-page2 exists (long NAV in nbt_knob cycled them until 2026-11-28); "trip" / "car" =
+ * the same box with only that page. At the end of the title: the short-term average speed while it runs,
+ * else (two pages only) two dots for the page (as Android Auto shows pages: top right, same size, the current one
+ * white, the other grey). */
+#define PANEL_PAGE2_FILE "/fs/ram3/nbt-aa-panel-page2"
+enum { PANEL_PAGED_W = 256, PANEL_PAGED_H = PANEL_H, PANEL_H_MAX = PANEL_H };
+
+static struct {
+    int ok, have;
+    volatile int shown;
+    int w, h, paged, pages, page;          /* size (PANEL_W x PANEL_H, or small), pages 1 or 2, page 1 or 2 */
+    uint8_t draw[PANEL_W * PANEL_H_MAX];   /* coverage over PANEL_BG, rows of w */
+    long long text_at;
+} g_panel;
+
+/* our own icons (scripts/gen_panel_font.py), characters 1..12 in the strings */
+#define I_CLOCK "\x01"
+#define I_STOPWATCH "\x02"
+#define I_ROAD "\x03"
+#define I_PUMP "\x04"
+#define I_GAUGE "\x05"
+#define I_RANGE "\x06"
+#define I_CAN "\x07"
+#define I_DROP "\x08"
+#define I_THERMO "\x09"
+#define I_COOLANT "\x0a"
+#define I_OIL "\x0b"
+#define I_BATTERY "\x0c"
+static int panel_glyph(unsigned char c)
+{
+    return c >= 32 && c <= 126 ? c - 32 : c == 0xb0 ? 95 : c >= 1 && c <= 12 ? 95 + c : '?' - 32;
+}
+
+static int panel_width(const char* t)
+{
+    int w = 0;
+    for (; *t; ++t)
+        w += panel_glyphs[panel_glyph((unsigned char)*t)].advance;
+    return w;
+}
+
+/* align: 0 left at x, 1 centred on x, 2 right at x */
+static void panel_text_at(const char* t, int x, int top, int align)
+{
+    x -= align == 1 ? panel_width(t) / 2 : align == 2 ? panel_width(t) : 0;
+    for (; *t; ++t) {
+        const int g = panel_glyph((unsigned char)*t);
+        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
+        const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
+        for (int row = 0; row < PANEL_FONT_HEIGHT; ++row) {
+            const int y = top + row;
+            if (y < 0 || y >= g_panel.h)
+                continue;
+            for (int col = 0; col < gw; ++col) {
+                const int px = gx + col;
+                const unsigned a = bits[row * gw + col];
+                if (px < 0 || px >= g_panel.w || !a)
+                    continue;
+                uint8_t* d = &g_panel.draw[y * g_panel.w + px];
+                const unsigned v = PANEL_BG + (PANEL_FG - PANEL_BG) * a / 255;
+                if (v > *d)
+                    *d = (uint8_t)v;
+            }
+        }
+        x += panel_glyphs[g].advance;
+    }
+}
+
+static int panel_read(const char* path, char* buf, size_t size)
+{
+    buf[0] = 0;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    const ssize_t n = read(fd, buf, size - 1);
+    close(fd);
+    buf[n > 0 ? n : 0] = 0;
+    return n > 0;
+}
+
+/* "key=value" line of nbt_knob's file */
+static int kombi_value(const char* text, const char* key, int* out)
+{
+    char k[24];
+    snprintf(k, sizeof(k), "%s=", key);
+    for (const char* p = text; (p = strstr(p, k)); ++p)
+        if (p == text || p[-1] == '\n')
+            return sscanf(p + strlen(k), "%d", out) == 1 && *out >= 0;
+    return 0;
+}
+
+/* a number after "key": on the CDS line that starts with name */
+static int cds_value(const char* text, const char* name, const char* key, double* out)
+{
+    const size_t n = strlen(name);
+    for (const char* line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : 0) {
+        if (strncmp(line, name, n) || line[n] != ' ')
+            continue;
+        const char* end = strchr(line, '\n');
+        char k[40];
+        snprintf(k, sizeof(k), "\"%s\":", key);
+        const char* p = strstr(line, k);
+        if (!p || (end && p > end))
+            return 0;
+        return sscanf(p + strlen(k), "%lf", out) == 1;
+    }
+    return 0;
+}
+
+/* a filled circle (4 x 4 samples per pixel) in the drawing, level = brightness in percent of the text's */
+static void panel_dot(double cx, double cy, double r, int level)
+{
+    for (int y = (int)(cy - r) - 1; y <= (int)(cy + r) + 1; ++y)
+        for (int x = (int)(cx - r) - 1; x <= (int)(cx + r) + 1; ++x) {
+            if (y < 0 || y >= g_panel.h || x < 0 || x >= g_panel.w)
+                continue;
+            int in = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    const double dx = x + (sx + 0.5) / 4 - cx, dy = y + (sy + 0.5) / 4 - cy;
+                    in += dx * dx + dy * dy <= r * r;
+                }
+            const unsigned v = PANEL_BG + (PANEL_FG - PANEL_BG) * level / 100 * in / 16;
+            uint8_t* d = &g_panel.draw[y * g_panel.w + x];
+            if (v > *d)
+                *d = (uint8_t)v;
+        }
+}
+
+/* paged box: the page's four lines (two values: one left, one right).
+ * v = start, duration, distance, average consumption, average speed, range, tank, instantaneous consumption, outside,
+ * coolant, oil, battery */
+static void panel_pages(char v[12][40], const int top[4], int L, int R)
+{
+    static const signed char page[2][4][2] = {
+        {{0, 1}, {2, -1}, {3, -1}, {4, -1}},    /* Trip */
+        {{5, 6}, {7, -1}, {8, 11}, {9, 10}},    /* Car */
+    };
+    const int p = g_panel.page == 2;
+    for (int line = 0; line < 4; ++line) {
+        panel_text_at(v[(int)page[p][line][0]], R, top[line], 0);
+        if (page[p][line][1] >= 0)
+            panel_text_at(v[(int)page[p][line][1]], L, top[line], 2);
+    }
+}
+
+static void panel_compose(void)
+{
+    char kombi[256], cds[1200];
+    const int have_kombi = panel_read(TRIP_KOMBI_FILE, kombi, sizeof(kombi));
+    const int have_cds = panel_read(TRIP_CDS_FILE, cds, sizeof(cds));
+    if (!have_kombi && !have_cds)
+        return;
+    char a[40], b[40], c[40];
+    char pg[12][40];   /* paged box: the values, in the order they appear on the pages */
+    const int paged = g_panel.paged;
+    int v, w;
+    double x;
+    memset(g_panel.draw, PANEL_BG, sizeof(g_panel.draw));
+    const int L = g_panel.w - PANEL_PAD_X, M = g_panel.w / 2, R = PANEL_PAD_X;
+    /* title line (user 2026-11-23): "Trip computer" and a rule from after it to the right padding, 2 px, at the height
+     * of the lower-case letters' middle, a little dimmer than the text; the four value lines below it */
+    {
+        /* short-term average speed (user 2026-11-23): a long roller push (nbt_knob) creates /fs/ram3/nbt-aa-avgspeed
+         * with its start time and removes it on the next one. From a new start on, driving.speedActual (CDS, km/h) is
+         * integrated over time once a second (standing time counts, as in the trip computer's average) and shown at
+         * the end of the title line, the rule ending before it. */
+        char avg[40] = "";
+        {
+            static char started[32];
+            static double km, secs;
+            static long long last;
+            char mark[32];
+            if (panel_read("/fs/ram3/nbt-aa-avgspeed", mark, sizeof(mark))) {
+                const long long now = now_ms();
+                double speed;
+                if (strcmp(mark, started)) {   /* a new start */
+                    snprintf(started, sizeof(started), "%s", mark);
+                    km = secs = 0;
+                } else if (now - last > 0 && now - last < 5000) {
+                    const double dt = (now - last) / 1000.0;
+                    secs += dt;
+                    if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed > 0)
+                        km += speed * dt / 3600.0;
+                }
+                last = now;
+                if (secs >= 1)
+                    snprintf(avg, sizeof(avg), I_GAUGE "%.1f km/h", km / secs * 3600.0);
+                else
+                    strcpy(avg, I_GAUGE "-- km/h");
+                {   /* the cluster's overlay menu shows it (nbt_knob, 2026-12-03) */
+                    char now_txt[24];
+                    FILE* nf;
+                    if (secs >= 1)
+                        snprintf(now_txt, sizeof(now_txt), "%.1f\n", km / secs * 3600.0);
+                    else
+                        strcpy(now_txt, "--\n");
+                    if ((nf = fopen("/fs/ram3/nbt-aa-avgspeed-now", "w")) != NULL) {
+                        fputs(now_txt, nf);
+                        fclose(nf);
+                    }
+                }
+            } else {
+                if (started[0])
+                    unlink("/fs/ram3/nbt-aa-avgspeed-now");
+                started[0] = 0;
+            }
+        }
+        const char* const title = !paged ? "Trip computer" : g_panel.page == 2 ? "Vehicle" : "Trip";
+        panel_text_at(title, R, PANEL_PAD_Y, 0);
+        if (avg[0])
+            panel_text_at(avg, L, PANEL_PAD_Y, 2);
+        const int x0 = R + panel_width(title) + 10, y = PANEL_PAD_Y + PANEL_FONT_ASCENT - 7;
+        int x1 = avg[0] ? L - panel_width(avg) - 10 : L;
+        if (paged && g_panel.pages == 2 && !avg[0]) {   /* the page dots, right-aligned, centred on the rule */
+            panel_dot(L - 4 - 16, y + 1, 4, g_panel.page == 2 ? 50 : 100);
+            panel_dot(L - 4, y + 1, 4, g_panel.page == 2 ? 100 : 50);
+            x1 = L - 24 - 10;
+        }
+        for (int row = y; row < y + 2; ++row)
+            for (int col = x0; col < x1; ++col)
+                g_panel.draw[row * g_panel.w + col] = (uint8_t)(PANEL_BG + (PANEL_FG - PANEL_BG) * 6 / 10);
+    }
+    const int top[4] = {PANEL_PAD_Y + PANEL_LINE, PANEL_PAD_Y + 2 * PANEL_LINE, PANEL_PAD_Y + 3 * PANEL_LINE,
+                        PANEL_PAD_Y + 4 * PANEL_LINE};
+    /* 1: trip start, duration, distance (cluster) */
+    if (strstr(kombi, "start=") && sscanf(strstr(kombi, "start=") + 6, "%d:%d", &v, &w) == 2 && v >= 0)
+        snprintf(a, sizeof(a), I_CLOCK "%d:%02d", v, w);
+    else
+        strcpy(a, I_CLOCK "--:--");
+    int hours = 0, minutes;
+    kombi_value(kombi, "hours", &hours);
+    if (kombi_value(kombi, "minutes", &minutes) && hours > 0)
+        snprintf(b, sizeof(b), I_STOPWATCH "%d:%02d h", hours, minutes);
+    else if (kombi_value(kombi, "minutes", &minutes))
+        snprintf(b, sizeof(b), I_STOPWATCH "%d min", minutes);
+    else
+        strcpy(b, I_STOPWATCH "-- min");
+    if (kombi_value(kombi, "km", &v))
+        snprintf(c, sizeof(c), I_ROAD "%d km", v);
+    else
+        strcpy(c, I_ROAD "-- km");
+    if (paged) {
+        strcpy(pg[0], a);
+        strcpy(pg[1], b);
+        strcpy(pg[2], c);
+    } else {
+        panel_text_at(a, R, top[0], 0);
+        panel_text_at(b, M, top[0], 1);
+        panel_text_at(c, L, top[0], 2);
+    }
+    /* 2: average consumption and speed (cluster, x0.1; CDS averageConsumption2 / averageSpeed2 otherwise) */
+    if (kombi_value(kombi, "cons", &v) && v < 4095)
+        snprintf(a, sizeof(a), I_PUMP "%d.%d L/100km", v / 10, v % 10);
+    else if (cds_value(cds, "driving.averageConsumption", "averageConsumption2", &x))
+        snprintf(a, sizeof(a), I_PUMP "%.1f L/100km", x);
+    else
+        strcpy(a, I_PUMP "-- L/100km");
+    if (kombi_value(kombi, "speed", &v) && v < 4095)
+        snprintf(b, sizeof(b), I_GAUGE "%d.%d km/h", v / 10, v % 10);
+    else if (cds_value(cds, "driving.averageSpeed", "averageSpeed2", &x))
+        snprintf(b, sizeof(b), I_GAUGE "%.1f km/h", x);
+    else
+        strcpy(b, I_GAUGE "-- km/h");
+    if (paged) {
+        strcpy(pg[3], a);
+        strcpy(pg[4], b);
+    } else {
+        panel_text_at(a, R, top[1], 0);
+        panel_text_at(b, L, top[1], 2);
+    }
+    /* 3: range, tank, instantaneous consumption. CDS engine.consumption is a counter, not a rate (car 2026-11-23: it
+     * rises with the engine idling and wraps at 65536). Its unit is a guess: microlitres of fuel per count
+     * (decoder.fuelscale: microlitres per count x 1000, default 1000), so L/h = counts per second x 0.0036. The rate is
+     * taken over the last 5 s (one sample a second, each step unwrapped on its own); from 5 km/h on
+     * (driving.speedActual) it is shown as L/100km. */
+    if (cds_value(cds, "sensors.fuel", "range", &x))
+        snprintf(a, sizeof(a), I_RANGE "%.0f km", x);
+    else
+        strcpy(a, I_RANGE "-- km");
+    if (cds_value(cds, "sensors.fuel", "tanklevel", &x))
+        snprintf(b, sizeof(b), I_CAN "%.0f L", x);
+    else
+        strcpy(b, I_CAN "-- L");
+    {
+        enum { SAMPLES = 6 };
+        static long long when[SAMPLES];
+        static long count[SAMPLES];
+        static int n;
+        static long scale = -1;
+        if (scale < 0)
+            scale = read_number(RT_DIR "/decoder.fuelscale", 1000);
+        strcpy(c, I_DROP "-- L/h");
+        if (cds_value(cds, "engine.consumption", "consumption", &x)) {
+            if (n == SAMPLES) {
+                memmove(when, when + 1, sizeof(when[0]) * (SAMPLES - 1));
+                memmove(count, count + 1, sizeof(count[0]) * (SAMPLES - 1));
+                --n;
+            }
+            when[n] = now_ms();
+            count[n] = (long)x;
+            ++n;
+            long counts = 0;
+            for (int i = 1; i < n; ++i)
+                counts += (count[i] - count[i - 1]) & 0xffff;
+            const double secs = n > 1 ? (when[n - 1] - when[0]) / 1000.0 : 0;
+            if (secs >= 2.0) {
+                const double lph = counts / secs * 0.0036 * scale / 1000.0;
+                double speed = 0;
+                if (cds_value(cds, "driving.speedActual", "speedActual", &speed) && speed >= 5)
+                    snprintf(c, sizeof(c), lph / speed >= 0.9995 ? I_DROP "%.0f L/100km" : I_DROP "%.1f L/100km",
+                             lph / speed * 100.0);   /* 100 and more (pulling away) without the decimal: fits */
+                else
+                    snprintf(c, sizeof(c), I_DROP "%.1f L/h", lph);
+            }
+        }
+    }
+    if (paged) {
+        strcpy(pg[5], a);
+        strcpy(pg[6], b);
+        strcpy(pg[7], c);
+    } else {
+        /* "833 km  52 L  8.8 L/100km" does not fit at 380 px: the instantaneous consumption reads "L/100" then */
+        if (R + panel_width(a) + 16 + panel_width(b) + 12 > L - panel_width(c)) {
+            char* km = strstr(c, "L/100km");
+            if (km)
+                km[5] = 0;
+        }
+        panel_text_at(a, R, top[2], 0);
+        panel_text_at(b, R + panel_width(a) + 16, top[2], 0);   /* tank right after range */
+        panel_text_at(c, L, top[2], 2);
+    }
+    /* 4: outside, coolant, oil temperature, starter battery charge (CDS sensors.battery {"battery":N}, percent as
+     * BimmerGestalt's apps read it, "ACC battery"; 255 = not known). Four items spread evenly over the line. */
+    char d[40];
+    double out_value = 0;
+    const int have_out_value = cds_value(cds, "sensors.temperatureExterior", "temperatureExterior", &out_value);
+    x = out_value;
+    if (have_out_value)
+        snprintf(a, sizeof(a), I_THERMO "%.1f\xb0" "C", x);
+    else
+        strcpy(a, I_THERMO "--\xb0" "C");
+    if (cds_value(cds, "engine.temperature", "engine", &x))
+        snprintf(b, sizeof(b), I_COOLANT "%.0f\xb0", x);
+    else
+        strcpy(b, I_COOLANT "--\xb0");
+    if (cds_value(cds, "engine.temperature", "oil", &x))
+        snprintf(c, sizeof(c), I_OIL "%.0f\xb0", x);
+    else
+        strcpy(c, I_OIL "--\xb0");
+    if (cds_value(cds, "sensors.battery", "battery", &x) && x >= 0 && x < 255)
+        snprintf(d, sizeof(d), I_BATTERY "%.0f%%", x);
+    else
+        strcpy(d, I_BATTERY "--%");
+    if (paged) {
+        strcpy(pg[8], a);
+        strcpy(pg[9], b);
+        strcpy(pg[10], c);
+        strcpy(pg[11], d);
+        panel_pages(pg, top, L, R);
+        g_panel.have = 1;
+        return;
+    }
+    const char* items[4] = {a, b, c, d};
+    int total = 0;
+    for (int i = 0; i < 4; ++i)
+        total += panel_width(items[i]);
+    if (L - R - total < 3 * 6 && have_out_value) {   /* hot engine and cold outside at 380 px: "-12°C" */
+        snprintf(a, sizeof(a), I_THERMO "%.0f\xb0" "C", out_value);
+        total = 0;
+        for (int i = 0; i < 4; ++i)
+            total += panel_width(items[i]);
+    }
+    {
+        const int gap = (L - R - total) / 3;
+        int xpos = R;
+        for (int i = 0; i < 4; ++i) {
+            panel_text_at(items[i], i == 3 ? L : xpos, top[3], i == 3 ? 2 : 0);
+            xpos += panel_width(items[i]) + (gap > 4 ? gap : 4);
+        }
+    }
+    g_panel.have = 1;
+}
+
+/* coverage of the box with rounded corners (PANEL_RADIUS), and of the same shape 1 px inside it: the difference is
+ * the 1 px outline (user 2026-11-23); 4 x 4 samples per pixel */
+static uint8_t g_corner[PANEL_W * PANEL_H_MAX], g_inner[PANEL_W * PANEL_H_MAX];
+static int shape_samples(int col, int row, double inset)
+{
+    int in = 0;
+    const double r = PANEL_RADIUS - inset;
+    for (int sy = 0; sy < 4; ++sy)
+        for (int sx = 0; sx < 4; ++sx) {
+            const double x = col + (sx + 0.5) / 4, y = row + (sy + 0.5) / 4;
+            const int W = g_panel.w, H = g_panel.h;
+            if (x < inset || y < inset || x > W - inset || y > H - inset)
+                continue;
+            const double cx = x < PANEL_RADIUS ? PANEL_RADIUS : x > W - PANEL_RADIUS ? W - PANEL_RADIUS : x;
+            const double cy = y < PANEL_RADIUS ? PANEL_RADIUS : y > H - PANEL_RADIUS ? H - PANEL_RADIUS : y;
+            in += (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+        }
+    return in;
+}
+static void corner_mask(void)
+{
+    for (int row = 0; row < g_panel.h; ++row)
+        for (int col = 0; col < g_panel.w; ++col) {
+            g_corner[row * g_panel.w + col] = (uint8_t)(shape_samples(col, row, 0) * 255 / 16);
+            g_inner[row * g_panel.w + col] = (uint8_t)(shape_samples(col, row, 1) * 255 / 16);
+        }
+}
+
+/* the box as libnmsdk's subpicture, composited by our own stream's video mixer (see the comment above) */
+typedef int (*nv_sub_configure_fn)(void*, void*, const uint32_t*);   /* 21 SubPictureConfigure(h, {width, height}) */
+typedef int (*nv_sub_palette_fn)(void*, void*, const uint8_t*);      /* 22 SubPicturePalette(h, 16 x {Y, Cr, Cb}) */
+typedef int (*nv_sub_frame_fn)(void*, void*, int, const uint8_t*, uint64_t, uint64_t, void*);   /* 23 SubPictureFrame */
+typedef int (*nv_sub_abort_fn)(void*, void*);                        /* 24 SubPictureAbort(h) */
+enum { NV_SUB_CONFIGURE = 21, NV_SUB_PALETTE = 22, NV_SUB_FRAME = 23, NV_SUB_ABORT = 24 };
+/* libnmsdk (2014) stream object: the subpicture's NVVA output surface (OnSubPictureConfigure) and the flag that puts
+ * it into VideoRenderFrame's mixer (set by OnSubPictureFrame, cleared by OnSubPictureAbort); read for the log only */
+enum { SUB_SURFACE_AT = 0x114, SUB_FLAG_AT = 0x1a8 };
+
+/* background colour and opacity: decoder.panelbg, hex RRGGBBAA (user 2026-11-23: to match Android Auto's dark grey
+ * buttons; default 000000B4, translucent black; the car: 323232F0). Read when a stream is set up. Text colour and
+ * outline follow from it (sub_box). Grey backgrounds are exact; for coloured ones red and blue may come out swapped
+ * (the order of the library's colour table in the surface is not traced). */
+static unsigned g_bg_r = 0, g_bg_g = 0, g_bg_b = 0, g_bg_a = 0xB4;
+
+/* The subpicture's palette (16 entries, one for everything in it): 0 = transparent (its colour unused), 1..9 = the
+ * trip box, from its background to its text colour (sub_box), 10..15 = the volume popup's own colours (vol_draw). */
+enum { SUB_BOX_FIRST = 1, SUB_BOX_STEPS = 9 };
+enum { VOL_DARK = 10, VOL_LIGHT, VOL_EDGE, VOL_TRACK, VOL_CREAM, VOL_PALE };
+static const unsigned char g_vol_rgb[6][3] = {
+    {26, 29, 31},     /* VOL_DARK: the panel */
+    {83, 86, 87},     /* VOL_LIGHT: the panel's 1 px outline, as the box's: a quarter of the way to white */
+    {180, 190, 192},  /* VOL_EDGE: the bar's outline */
+    {4, 8, 12},       /* VOL_TRACK: the bar's empty part */
+    {250, 246, 196},  /* VOL_CREAM: the bar's fill */
+    {252, 253, 246},  /* VOL_PALE: the fill's edges and bright end, the speaker */
+};
+
+static struct {
+    void* stream;   /* the stream the subpicture belongs to */
+    int fw, fh;     /* its size: the stream's buffers */
+    int x, y, flip;
+    uint8_t* frame;   /* fw x fh, one byte per pixel (alpha << 4 | index), 0 = transparent */
+    uint8_t box[PANEL_W * PANEL_H_MAX], last[PANEL_W * PANEL_H_MAX];
+    int dirty;    /* the box composed since it was last put into the frame */
+    int box_in;   /* the box is in the frame */
+    int vol_in;   /* the volume popup is in the frame */
+    int fps_in;   /* the frame rate overlay is in the frame */
+    int live;     /* the frame is in the mixer (uploaded, not aborted) */
+    int upload;   /* the frame changed */
+} g_sub;
+
+/* the volume popup's state (vol_policy) */
+static struct {
+    long seq;          /* the last line's number; -1 = none read yet (the first is only the starting point) */
+    int level, max, muted, type;
+    int fade;          /* the fade-out step in the frame, 0 = not fading */
+    long long until;   /* shown until (monotonic ms), then faded out */
+    long long read_at; /* the file is read at most every VOL_POLL_MS */
+    int off;           /* decoder.novolume */
+    unsigned shown;    /* how many times, for the log */
+} g_vol = {-1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+
+/* the frame rate overlay's state (fps_policy) */
+enum { FPS_W = 104, FPS_H = 34, FPS_X = 12, FPS_Y = 12, FPS_RADIUS = 8 };
+static struct {
+    int on;               /* decoder.showfps */
+    int value;            /* the number in the frame, -1 none */
+    unsigned long last;   /* g_fps_shown at the last second */
+    long long at;
+} g_fps = {0, -1, 0, 0};
+
+/* ---- where the overlays go (2026-12-03, not car-tested) ----
+ * CarPlay's dock and Android Auto's rail, the phone's navigation bar, run down the driver's side of the picture
+ * (/fs/ram3/nbt-aa-drive-side, written by native_service: "left" or "right"; none = left). Every overlay drawn into
+ * the subpicture (the trip box, the volume popup, the frame rate box) stays clear of it:
+ *   default: the volume popup centred as before, pushed past the bar only if it would reach it; the trip box at the
+ *     edge away from the bar (the right edge as before; the left one for a bar on the right); the frame rate box in the
+ *     top corner, past the bar's width when the bar is on its side
+ *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): the trip box only
+ *     (car 2026-12-03: the user wants the volume popup and the frame rate box where they are by default). It goes
+ *     next to the bar, ALT_TRIP_INTO_BAR px into the bar's assumed width (the user's place, seen in the car: 33 px
+ *     left of the bar's edge with CarPlay's 140) and ALT_TRIP_DROP px below its default height; mirrored with the
+ *     bar on the right
+ * decoder.panelx / decoder.panely still place the trip box exactly when they exist. The bar's width differs:
+ * CAR-INPUT(cp-navbar-width) / CAR-INPUT(aa-navbar-width): provisional, a little wider than it looks to be, so the
+ * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
+ * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
+ * once a second (settings_poll) and applies at once: what is in the picture moves. The alternative place is the user's
+ * (2026-12-03, the user's final values: 128 px lower than its default place, 33 px into the bar). */
+enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 128, ALT_TRIP_INTO_BAR = 33 };
+static struct {
+    int right;   /* the bar is on the right (right-hand drive) */
+    int bar;     /* its width now (CarPlay's or Android Auto's) */
+    int alt;     /* decoder.altoverlay */
+} g_lay = {0, CP_NAVBAR_W, 0};
+
+/* a palette entry as OnSubPicturePalette reads it: Y, Cr, Cb (BT.601 video range), each colour channel truncated and
+ * stored as a byte without clamping (outside 0-255 it wraps): the nearest entry that stays inside */
+static void sub_ycrcb(double r, double g, double b, uint8_t out[3])
+{
+    const double k = 1 + 0.391 / 2.018 + 0.813 / 1.596;
+    const double l = (g + 0.391 * b / 2.018 + 0.813 * r / 1.596) / k;
+    const int y0 = (int)(l / 1.164 + 16.5), v0 = (int)((r - l) / 1.596 + 128.5), u0 = (int)((b - l) / 2.018 + 128.5);
+    double best = 1e30;
+    out[0] = 16;
+    out[1] = out[2] = 128;
+    for (int y = y0 - 2; y <= y0 + 2; ++y)
+        for (int v = v0 - 2; v <= v0 + 2; ++v)
+            for (int u = u0 - 2; u <= u0 + 2; ++u) {
+                if (y < 0 || y > 255 || v < 0 || v > 255 || u < 0 || u > 255)
+                    continue;
+                const double ly = 1.164 * (y - 16), R = 1.596 * (v - 128) + ly,
+                             G = -0.391 * (u - 128) + ly + -0.813 * (v - 128), B = 2.018 * (u - 128) + ly;
+                if (R < 0 || R >= 256 || G < 0 || G >= 256 || B < 0 || B >= 256)
+                    continue;
+                const double e = ((int)R - r) * ((int)R - r) + ((int)G - g) * ((int)G - g) + ((int)B - b) * ((int)B - b);
+                if (e < best) {
+                    best = e;
+                    out[0] = (uint8_t)y;
+                    out[1] = (uint8_t)v;
+                    out[2] = (uint8_t)u;
+                }
+            }
+}
+
+/* the drawn box (coverage over PANEL_BG) as palette index and alpha (user 2026-11-23): text and icons white on a dark
+ * background, black on a light one (decoder.panelbg's luminance, BT.601); a 1 px outline derived from the background:
+ * a quarter of the way towards the text colour, at least as opaque as the background, half way to opaque. Layers,
+ * each "over" the one below (straight alpha): background, outline, text; then the rounded corners. Every colour lies
+ * between background and text colour: s = 0..1 along that line, palette entries 1..9 = 9 steps of it (panel_open).
+ * Byte per pixel: NVVAOutputSurfacePutBitsIndexed with format 1 (as OnSubPictureFrame calls it) builds its table as
+ * alpha << 4 | index, alpha 0-15 (libnmsdk 2014). decoder.panelflip: bit 0 rows reversed, bit 1 columns (default 0). */
+static void sub_box(void)
+{
+    const double bga = g_bg_a / 255.0, ola = (1 + bga) / 2;
+    const int W = g_panel.w, H = g_panel.h;
+    for (int i = 0; i < W * H; ++i) {
+        const int row = i / W, col = i % W;
+        const int src = ((g_sub.flip & 1) ? H - 1 - row : row) * W + ((g_sub.flip & 2) ? W - 1 - col : col);
+        const int d = g_panel.draw[src] - PANEL_BG;
+        const double t = d <= 0 ? 0 : d >= PANEL_FG - PANEL_BG ? 1 : (double)d / (PANEL_FG - PANEL_BG);
+        const double outer = g_corner[src] / 255.0, inner = g_inner[src] / 255.0;
+        const double w = outer > 0 && outer > inner ? (outer - inner) / outer : 0;   /* the outline's share */
+        double s = 0, a = bga;
+        if (w > 0) {   /* outline over the background */
+            const double oa = ola * w, na = oa + a * (1 - oa);
+            s = na > 0 ? (0.25 * oa + s * a * (1 - oa)) / na : 0;
+            a = na;
+        }
+        if (t > 0) {   /* text over both */
+            const double na = t + a * (1 - t);
+            s = na > 0 ? (t + s * a * (1 - t)) / na : 0;
+            a = na;
+        }
+        const int alpha = (int)(a * outer * 15 + 0.5), index = SUB_BOX_FIRST + (int)(s * (SUB_BOX_STEPS - 1) + 0.5);
+        g_sub.box[i] = alpha ? (uint8_t)(alpha << 4 | index) : 0;
+    }
+}
+
+/* The stream's video mixer, as libnmsdk's OnVideoConfigure creates it: NVVAVideoMixerCreate(device, 0, width,
+ * height, 0, 0), the last argument the most layers over the video (min(n, 4), mixer byte 0x6c), and
+ * NVVAVideoMixerRender fails when given more layers than that (car 2026-11-26: every picture failed with the
+ * subpicture on, "ERROR: NVVAVideoMixerRender failed"). So right after VideoConfigure (nothing else is running in the
+ * library then: the worker thread is idle, no buffers, no stream, no picture yet) the same mixer with 1 layer replaces
+ * it: created with the same arguments, put where the stream keeps it (CVideo + 0x60, which VideoRenderFrame and
+ * CVideo::Destroy use), the old one destroyed. Its per-layer arrays are sized at creation ((2 x layers + 3) entries),
+ * so the old mixer's limit cannot simply be raised in place. Only when the box can be shown at all. */
+enum { NV_DEVICE_AT = 0x1e0, CVIDEO_MIXER_AT = 0x60 };
+typedef void* (*nvva_mixer_create_fn)(void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef void (*nvva_destroy_fn)(void*);
+static int g_sub_mixer;   /* the stream has our mixer with a layer */
+
+static int panel_possible(int w, int out_h)
+{
+    return g_opt.width >= PANEL_X + PANEL_W && w == g_opt.width && out_h == g_opt.height;
+}
+
+static void sub_mixer(int w, int h, int out_h)
+{
+    g_sub_mixer = 0;
+    if (!panel_possible(w, out_h))
+        return;
+    nvva_mixer_create_fn create = (nvva_mixer_create_fn)dlsym(g_car.lib, "NVVAVideoMixerCreate");
+    nvva_destroy_fn destroy = (nvva_destroy_fn)dlsym(g_car.lib, "NVVADeviceObjectDestroy");
+    void* const device = *(void* const*)((const uint8_t*)g_car.nv + NV_DEVICE_AT);
+    void** const slot = (void**)((uint8_t*)g_car.stream + CVIDEO_MIXER_AT);
+    void* const old = *slot;
+    if (!create || !destroy || !device || !old) {
+        say("panel: no mixer with a layer (%s), no box", !create || !destroy ? "symbols" : "no device or mixer");
+        return;
+    }
+    void* const mixer = create(device, 0, (uint32_t)w, (uint32_t)h, 0, 1);
+    if (!mixer) {
+        say("panel: NVVAVideoMixerCreate with 1 layer failed, no box");
+        return;
+    }
+    *slot = mixer;
+    destroy(old);
+    g_sub_mixer = 1;
+    say("panel: the stream's mixer %p replaced by %p (1 layer, %dx%d)", old, mixer, w, h);
+}
+
+/* the box's size and place from decoder.panelsize (read again every second by panel_policy, so "Use large info overlay" in
+ * iDrive's menu applies at once): "full" = the full box, anything else = small (two pages); the old "trip" / "car"
+ * (one page each) are still understood */
+static char g_panel_size[16];
+static void panel_geometry(void)
+{
+    panel_read(RT_DIR "/decoder.panelsize", g_panel_size, sizeof(g_panel_size));
+    const char* const size = g_panel_size;
+    const int trip = !strncmp(size, "trip", 4), car = !strncmp(size, "car", 3);
+    const int small = !trip && !car && strncmp(size, "full", 4) != 0;   /* the default */
+    g_panel.paged = small || trip || car;
+    g_panel.pages = small ? 2 : 1;
+    g_panel.page = car ? 2 : small && access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
+    g_panel.w = g_panel.paged ? PANEL_PAGED_W : PANEL_W;
+    g_panel.h = g_panel.paged ? PANEL_PAGED_H : PANEL_H;
+    {   /* clear of the navigation bar (g_lay); decoder.panelx / decoder.panely win when they exist */
+        const int fw = g_opt.width, edge = fw - (PANEL_X + PANEL_W);   /* 21 px from the right edge, as always */
+        int x = g_lay.right ? edge : PANEL_X + PANEL_W - g_panel.w, y = PANEL_Y;
+        if (g_lay.alt) {   /* the trip box only: next to the bar, partly into its assumed width */
+            const int in = g_lay.bar > ALT_TRIP_INTO_BAR ? g_lay.bar - ALT_TRIP_INTO_BAR : 0;
+            x = g_lay.right ? fw - in - g_panel.w : in;
+            y = PANEL_Y + ALT_TRIP_DROP;
+        }
+        g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
+        g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);
+    }
+    corner_mask();
+}
+
+/* after a stream is set up: the subpicture as large as its buffers, the palette, the box's settings */
+static void panel_open(void)
+{
+    if (g_sub.stream == g_car.stream)
+        return;
+    g_sub.stream = g_car.stream;
+    g_panel.ok = 0;
+    g_panel.shown = 0;
+    g_sub_live = g_sub_failed = 0;
+    g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.live = g_sub.upload = 0;
+    g_fps.on = 0;
+    g_fps.value = -1;
+    g_vol.seq = -1;
+    if (g_opt.width < PANEL_X + PANEL_W) {
+        say("panel: window only %d wide (split screen), no box", g_opt.width);
+        return;
+    }
+    if (!panel_possible(g_car.w, g_car.out_h)) {   /* the box would be scaled with the picture */
+        say("panel: stream buffers %dx%d, window %dx%d: no box", g_car.w, g_car.out_h, g_opt.width, g_opt.height);
+        return;
+    }
+    if (!g_sub_mixer)
+        return;
+    panel_geometry();
+    g_sub.flip = (int)read_number(RT_DIR "/decoder.panelflip", 0);
+    {
+        FILE* f = fopen(RT_DIR "/decoder.panelbg", "r");
+        unsigned v;
+        if (f) {
+            if (fscanf(f, "%x", &v) == 1) {
+                g_bg_r = v >> 24 & 255;
+                g_bg_g = v >> 16 & 255;
+                g_bg_b = v >> 8 & 255;
+                g_bg_a = v & 255;
+            }
+            fclose(f);
+        }
+    }
+    free(g_sub.frame);
+    g_sub.fw = g_car.w;
+    g_sub.fh = g_car.out_h;
+    g_sub.frame = (uint8_t*)calloc((size_t)g_sub.fw * g_sub.fh, 1);
+    if (!g_sub.frame) {
+        say("panel: out of memory");
+        return;
+    }
+    /* palette: see g_vol_rgb */
+    const unsigned luma = (299 * g_bg_r + 587 * g_bg_g + 114 * g_bg_b) / 1000;
+    const double fg = luma > 128 ? 0 : 255, n = SUB_BOX_STEPS - 1;
+    uint8_t palette[48];
+    sub_ycrcb(0, 0, 0, palette);
+    for (int k = 0; k < SUB_BOX_STEPS; ++k)
+        sub_ycrcb(g_bg_r + (fg - g_bg_r) * k / n, g_bg_g + (fg - g_bg_g) * k / n, g_bg_b + (fg - g_bg_b) * k / n,
+                  palette + 3 * (SUB_BOX_FIRST + k));
+    for (int k = 0; k < 6; ++k)
+        sub_ycrcb(g_vol_rgb[k][0], g_vol_rgb[k][1], g_vol_rgb[k][2], palette + 3 * (VOL_DARK + k));
+    void* nv = g_car.nv;
+    const uint32_t conf[2] = {(uint32_t)g_sub.fw, (uint32_t)g_sub.fh};
+    const int r1 = ((nv_sub_configure_fn)nv_method(nv, NV_SUB_CONFIGURE))(nv, g_car.stream, conf);
+    const int r2 = ((nv_sub_palette_fn)nv_method(nv, NV_SUB_PALETTE))(nv, g_car.stream, palette);
+    void* const surface = *(void* const*)((const uint8_t*)g_car.stream + SUB_SURFACE_AT);
+    const char* const kind = !g_panel.paged      ? ""
+                             : g_panel.pages == 2 ? " (small)"
+                             : g_panel.page == 2  ? " (car only)"
+                                                  : " (trip only)";
+    say("panel: subpicture %dx%d (configure 0x%08x, palette 0x%08x, surface %p), box %dx%d%s at %d,%d, background "
+        "%02x%02x%02x%02x", g_sub.fw, g_sub.fh, r1, r2, surface, g_panel.w, g_panel.h, kind, g_sub.x, g_sub.y, g_bg_r,
+        g_bg_g, g_bg_b, g_bg_a);
+    if (r1 < 0 || r2 < 0 || !surface)
+        return;
+    g_panel.ok = 1;
+    g_panel.text_at = 0;
+    g_vol.off = access(RT_DIR "/decoder.novolume", F_OK) == 0;
+    if (!g_vol.off)
+        vol_base(0, 1);   /* ready before the first step */
+}
+
+/* a w x h block of the frame at x, y: from src (rows of w), or cleared (src 0); clipped to the frame */
+static void sub_put(int x, int y, int w, int h, const uint8_t* src)
+{
+    for (int row = 0; row < h; ++row) {
+        const int fy = y + row;
+        if (fy < 0 || fy >= g_sub.fh)
+            continue;
+        for (int col = 0; col < w; ++col) {
+            const int fx = x + col;
+            if (fx >= 0 && fx < g_sub.fw)
+                g_sub.frame[(size_t)fy * g_sub.fw + fx] = src ? src[row * w + col] : 0;
+        }
+    }
+    g_sub.upload = 1;
+}
+
+/* the frame into the mixer: uploaded while anything is in it (the first upload after an abort also puts it back into
+ * the mixer), taken out of the mixer (SubPictureAbort) when nothing is */
+static void sub_commit(void)
+{
+    if (!g_sub.upload)
+        return;
+    g_sub.upload = 0;
+    if (!g_sub.box_in && !g_sub.vol_in && !g_sub.fps_in) {
+        if (g_sub.live) {
+            g_sub.live = g_sub_live = 0;
+            const int r = ((nv_sub_abort_fn)nv_method(g_car.nv, NV_SUB_ABORT))(g_car.nv, g_car.stream);
+            say("panel: nothing to show, out of the picture (SubPictureAbort 0x%08x)", r);
+        }
+        return;
+    }
+    const long long t0 = now_ms();
+    /* shown from time 0 to the end of time: VideoRenderFrame blends it while start <= now <= end */
+    const int r = ((nv_sub_frame_fn)nv_method(g_car.nv, NV_SUB_FRAME))(g_car.nv, g_car.stream, 0, g_sub.frame, 0,
+                                                                       UINT64_MAX, 0);
+    const long long dt = now_ms() - t0;
+    if (r < 0 || dt > 200)
+        say("panel: SubPictureFrame 0x%08x after %lld ms", r, dt);
+    if (r < 0)
+        return;
+    if (!g_sub.live)
+        say("panel: in the picture (subpicture flag %d)", *((const uint8_t*)g_car.stream + SUB_FLAG_AT));
+    g_sub.live = g_sub_live = 1;
+}
+
+/* the box into the frame if its picture changed */
+static void box_put(void)
+{
+    sub_box();
+    const size_t n = (size_t)g_panel.w * g_panel.h;
+    if (g_sub.box_in && !memcmp(g_sub.box, g_sub.last, n))
+        return;
+    memcpy(g_sub.last, g_sub.box, n);
+    sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, g_sub.box);
+    if (!g_sub.box_in)
+        say("panel: box shown");
+    g_sub.box_in = 1;
+    g_panel.shown = 1;
+}
+
+static void box_take(void)
+{
+    if (!g_sub.box_in)
+        return;
+    sub_put(g_sub.x, g_sub.y, g_panel.w, g_panel.h, 0);
+    g_sub.box_in = 0;
+    g_panel.shown = 0;
+    say("panel: box hidden");
+}
+
+/* ---- the volume popup (user 2026-11-27) ----
+ * iDrive's own volume popup is behind Android Auto's / CarPlay's picture, so ours is drawn into it: the stock look
+ * (photo of the car's screen, the user's, 2026-11-27: a dark translucent panel with a light top edge, a speaker, a
+ * dark bar with a light outline and a cream fill with a bright end, below it the audio's name: "Entertainment"
+ * (user 2026-11-27) where the photo had "Navigation"). 540 x 84, centred, its middle at 2/3 of the height. Sizes
+ * measured on that photo (a camera picture of the screen, so to a pixel or two), but 64 px narrower than its 604
+ * (user 2026-12-03: it covered the trip box at its alternative place, 110..366 x 229..396 in a 1280 picture, and
+ * erased part of it on the way out; 540 starts at 370, the bar is shorter). Kept clear of the phone's navigation bar
+ * (vol_x, g_lay). The name in our font (DejaVu Sans
+ * 22 px, made bold by drawing it twice, 1 px apart), at the bar's left edge as on the photo.
+ * The level comes from /fs/ram3/nbt-aa-volume, one line "<number> <level> <maximum> <muted 0/1> <type>", written by
+ * nbt_knob from the audio master's volume status (MOST 20/00 C08) on every step (the number counts up, so the same
+ * level again, at the maximum, shows the popup too). Type 1 = "Entertainment", 2 = "Telephone call" (the keys during a call,
+ * car 2026-12-01), others "Volume".
+ * By hand: echo "1 12 40 0 1" > /fs/ram3/nbt-aa-volume
+ * The first line read is only the starting point. Shown for VOL_SHOW_MS after the last change (the stock timing is
+ * not measured), only while Android Auto's window is shown (otherwise iDrive's own popup is on screen).
+ * decoder.novolume (file in the package): never shown. */
+#define VOL_FILE "/fs/ram3/nbt-aa-volume"
+enum { VOL_W = 540, VOL_H = 84, VOL_SHOW_MS = 3000, VOL_POLL_MS = 50 };
+enum { VOL_ICON_X = 48, VOL_ICON_W = 22, VOL_ICON_H = 26 };
+enum { VOL_BAR_X = 108, VOL_BAR_Y = 11, VOL_BAR_W = VOL_W - VOL_BAR_X - 50, VOL_BAR_H = 22, VOL_GLOW = 12 };
+enum { VOL_TEXT_TOP = 40 };   /* the name's glyph box (its capitals from about 5 px lower) */
+enum { VOL_RADIUS = PANEL_RADIUS, VOL_ALPHA = 12 };   /* corners as the box's; the panel's opacity (of 15) */
+/* dismissed: faded out in VOL_FADE_STEPS uploads over VOL_FADE_MS (user 2026-11-27) */
+enum { VOL_FADE_MS = 300, VOL_FADE_STEPS = 6 };
+static uint8_t g_vol_faded[VOL_W * VOL_H];
+static uint8_t g_vol_px[VOL_W * VOL_H];
+static uint8_t g_vol_text[VOL_W * VOL_H];   /* the name's coverage */
+
+/* the name into g_vol_text: bold = each glyph twice, the second 1 px to the right */
+static void vol_text(const char* t, int x, int top)
+{
+    memset(g_vol_text, 0, sizeof(g_vol_text));
+    for (; *t; ++t) {
+        const int g = panel_glyph((unsigned char)*t);
+        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
+        const int gw = panel_glyphs[g].width;
+        for (int pass = 0; pass < 2; ++pass) {
+            const int gx = x + panel_glyphs[g].left + pass;
+            for (int row = 0; row < PANEL_FONT_HEIGHT; ++row)
+                for (int col = 0; col < gw; ++col) {
+                    const int px = gx + col, py = top + row;
+                    if (px < 0 || px >= VOL_W || py < 0 || py >= VOL_H)
+                        continue;
+                    uint8_t* d = &g_vol_text[py * VOL_W + px];
+                    if (bits[row * gw + col] > *d)
+                        *d = bits[row * gw + col];
+                }
+        }
+        x += panel_glyphs[g].advance;
+    }
+}
+
+/* centred, its middle at 2/3 of the height; clear of the navigation bar (g_lay). "Alternative overlay position"
+ * leaves it alone (only the trip box moves). */
+static int vol_x(void)
+{
+    const int x = (g_sub.fw - VOL_W) / 2;
+    if (!g_lay.right && x < g_lay.bar)
+        return g_lay.bar;
+    if (g_lay.right && x + VOL_W > g_sub.fw - g_lay.bar)
+        return g_sub.fw - g_lay.bar - VOL_W;
+    return x;
+}
+
+static int vol_y(void)
+{
+    return g_sub.fh * 2 / 3 - VOL_H / 2;
+}
+
+/* squared distance of the point from the segment a-b */
+static double seg_dist2(double px, double py, double ax, double ay, double bx, double by)
+{
+    const double dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    double t = l > 0 ? ((px - ax) * dx + (py - ay) * dy) / l : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const double ex = ax + t * dx - px, ey = ay + t * dy - py;
+    return ex * ex + ey * ey;
+}
+
+/* the speaker: a magnet (a small box) and a cone, 2 px outlines, as the stock icon; muted: a slash across */
+static int vol_speaker(double x, double y, int muted)
+{
+    static const double pts[][2] = {{1.5, 8.5}, {7.5, 8.5}, {19.5, 1.5}, {19.5, 24.5}, {7.5, 17.5}, {1.5, 17.5}};
+    const int n = (int)(sizeof(pts) / sizeof(pts[0]));
+    for (int i = 0; i < n; ++i) {
+        const double* a = pts[i];
+        const double* b = pts[(i + 1) % n];
+        if (seg_dist2(x, y, a[0], a[1], b[0], b[1]) <= 1.0)
+            return 1;
+    }
+    if (seg_dist2(x, y, 7.5, 8.5, 7.5, 17.5) <= 1.0)   /* where the magnet meets the cone */
+        return 1;
+    return muted && seg_dist2(x, y, -1, 26, 22, 0) <= 1.21;
+}
+
+/* rounded corners, as the box's (shape_samples): coverage of the pixel (of 16, 4 x 4 samples) by the shape, or by
+ * the same shape inset px inside it */
+static int vol_cover(int col, int row, double inset)
+{
+    int in = 0;
+    const double r = VOL_RADIUS - inset;
+    for (int sy = 0; sy < 4; ++sy)
+        for (int sx = 0; sx < 4; ++sx) {
+            const double x = col + (sx + 0.5) / 4, y = row + (sy + 0.5) / 4;
+            if (x < inset || y < inset || x > VOL_W - inset || y > VOL_H - inset)
+                continue;
+            const double cx = x < VOL_RADIUS ? VOL_RADIUS : x > VOL_W - VOL_RADIUS ? VOL_W - VOL_RADIUS : x;
+            const double cy = y < VOL_RADIUS ? VOL_RADIUS : y > VOL_H - VOL_RADIUS ? VOL_H - VOL_RADIUS : y;
+            in += (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+        }
+    return in;
+}
+
+/* the popup without its fill (alpha << 4 | index): only when the speaker or the name changes; the corners, outline,
+ * speaker and name take some 20 ms on the car's processor, too long for every step (user 2026-11-27: laggy) */
+static uint8_t g_vol_base[VOL_W * VOL_H];
+static int g_vol_base_muted = -1, g_vol_base_type = -1;
+static void vol_base(int muted, int type)
+{
+    const int by = VOL_BAR_Y, iy = VOL_BAR_Y + (VOL_BAR_H - VOL_ICON_H) / 2;
+    vol_text(type == 1 ? "Entertainment" : type == 2 ? "Telephone call" : "Volume", VOL_BAR_X, VOL_TEXT_TOP);
+    for (int row = 0; row < VOL_H; ++row)
+        for (int col = 0; col < VOL_W; ++col) {
+            const int cover = vol_cover(col, row, 0), inner = vol_cover(col, row, 1);
+            int index, alpha;
+            {   /* the panel and its 1 px outline over it, as the box's (sub_box): the outline at least as opaque as
+                 * the panel, half way to opaque, a quarter of the way to white (VOL_LIGHT) */
+                const double a = VOL_ALPHA / 15.0, ola = (1 + a) / 2;
+                const double w = cover > 0 && cover > inner ? (double)(cover - inner) / cover : 0;
+                const double oa = ola * w, na = oa + a * (1 - oa);
+                index = na > 0 && oa / na >= 0.5 ? VOL_LIGHT : VOL_DARK;
+                alpha = (int)(na * 15 + 0.5);
+            }
+            const int bx = col - VOL_BAR_X, bry = row - by;
+            if (bx >= 0 && bx < VOL_BAR_W && bry >= 0 && bry < VOL_BAR_H) {   /* the bar */
+                alpha = 15;
+                if (bx == 0 || bx == VOL_BAR_W - 1 || bry == 0 || bry == VOL_BAR_H - 1)
+                    index = VOL_EDGE;
+                else
+                    index = VOL_TRACK;
+            }
+            const int ix = col - VOL_ICON_X, iry = row - iy;
+            if (ix >= -2 && ix < VOL_ICON_W + 2 && iry >= -2 && iry < VOL_ICON_H + 2 && vol_speaker(ix + 0.5, iry + 0.5, muted)) {
+                index = VOL_PALE;
+                alpha = 15;
+            }
+            /* the name: its coverage in the popup's own colours, darkest to lightest (no colour in between) */
+            const unsigned tc = g_vol_text[row * VOL_W + col];
+            if (tc >= 40) {
+                index = tc < 110 ? VOL_LIGHT : tc < 190 ? VOL_EDGE : VOL_PALE;
+                alpha = 15;
+            }
+            alpha = alpha * cover / 16;
+            g_vol_base[row * VOL_W + col] = alpha ? (uint8_t)(alpha << 4 | index) : 0;
+        }
+    g_vol_base_muted = muted;
+    g_vol_base_type = type;
+}
+
+/* the popup for level / max into g_vol_px: the base, then the fill (cream, its top and bottom rows and its end
+ * paler; the end fades in, dithered) */
+static void vol_draw(int level, int max, int muted, int type)
+{
+    static const unsigned char bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    if (muted != g_vol_base_muted || type != g_vol_base_type)
+        vol_base(muted, type);
+    memcpy(g_vol_px, g_vol_base, sizeof(g_vol_px));
+    const int inner = VOL_BAR_W - 4;   /* outline and a 1 px gap on each side */
+    const int fill = max > 0 ? (int)((double)inner * (level < 0 ? 0 : level > max ? max : level) / max + 0.5) : 0;
+    for (int bry = 2; bry < VOL_BAR_H - 2; ++bry) {
+        const int row = VOL_BAR_Y + bry;
+        for (int bx = 2; bx < 2 + fill; ++bx) {
+            const int col = VOL_BAR_X + bx, end = 2 + fill - bx;   /* 1 = the last column */
+            const int glow = end <= VOL_GLOW && bayer[row & 3][col & 3] * VOL_GLOW >= (end - 1) * 16;
+            const int index = bry == 2 || bry == VOL_BAR_H - 3 || end <= 2 || glow ? VOL_PALE : VOL_CREAM;
+            g_vol_px[row * VOL_W + col] = (uint8_t)(15 << 4 | index);
+        }
+    }
+}
+
+/* every window policy round: a new line in VOL_FILE shows the popup, VOL_SHOW_MS after the last one it goes */
+static void vol_policy(long long now)
+{
+    if (g_vol.off)
+        return;
+    if (now >= g_vol.read_at) {
+        g_vol.read_at = now + VOL_POLL_MS;
+        char line[64] = "";
+        long seq;
+        int level, max, muted = 0, type = 1;
+        FILE* f = fopen(VOL_FILE, "r");
+        if (f) {
+            if (!fgets(line, sizeof(line), f))
+                line[0] = 0;
+            fclose(f);
+        }
+        if (sscanf(line, "%ld %d %d %d %d", &seq, &level, &max, &muted, &type) >= 3 && seq != g_vol.seq) {
+            const int first = g_vol.seq == -1;
+            g_vol.seq = seq;
+            if (!first && g_win.shown == 1) {
+                if (g_vol.shown++ < 20)
+                    say("volume: %d of %d%s", level, max, muted ? ", muted" : "");
+                if (!g_sub.vol_in || g_vol.fade || level != g_vol.level || max != g_vol.max ||
+                    muted != g_vol.muted || type != g_vol.type) {
+                    vol_draw(level, max, muted, type);
+                    sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_px);
+                }
+                g_vol.level = level;
+                g_vol.max = max;
+                g_vol.muted = muted;
+                g_vol.type = type;
+                g_vol.until = now + VOL_SHOW_MS;
+                g_vol.fade = 0;
+                g_sub.vol_in = 1;
+            }
+        }
+    }
+    if (g_sub.vol_in && now >= g_vol.until + VOL_FADE_MS) {
+        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+        g_sub.vol_in = 0;
+        g_vol.fade = 0;
+    } else if (g_sub.vol_in && now >= g_vol.until) {   /* fading: each step its alpha scaled down */
+        const int step = 1 + (int)((now - g_vol.until) * VOL_FADE_STEPS / VOL_FADE_MS);   /* 1 .. VOL_FADE_STEPS */
+        if (step != g_vol.fade && step < VOL_FADE_STEPS) {
+            g_vol.fade = step;
+            const int keep = VOL_FADE_STEPS - step;
+            for (int i = 0; i < VOL_W * VOL_H; ++i) {
+                const int a = (g_vol_px[i] >> 4) * keep / VOL_FADE_STEPS;
+                g_vol_faded[i] = a ? (uint8_t)(a << 4 | (g_vol_px[i] & 15)) : 0;
+            }
+            sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_faded);
+        }
+    }
+}
+
+/* ---- the frame rate overlay (user 2026-11-27, "Show frame rate" in iDrive's Advanced settings) ----
+ * decoder.showfps in the package: a small box in the top corner away from the phone's navigation bar, or past it
+ * (fps_x, g_lay), with the pictures shown in the last second
+ * (repeats of the last picture not counted), updated every second. Off: nothing is drawn or uploaded, only the flag is
+ * looked at once a second (settings_poll). Same subpicture as the box (full width only): opaque black (user 2026-11-27: readable over any picture), the
+ * volume popup's outline and text colours. */
+static uint8_t g_fps_px[FPS_W * FPS_H];
+
+/* coverage (of 16, 4 x 4 samples) of a w x h rectangle with corners of radius r, inset px inside it */
+static int round_cover(int col, int row, int w, int h, double r0, double inset)
+{
+    int in = 0;
+    const double r = r0 - inset;
+    for (int sy = 0; sy < 4; ++sy)
+        for (int sx = 0; sx < 4; ++sx) {
+            const double x = col + (sx + 0.5) / 4, y = row + (sy + 0.5) / 4;
+            if (x < inset || y < inset || x > w - inset || y > h - inset)
+                continue;
+            const double cx = x < r0 ? r0 : x > w - r0 ? w - r0 : x;
+            const double cy = y < r0 ? r0 : y > h - r0 ? h - r0 : y;
+            in += (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+        }
+    return in;
+}
+
+static void fps_draw(int value)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%d fps", value);
+    static uint8_t cov[FPS_W * FPS_H];
+    memset(cov, 0, sizeof(cov));
+    int x = 0;
+    for (const char* t = text; *t; ++t)
+        x += panel_glyphs[panel_glyph((unsigned char)*t)].advance;
+    x = (FPS_W - x) / 2;
+    const int top = (FPS_H - PANEL_FONT_HEIGHT) / 2;
+    for (const char* t = text; *t; ++t) {
+        const int g = panel_glyph((unsigned char)*t);
+        const unsigned char* bits = panel_bits + panel_glyphs[g].offset;
+        const int gw = panel_glyphs[g].width, gx = x + panel_glyphs[g].left;
+        for (int row = 0; row < PANEL_FONT_HEIGHT; ++row)
+            for (int col = 0; col < gw; ++col) {
+                const int px = gx + col, py = top + row;
+                if (px >= 0 && px < FPS_W && py >= 0 && py < FPS_H && bits[row * gw + col] > cov[py * FPS_W + px])
+                    cov[py * FPS_W + px] = bits[row * gw + col];
+            }
+        x += panel_glyphs[g].advance;
+    }
+    for (int row = 0; row < FPS_H; ++row)
+        for (int col = 0; col < FPS_W; ++col) {
+            const int cover = round_cover(col, row, FPS_W, FPS_H, FPS_RADIUS, 0);
+            const int inner = round_cover(col, row, FPS_W, FPS_H, FPS_RADIUS, 1);
+            int index = cover > inner ? VOL_LIGHT : 0, alpha = 15;   /* opaque black (palette 0), the light outline */
+            const unsigned tc = cov[row * FPS_W + col];
+            if (tc >= 40) {
+                index = tc < 110 ? VOL_LIGHT : tc < 190 ? VOL_EDGE : VOL_PALE;
+                alpha = 15;
+            }
+            alpha = alpha * cover / 16;
+            g_fps_px[row * FPS_W + col] = alpha ? (uint8_t)(alpha << 4 | index) : 0;
+        }
+}
+
+/* the frame rate box's place: the top corner, past the navigation bar on its side (g_lay); not moved by "Alternative
+ * overlay position" */
+static int fps_x(void)
+{
+    return g_lay.right ? FPS_X : g_lay.bar + FPS_X;
+}
+
+static int fps_y(void)
+{
+    return FPS_Y;
+}
+
+/* once a second: the frame rate into the overlay while it is on and the window is shown */
+static void fps_policy(long long now)
+{
+    pthread_mutex_lock(&g_box.lock);
+    const unsigned long shown = g_fps_shown;
+    pthread_mutex_unlock(&g_box.lock);
+    const long long dt = g_fps.at ? now - g_fps.at : 0;
+    const int value = dt > 0 ? (int)((shown - g_fps.last) * 1000 / dt) : -1;
+    g_fps.last = shown;
+    g_fps.at = now;
+    const int want = g_fps.on && g_win.shown == 1 && value >= 0;
+    if (!want) {
+        if (g_sub.fps_in) {
+            sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
+            g_sub.fps_in = 0;
+            g_fps.value = -1;
+        }
+        return;
+    }
+    if (g_sub.fps_in && value == g_fps.value)
+        return;
+    fps_draw(value);
+    sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    g_sub.fps_in = 1;
+    g_fps.value = value;
+}
+
+/* the first word of a small file: "left" / "right" -> 0 / 1; -1 neither or no file */
+static int side_of(const char* path)
+{
+    char b[16] = "";
+    const int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, b, sizeof(b) - 1);
+        b[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    return !strncmp(b, "right", 5) ? 1 : !strncmp(b, "left", 4) ? 0 : -1;
+}
+
+/* once a second (settings_poll): the overlays' layout (g_lay) from the driving side, the phone (CarPlay / Android Auto)
+ * and "Alternative overlay position"; on a change, what is in the picture moves at once */
+static void layout_poll(void)
+{
+    static int carplay = 1;   /* the last phone known: until one is, CarPlay's width (the wider) */
+    char text[200] = "";
+    const int fd = open(STATE_FILE, O_RDONLY);
+    if (fd >= 0) {
+        const ssize_t n = read(fd, text, sizeof(text) - 1);
+        text[n > 0 ? n : 0] = 0;
+        close(fd);
+    }
+    if (strstr(text, "kind=carplay"))
+        carplay = 1;
+    else if (strstr(text, "kind=android"))
+        carplay = 0;
+    const int side = side_of("/fs/ram3/nbt-aa-drive-side");
+    const int right = side == 1;
+    const long wanted = carplay ? read_number(RT_DIR "/decoder.cpbar", CP_NAVBAR_W)
+                                : read_number(RT_DIR "/decoder.aabar", AA_NAVBAR_W);
+    const int bar = wanted < 0 ? 0 : wanted > g_sub.fw / 2 ? g_sub.fw / 2 : (int)wanted;
+    const int alt = access(RT_DIR "/decoder.altoverlay", F_OK) == 0;
+    if (right == g_lay.right && bar == g_lay.bar && alt == g_lay.alt)
+        return;
+    /* out of the picture at the old places, back in at the new ones */
+    const int vol_in = g_sub.vol_in && !g_vol.fade, fps_in = g_sub.fps_in;
+    if (g_sub.vol_in) {
+        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+        g_sub.vol_in = 0;
+        g_vol.fade = 0;
+    }
+    if (fps_in)
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
+    box_take();
+    g_lay.right = right;
+    g_lay.bar = bar;
+    g_lay.alt = alt;
+    panel_geometry();
+    g_sub.dirty = 1;   /* the box back at its new place (panel_policy) */
+    if (vol_in) {
+        sub_put(vol_x(), vol_y(), VOL_W, VOL_H, g_vol_px);
+        g_sub.vol_in = 1;
+    }
+    if (fps_in)
+        sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
+    say("overlays: %s's navigation bar on the %s, %d px; %s position (box at %d,%d, volume at %d,%d, frame rate at "
+        "%d,%d)", carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
+        alt ? "alternative" : "default", g_sub.x, g_sub.y, vol_x(), vol_y(), fps_x(), fps_y());
+}
+
+/* once a second: the settings iDrive's menu changes while we run (aa_entry_plugin): the box's size, the volume popup,
+ * the frame rate overlay, the overlays' places; a few access() / small reads, nothing else */
+static void settings_poll(long long now)
+{
+    layout_poll();
+    char size[16] = "";
+    panel_read(RT_DIR "/decoder.panelsize", size, sizeof(size));
+    if (strcmp(size, g_panel_size) != 0) {
+        box_take();
+        panel_geometry();
+        g_panel.text_at = 0;
+        say("panel: size now %s", g_panel.paged ? "small" : "full");
+    }
+    const int vol_off = access(RT_DIR "/decoder.novolume", F_OK) == 0;
+    if (vol_off != g_vol.off) {
+        g_vol.off = vol_off;
+        say("volume popup %s", vol_off ? "off" : "on");
+        if (vol_off && g_sub.vol_in) {
+            sub_put(vol_x(), vol_y(), VOL_W, VOL_H, 0);
+            g_sub.vol_in = 0;
+            g_vol.fade = 0;
+        }
+        if (!vol_off) {
+            g_vol.seq = -1;   /* the next line is only the starting point again */
+            vol_base(0, 1);
+        }
+    }
+    const int fps_on = access(RT_DIR "/decoder.showfps", F_OK) == 0;
+    if (fps_on != g_fps.on) {
+        g_fps.on = fps_on;
+        say("frame rate overlay %s", fps_on ? "on" : "off");
+    }
+    if (g_fps.on || g_sub.fps_in)
+        fps_policy(now);
+    else
+        g_fps.at = 0;
+}
+
+/* every window policy round (main thread). The box: drawn every second (the short-term average speed integrates
+ * there); put into the picture only while Android Auto's window is shown, it hides and shows with that window by
+ * itself (it is part of the window's picture); /fs/ram3/nbt-aa-panel-off ("Show info overlay") hides it. The volume popup:
+ * vol_policy. One upload for both. */
+static void panel_policy(void)
+{
+    if (!g_panel.ok)
+        return;
+    if (g_sub_failed) {   /* the picture first: nothing more in it for the rest of this program */
+        say("panel: VideoRenderFrame failed with the subpicture in the picture, box and volume off");
+        g_sub.box_in = g_sub.vol_in = g_sub.fps_in = 0;
+        g_sub.upload = 1;
+        sub_commit();
+        g_panel.ok = 0;
+        return;
+    }
+    const long long now = now_ms();
+    const int want = access(PANEL_OFF_FILE, F_OK) != 0;
+    if (g_panel.pages == 2) {   /* another page (page 2 file): drawn and uploaded at once */
+        const int page = access(PANEL_PAGE2_FILE, F_OK) == 0 ? 2 : 1;
+        if (page != g_panel.page) {
+            g_panel.page = page;
+            g_panel.text_at = 0;
+            say("panel: page %d", page);
+        }
+    }
+    if (now >= g_panel.text_at) {
+        g_panel.text_at = now + 1000;
+        settings_poll(now);
+        panel_compose();
+        g_sub.dirty = 1;
+    }
+    if (!want)
+        box_take();
+    else if (g_win.shown == 1 && g_panel.have && g_sub.dirty) {
+        g_sub.dirty = 0;
+        box_put();
+    }
+    vol_policy(now);
+    sub_commit();
+}
 
 /* ---- display thread ---- */
 
@@ -500,9 +1833,7 @@ static void* display_thread(void* arg)
             pthread_mutex_unlock(&g_box.lock);
             return 0;
         }
-        if (repeat)
-            ++g_stat.repeated;
-        else {
+        if (!repeat) {
             const int take = g_box.newest;
             g_box.newest = g_box.showing;
             g_box.showing = take;
@@ -514,7 +1845,7 @@ static void* display_thread(void* arg)
         const int show = g_box.showing;
         pthread_mutex_unlock(&g_box.lock);
         if (g_win.shown == 1)
-            car_present(&g_box.pic[show]);
+            car_present(&g_box.pic[show], repeat);
     }
 }
 
@@ -575,11 +1906,28 @@ static int session_running(long long now)
     return g_win.running;
 }
 
+/* "Debug interaction" in iDrive's Advanced settings (user 2026-11-28): decoder.debuginteraction in the package keeps
+ * the picture hidden (the session, sound and input go on), so what iDrive does on our pages can be seen. Looked at
+ * once a second. */
+static int debug_interaction(long long now)
+{
+    static long long at;
+    static int on;
+    if (now >= at) {
+        at = now + 1000;
+        const int v = access(RT_DIR "/decoder.debuginteraction", F_OK) == 0;
+        if (v != on)
+            say("debug interaction %s: picture %s", v ? "on" : "off", v ? "kept hidden" : "as usual");
+        on = v;
+    }
+    return on;
+}
+
 static void window_policy(void)
 {
     const long long now = now_ms();
     /* a picture of this session first: the stream still holds the previous session's last one */
-    int show = g_win.last_picture && access(HIDDEN_FILE, F_OK) != 0 && session_running(now);
+    int show = g_win.last_picture && access(HIDDEN_FILE, F_OK) != 0 && session_running(now) && !debug_interaction(now);
     if (show && g_opt.stale_ms && now - g_win.last_picture >= g_opt.stale_ms) {
         if (!g_win.stale_said)
             say("window: no picture for %ld ms, hidden", g_opt.stale_ms);
@@ -594,13 +1942,16 @@ static void window_policy(void)
         if (g_win.shown == 1 && now < g_win.hide_from)
             show = 1;   /* not yet */
     }
-    if (!g_car.ready || (show == g_win.shown && now < g_win.refresh_at))
+    if (!g_car.ready || (show == g_win.shown && now < g_win.refresh_at)) {
+        panel_policy();
         return;
+    }
     if (show != g_win.shown)
         say("window: %s", show ? "shown" : "hidden");
     window_set(show);
     g_win.shown = show;
     g_win.refresh_at = now + 2000;
+    panel_policy();
 }
 
 /* ---- decoding ---- */
@@ -614,12 +1965,14 @@ static void stats_maybe(void)
         return;
     pthread_mutex_lock(&g_box.lock);
     const double secs = (now - g_stat.since) / 1000.0;
-    if (g_stat.decoded || g_stat.errors)
-        say("stats %.1f s: %lu decoded (%.1f/s), %lu shown (%lu repeats), %lu replaced, %lu while hidden, %lu errors; "
-            "decode %.1f ms (max %.1f), upload %.1f ms (max %.1f)", secs, g_stat.decoded, g_stat.decoded / secs,
-            g_stat.shown, g_stat.repeated, g_stat.replaced, g_stat.hidden, g_stat.errors,
-            g_stat.decoded ? g_stat.decode_us / 1000.0 / g_stat.decoded : 0.0, g_stat.decode_max / 1000.0,
-            g_stat.shown ? g_stat.upload_us / 1000.0 / g_stat.shown : 0.0, g_stat.upload_max / 1000.0);
+    const unsigned long presents = g_stat.shown + g_stat.repeated + g_stat.present_errors;
+    if (g_stat.received || g_stat.errors)
+        say("stats %.1f s: received %lu (%.1f/s), decoded %lu (%.1f/s), shown %lu (%.1f/s) + %lu repeats, %lu replaced, "
+            "%lu while hidden, %lu decode / %lu show errors; decode %.1f ms per call (max %.1f), show %.1f ms (max %.1f)",
+            secs, g_stat.received, g_stat.received / secs, g_stat.decoded, g_stat.decoded / secs, g_stat.shown,
+            g_stat.shown / secs, g_stat.repeated, g_stat.replaced, g_stat.hidden, g_stat.errors, g_stat.present_errors,
+            g_stat.received ? g_stat.decode_us / 1000.0 / g_stat.received : 0.0, g_stat.decode_max / 1000.0,
+            presents ? g_stat.upload_us / 1000.0 / presents : 0.0, g_stat.upload_max / 1000.0);
     if (g_hw.active)
         say("hw: %lu pictures decoded by the car, %lu errors so far", g_hw.pictures, g_hw.errors);
     const unsigned long total = g_stat.total;
@@ -848,6 +2201,7 @@ static void decode(uint8_t* data, size_t size)
     pkt.data = data;
     pkt.size = (int)size;
     int got = 0;
+    ++g_stat.received;
     const long long t0 = now_us();
     const int r = avcodec_decode_video2(g_dec, g_frame, &got, &pkt);
     const long long dt = now_us() - t0;
@@ -1034,57 +2388,10 @@ static int read_session(int fd)
     return -1;
 }
 
-/* --dummy: the placeholder stream, until the main process ends */
-static int run_dummy(void)
-{
-    g_stream_id = DUMMY_STREAM_ID;
-    g_car.window = (unsigned long)(LAYER_VIDEO + DUMMY_STREAM_ID);
-    if (car_stream_with(320, 240, 0, 2, 0, 0, 240) != 0)
-        return 2;
-    if (g_car.wal)
-        g_car.visible(g_car.wal, g_car.window, 0);
-    say("dummy: placeholder stream on window %lu, hidden", g_car.window);
-    const pid_t parent = getppid();
-    while (!g_quit && getppid() == parent)
-        usleep(500000);
-    car_release(1);
-    return 0;
-}
-
-/* main process: start the placeholder process and give it time to create its stream before ours exists */
-static void dummy_start(void)
-{
-    char* const args[] = {(char*)g_opt.self, (char*)"--dummy", 0};
-    pid_t pid;
-#ifdef __QNXNTO__
-    const int fds[3] = {0, 1, 2};
-    struct inheritance inh;
-    memset(&inh, 0, sizeof(inh));
-    inh.flags = SPAWN_NOZOMBIE | SPAWN_SETSIGMASK;
-    sigemptyset(&inh.sigmask);
-    pid = spawn(g_opt.self, 3, fds, &inh, args, environ);
-    const int r = pid == -1 ? errno : 0;
-#else
-    const int r = posix_spawn(&pid, g_opt.self, 0, 0, args, environ);
-#endif
-    if (r != 0) {
-        say("dummy: %s --dummy could not start: %s", g_opt.self, strerror(r));
-        return;
-    }
-    say("dummy: process %d started, 2 s for its stream", (int)pid);
-    /* ponytail: a fixed 2 s instead of a sign from the placeholder process that its stream exists; that was
-     * enough on the test car, a pipe back from the placeholder process would make it exact */
-    usleep(2000000);
-}
-
 static int run(void)
 {
     if (!g_opt.bench && car_open() != 0)
         return 2;
-    if (g_opt.dummy)
-        return run_dummy();
-    if (!g_opt.bench && access(RT_DIR "/dummy.off", F_OK) != 0)
-        dummy_start();
 
     for (;;) {
         if (g_opt.ready) {
@@ -1101,6 +2408,25 @@ static int run(void)
             if (!g_quit)
                 say("input: %s: %s", g_opt.input, strerror(errno));
             break;
+        }
+        /* the trip computer box at the start of a session (user 2026-11-23): shown only with "Show info overlay" in
+         * iDrive's Settings (panel-at-start in the package, default off); ticking it also shows / hides it at once */
+        if (!g_opt.bench) {
+            /* the paged box starts on its first page, on its second with decoder.panelpage2 (the cluster's overlay menu
+             * keeps "Vehicle" so, nbt_knob 2026-12-03) */
+            if (access(RT_DIR "/decoder.panelpage2", F_OK) == 0) {
+                const int p2 = open(PANEL_PAGE2_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (p2 >= 0)
+                    close(p2);
+            } else
+                unlink(PANEL_PAGE2_FILE);
+            if (access(RT_DIR "/panel-at-start", F_OK) == 0)
+                unlink(PANEL_OFF_FILE);
+            else {
+                const int off = open(PANEL_OFF_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (off >= 0)
+                    close(off);
+            }
         }
         const long long t0 = now_ms();
         const int end = read_session(fd);
@@ -1161,8 +2487,6 @@ int main(int argc, char** argv)
             g_opt.hw = 1;
         } else if (!strcmp(a, "--hw-scale")) {
             g_opt.hwscale = 1;
-        } else if (!strcmp(a, "--dummy")) {
-            g_opt.dummy = 1;
         } else if (!strcmp(a, "--rows") && value) {
             g_opt.rows = atoi(argv[++i]);
             if (g_opt.rows < 2)
@@ -1174,8 +2498,7 @@ int main(int argc, char** argv)
         } else
             return usage();
     }
-    g_opt.self = argv[0];
-    if (!g_opt.input && !g_opt.dummy)
+    if (!g_opt.input)
         return usage();
     g_opt.stale_ms = read_number("decoder.stale", 5000);
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
@@ -1185,13 +2508,10 @@ int main(int argc, char** argv)
     char timeout[16];
     snprintf(timeout, sizeof(timeout), "%ld", read_number(RT_DIR "/decoder.timeout", 3000));
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
-    if (g_opt.dummy)
-        say("nbt_decoder --dummy: the placeholder stream");
-    else
-        say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
+    say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
-    if (g_opt.bench)   /* decoding only: no video calls, no NvKdLaunch */
+    if (g_opt.bench)
         _exit(run());
     /* the video calls need libKD's thread setup: run inside NvKdLaunch */
     void* kd = dlopen("libKD.so", RTLD_NOW | RTLD_GLOBAL);

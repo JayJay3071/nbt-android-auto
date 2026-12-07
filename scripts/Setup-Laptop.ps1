@@ -2,7 +2,7 @@
 param([switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$known = Join-Path $root '.local/known_hosts'
+$known = Join-Path $root 'local/known_hosts'
 $expected = 'SHA256:LrZmBXlAHJWOqKwQmPCQTLIVaEY3wbUAEjnMEDUsOew'
 foreach ($program in @('ssh.exe','scp.exe','ssh-keygen.exe')) {
     Get-Command $program -ErrorAction Stop | Out-Null
@@ -27,7 +27,7 @@ if (!(Test-Path -LiteralPath $key)) {
     if ($process.ExitCode -ne 0) { throw 'SSH key generation failed.' }
 }
 if (!(Test-Path -LiteralPath ($key + '.pub'))) { throw 'Public key missing; existing private key was not overwritten.' }
-$configPath = Join-Path $root '.local/ssh_config'
+$configPath = Join-Path $root 'local/ssh_config'
 if (Test-Path -LiteralPath $configPath) {
     throw 'SSH config already exists. It was not overwritten. Use Connect-QnxBootstrap.ps1 if appropriate.'
 }
@@ -53,7 +53,7 @@ Host qnx-build
 [IO.File]::WriteAllText($configPath, $config, [Text.UTF8Encoding]::new($false))
 Write-Output 'Laptop key and VM SSH config prepared. Enter the nbtbuild password in the local prompt.'
 & (Join-Path $PSScriptRoot 'Connect-QnxBootstrap.ps1')
-$statusPath = Join-Path $root '.local/bootstrap-status.json'
+$statusPath = Join-Path $root 'local/bootstrap-status.json'
 if (!(Test-Path $statusPath) -or (Get-Content $statusPath -Raw | ConvertFrom-Json).state -ne 'ready') {
     throw 'SSH setup is incomplete. See the local bootstrap result and retry once the VM is ready.'
 }

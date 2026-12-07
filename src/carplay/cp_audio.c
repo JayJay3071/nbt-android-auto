@@ -3,30 +3,32 @@
  * Copyright (C) 2026 Valentin Radu
  *
  * Streams (SETUP): 100 main (audioType media, default, alert, telephony, speechRecognition), 101 alternate (navigation
- * prompts). Each is RTP over UDP: a 12-byte header, the payload sealed with ChaCha20-Poly1305 (AAD = header bytes
- * 4..11, nonce = 4 zero bytes + the packet's last 8 bytes), big-endian LPCM. Here: decrypted, converted to 48 kHz
- * stereo and queued as "media" (100 / media) or "prompt" (everything else).
+ * prompts), 102 main buffered (media, wireless). Each is RTP over UDP: a 12-byte header, the payload sealed with
+ * ChaCha20-Poly1305 (AAD = header bytes 4..11, nonce = 4 zero bytes + the packet's last 8 bytes): big-endian LPCM
+ * (wired), or over Wi-Fi one AAC-LC access unit (102) / one Opus packet (100, 101), decoded with cp_codec.c. Here:
+ * decrypted, decoded, converted to 48 kHz stereo and queued as "media" (100 / 102 media) or "prompt" (the rest).
  * Outputs, as Android Auto's (aa_media_out): media and, while the car's source is ours (f6), the prompts on the main
  * output (input_stereo_1, music ducked under them); while another source plays, the prompts go to the prompt output
  * (input_stereo_3) over connection b8, which nbt_knob builds while /fs/ram3/nbt-aa-prompt exists and reports with
  * /fs/ram3/nbt-aa-prompt-ready. --audio-dump DIR: each stream also as a WAV file as it came (before conversion).
+ * The telephony stream also goes, 48 kHz mono, to shared memory for the car's own call audio (cp_callshm.h).
  */
-#include <dirent.h>
 #include <dlfcn.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <sys/stat.h>
-#include <time.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include "cp.h"
 #include "cp_a2i.h"
 #include "cp_bplist.h"
+#include "cp_callplan.h"
+#include "cp_callshm.h"
 #include "cp_crypto.h"
+#include "cp_tel.h"
 
 #define RATE 48000
 #define SOURCE_FILE "/fs/ram3/nbt-aa-source"
@@ -116,7 +118,8 @@ static int q_take(struct queue* q, int* l, int* r)
 /* ---- streams ---- */
 
 struct stream {
-    int on, type, queue, rate, channels;
+    int on, type, queue, rate, channels, codec, call;
+    struct decoder* dec;
     char audio_type[32];
     unsigned long long format, connection;
     unsigned char key[32];
@@ -127,79 +130,127 @@ struct stream {
     /* resampling */
     int prev_l, prev_r;
     unsigned pos;
+    /* timestamps: the jumps mark a new track (and are logged) */
+    unsigned last_ts, last_seq;
+    int last_delta, have_last, jumps_logged, control_logged;
     /* feedback */
     int started;
     unsigned first_sample;
     long long origin_ms;
-    unsigned long long packets, bad, lost;   /* lost: gaps in the RTP sequence numbers (heard as short drop-outs) */
-    unsigned seq;
+    unsigned long long packets, bad;
     FILE* wav;
-    unsigned wav_bytes, wav_limit;   /* limit 0: none (--audio-dump) */
+    unsigned wav_bytes;
 };
 
 static struct stream g_s[3];   /* types 100, 101, 102 */
+/* A call over CarPlay (a telephony stream open; car 2026-12-01: music started from CarPlay sometimes went on at low
+ * volume under a call made from CarPlay: the iPhone kept sending it, and prompts, the call among them, only duck music to
+ * a quarter). The iPhone pauses and resumes its music for its own calls itself (user 2026-12-01: left to it); while the
+ * call stream is open any music that still comes is not heard (taken from its queue, so none piles up). */
+static volatile int g_calls;
+volatile int audio_playing;
+static int g_call_on;                     /* the iPhone has a call (iAP2 call state, cp_iap2.c) */
+static int g_call_played;                 /* ... and its music played when it began */
+static volatile unsigned g_call_gen;      /* +1 at each call's start */
 
-int audio_rate(unsigned long long format, int* channels)
+/* After a pause key the queued music would play on (0.2-0.4 s, plus the car's output), and the iPhone still sends a
+ * little after it paused (car 2026-11-24: a short burst after the pause). So: the queue is dropped and arriving media
+ * ignored until the iPhone plays again (NowPlaying after it reported the pause, or a play key); if it does not report
+ * the pause within 1.5 s (the key did not pause), media is taken again (the iPhone also sends FLUSH on a pause).
+ * After next / previous: no request comes and nothing in the stream marks the new track (car 2026-11-24: timestamps
+ * and sequence numbers run on, no marker bit, nothing on the control port); NowPlaying reports it after 0.6 s while the
+ * old one still arrives, and 2.5 s cut the new one's start. Stream 102 is buffered audio sent ahead by its
+ * audioLatencyMs (1000): the quiet lasts that long, or the milliseconds in /fs/ram3/nbt-cp-skip-ms (100-3000, read at
+ * each key: for tuning). A timestamp jump, if one comes, ends it earlier. Ignored packets are counted in the log;
+ * timestamp jumps, marker bits and control port packets are logged too. All of this only wireless (--wireless):
+ * over the cable the media is LPCM sent as it plays, and pause / next / previous behave as before. */
+#define SKIP_FILE "/fs/ram3/nbt-cp-skip-ms"
+enum { QUIET_PAUSE = 1, QUIET_SKIP };
+static struct {
+    int on, saw_paused;
+    long long since;
+    unsigned ignored, skip_ms;
+} g_quiet;
+
+static void quiet_end(const char* why)   /* with g_m held */
 {
-    static const int rates[5] = {8000, 16000, 24000, 32000, 44100};
-    int bit;
-    for (bit = 2; bit < 16; ++bit)
-        if (format >> bit & 1)
-            break;
-    if (bit <= 11) {
-        *channels = bit % 2 ? 2 : 1;
-        return rates[(bit - 2) / 2];
-    }
-    if (bit == 14 || bit == 15) {
-        *channels = bit == 15 ? 2 : 1;
-        return 48000;
-    }
-    *channels = 0;
-    return 0;   /* AAC, Opus, ...: not taken */
+    say("audio: %s, media taken (%u packets ignored in %lld ms)", why, g_quiet.ignored, ms_now() - g_quiet.since);
+    g_quiet.on = 0;
 }
 
-static void wav_header(FILE* f, int rate, int channels, unsigned bytes);
-static long long g_call_stamp;   /* names the files of the running call; 0: no call */
-
-FILE* audio_call_dump(const char* kind, int rate, int channels)
+static void quiet_start(int kind, const char* why)
 {
-    char path[300];
-    struct dirent* e;
-    DIR* d;
-    FILE* f;
-    int files = 0;
-    if (!g_opt.call_dump || !g_call_stamp)
-        return 0;
-    mkdir(g_opt.call_dump, 0700);
-    d = opendir(g_opt.call_dump);
-    while (d && (e = readdir(d)) != 0)
-        files += strstr(e->d_name, ".wav") != 0;
-    if (d)
-        closedir(d);
-    if (files >= 8) {
-        say("call dump: %s already holds %d files, nothing more is written", g_opt.call_dump, files);
-        return 0;
-    }
-    snprintf(path, sizeof(path), "%s/call-%lld-%s.wav", g_opt.call_dump, g_call_stamp, kind);
-    f = fopen(path, "wb");
-    if (f)
-        wav_header(f, rate, channels, 0);
-    say("call dump: %s%s", path, f ? "" : " could not be opened");
-    return f;
+    unsigned n;
+    pthread_mutex_lock(&g_m);
+    n = g_q[Q_MEDIA].count;
+    g_q[Q_MEDIA].rd = g_q[Q_MEDIA].count = 0;
+    g_q[Q_MEDIA].waiting = 1;
+    g_quiet.on = kind;
+    g_quiet.saw_paused = !audio_playing;
+    g_quiet.since = ms_now();
+    g_quiet.ignored = 0;
+    pthread_mutex_unlock(&g_m);
+    say("audio: %s key: %u queued media frames dropped", why, n);
 }
 
-void audio_dump_write(FILE* f, const void* data, unsigned n, unsigned* written, unsigned limit)
+/* wireless only: over the cable the media is LPCM on stream 100, sent as it plays, and the keys were fine as they were */
+void audio_media_pause(void)
 {
-    if (limit && *written + n > limit)
+    if (!g_opt.wireless)
         return;
-    fwrite(data, 1, n, f);
-    *written += n;
+    quiet_start(QUIET_PAUSE, "pause");
 }
 
-void audio_dump_close(FILE* f, int rate, int channels, unsigned bytes)
+void audio_media_skip(void)
 {
-    wav_header(f, rate, channels, bytes);
-    fclose(f);
+    char b[16];
+    if (!g_opt.wireless)
+        return;
+    const int n = file_read(SKIP_FILE, b, sizeof(b) - 1);
+    int ms = 0;
+    if (n > 0) {
+        b[n] = 0;
+        ms = atoi(b);
+    }
+    g_quiet.skip_ms = ms >= 100 && ms <= 3000 ? (unsigned)ms : 1000;
+    quiet_start(QUIET_SKIP, "next / previous");
+}
+
+void audio_media_resume(void)
+{
+    pthread_mutex_lock(&g_m);
+    if (g_quiet.on)
+        quiet_end("play key");
+    pthread_mutex_unlock(&g_m);
+}
+
+void audio_track_changed(void)
+{
+    if (g_quiet.on == QUIET_SKIP)
+        say("audio: new track reported (%lld ms after the key)", ms_now() - g_quiet.since);
+}
+
+void audio_set_playing(int playing)
+{
+    pthread_mutex_lock(&g_m);
+    audio_playing = playing;
+    if (g_quiet.on == QUIET_PAUSE && !playing)
+        g_quiet.saw_paused = 1;
+    else if (g_quiet.on == QUIET_PAUSE && playing && g_quiet.saw_paused)
+        quiet_end("playing again");
+    pthread_mutex_unlock(&g_m);
+}
+
+/* with g_m held: whether arriving media is ignored now */
+static int media_quiet(void)
+{
+    if (g_quiet.on == QUIET_PAUSE && !g_quiet.saw_paused && ms_now() - g_quiet.since > 1500)
+        quiet_end("no pause reported");
+    else if (g_quiet.on == QUIET_SKIP && ms_now() - g_quiet.since >= (long long)g_quiet.skip_ms)
+        quiet_end("the iPhone's audio lead passed");
+    if (g_quiet.on)
+        ++g_quiet.ignored;
+    return g_quiet.on;
 }
 
 static void wav_header(FILE* f, int rate, int channels, unsigned bytes)
@@ -222,6 +273,43 @@ static void wav_header(FILE* f, int rate, int channels, unsigned bytes)
     fseek(f, 0, SEEK_END);
 }
 
+/* The call's sound for natp (cp_callshm.h): opened at the start, kept while nbt_carplay runs. */
+static struct callshm* g_cs;
+
+static void callshm_open(void)
+{
+    int fd;
+    if (g_cs)
+        return;
+    fd = shm_open(CALLSHM_NAME, O_RDWR | O_CREAT, 0666);
+    if (fd < 0) {
+        say("audio: shared memory %s not opened", CALLSHM_NAME);
+        return;
+    }
+    if (ftruncate(fd, sizeof(struct callshm)) == 0) {
+        void* m = mmap(0, sizeof(struct callshm), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            g_cs = (struct callshm*)m;
+            g_cs->active = 0;
+            g_cs->rate = CALLSHM_RATE;
+            g_cs->frames = CALLSHM_FRAMES;
+            g_cs->version = 1;
+            g_cs->magic = CALLSHM_MAGIC;
+        }
+    }
+    close(fd);
+    if (!g_cs)
+        say("audio: shared memory %s not mapped", CALLSHM_NAME);
+}
+
+static void callshm_put(int v)
+{
+    const uint32_t w = g_cs->wpos;
+    g_cs->ring[w & (CALLSHM_FRAMES - 1)] = (int16_t)v;
+    __asm__ __volatile__("" ::: "memory");   /* the sample before the position (x86 keeps the store order) */
+    g_cs->wpos = w + 1;
+}
+
 /* one frame at the stream's rate in: 48 kHz frames out (linear interpolation) */
 static void resample(struct stream* s, struct queue* q, int l, int r)
 {
@@ -229,6 +317,8 @@ static void resample(struct stream* s, struct queue* q, int l, int r)
         const int ol = s->prev_l + (int)((long long)(l - s->prev_l) * s->pos / RATE);
         const int orr = s->prev_r + (int)((long long)(r - s->prev_r) * s->pos / RATE);
         q_push(q, ol, orr);
+        if (s->call && g_cs)
+            callshm_put((ol + orr) / 2);
         s->pos += (unsigned)s->rate;
     }
     s->pos -= RATE;
@@ -240,6 +330,8 @@ static void* stream_thread(void* arg)
 {
     struct stream* s = (struct stream*)arg;
     unsigned char p[4096], pcm[4096], nonce[12];
+    static short decoded[3][5760 * 2];   /* per stream type: up to 120 ms at 48 kHz, stereo */
+    short* dec = decoded[s->type - 100];
     struct net_addr from;
     long long last_log = ms_now();
     while (!s->closing && !g_stop) {
@@ -260,35 +352,86 @@ static void* stream_thread(void* arg)
             continue;
         }
         m -= 16;
-        if (s->packets && get16(p + 2) != ((s->seq + 1) & 0xffff))
-            s->lost += (get16(p + 2) - s->seq - 1) & 0xffff;
-        s->seq = get16(p + 2);
         ++s->packets;
+        if (g_opt.wireless) {   /* timestamp jumps, the marker bit, the control port */
+            const unsigned ts = get32(p + 4), seq = get16(p + 2);
+            const int d = (int)(ts - s->last_ts), marker = p[1] & 0x80;
+            const unsigned lost = (seq - s->last_seq) & 0xffff;   /* 1 = the next packet */
+            unsigned char c[256];
+            int cn;
+            if (s->have_last && lost > 1 && lost < 100 && d == s->last_delta * (int)lost) {
+                if (s->jumps_logged++ < 200)
+                    say("audio %d: %u packet(s) lost", s->type, lost - 1);
+            } else if (s->have_last && ((s->last_delta && d != s->last_delta) || marker)) {
+                if (s->jumps_logged++ < 200)
+                    say("audio %d: timestamp %u -> %u (%+d, usual %+d), sequence %u -> %u%s", s->type, s->last_ts, ts, d,
+                        s->last_delta, s->last_seq, seq, marker ? ", marker" : "");
+                if (s->queue == Q_MEDIA && d != s->last_delta) {
+                    pthread_mutex_lock(&g_m);
+                    if (g_quiet.on == QUIET_SKIP)
+                        quiet_end("timestamp jump (the new track)");
+                    pthread_mutex_unlock(&g_m);
+                }
+            } else if (s->have_last && !s->last_delta)
+                s->last_delta = d;
+            s->last_ts = ts;
+            s->last_seq = seq;
+            s->have_last = 1;
+            if ((cn = net_recvfrom(s->control, c, sizeof(c), 1, &from)) > 0 && s->control_logged++ < 30)
+                say("audio %d: control packet %02x %02x, %d bytes", s->type, c[0], c[1], cn);
+        }
         if (!s->started) {
             s->started = 1;
             s->first_sample = get32(p + 4);
             s->origin_ms = ms_now();
-            say("audio %d (%s): first packet, %u Hz %u channel(s), %u bytes", s->type, s->audio_type, s->rate,
-                s->channels, m);
+            say("audio %d (%s): first packet, %s %u Hz %u channel(s), %u bytes, RTP payload type %u", s->type,
+                s->audio_type, codec_name(s->codec), s->rate, s->channels, m, p[1] & 0x7fu);
         }
-        for (i = 0; i + 1 < m; i += 2) {   /* big-endian samples */
-            const unsigned char t = pcm[i];
-            pcm[i] = pcm[i + 1];
-            pcm[i + 1] = t;
+        if (s->dec) {   /* AAC-LC / Opus: s->rate and s->channels become the decoder's output */
+            const int k = decoder_run(s->dec, pcm, m, dec, 5760);
+            if (k <= 0) {
+                if (k < 0 && !s->bad++)
+                    say("audio %d: %s packet not decoded", s->type, codec_name(s->codec));
+                continue;
+            }
+            s->rate = decoder_rate(s->dec);
+            s->channels = decoder_channels(s->dec);
+            frames = (unsigned)k;
+            m = frames * 2u * (unsigned)s->channels;
+        } else {
+            for (i = 0; i + 1 < m; i += 2) {   /* big-endian samples */
+                const unsigned char t = pcm[i];
+                pcm[i] = pcm[i + 1];
+                pcm[i + 1] = t;
+            }
+            frames = m / (2u * (unsigned)s->channels);
         }
-        if (s->wav)
-            audio_dump_write(s->wav, pcm, m & ~1u, &s->wav_bytes, s->wav_limit);
-        frames = m / (2u * (unsigned)s->channels);
+        if (s->wav) {
+            fwrite(s->dec ? (const void*)dec : (const void*)pcm, 1, m & ~1u, s->wav);
+            s->wav_bytes += m & ~1u;
+        }
+        if (s->type == 100) {   /* the CarPlay-only call mode: the ringtone / the voice to their paths (cp_tel.c) */
+            const int route = tel_route(s->audio_type);
+            const short* in = s->dec ? dec : (const short*)pcm;
+            if (route == CP_ROUTE_RING)
+                tel_ring_pcm(in, frames, (unsigned)s->channels, (unsigned)s->rate);
+            else if (route == CP_ROUTE_CALL)
+                tel_call_pcm(in, frames, (unsigned)s->channels, (unsigned)s->rate);
+            if (route != CP_ROUTE_MIX)
+                frames = 0;   /* on its path, or dropped while the path comes up: never in the media mix */
+        }
         pthread_mutex_lock(&g_m);
+        if (s->queue == Q_MEDIA && media_quiet())
+            frames = 0;   /* sent around and after the pause */
         for (i = 0; i < frames; ++i) {
-            const short* f = (const short*)(pcm + i * 2 * s->channels);
+            const short* f = s->dec ? dec + i * s->channels : (const short*)(pcm + i * 2 * s->channels);
             resample(s, &g_q[s->queue], f[0], s->channels > 1 ? f[1] : f[0]);
         }
         g_q[s->queue].last_in = ms_now();
         pthread_mutex_unlock(&g_m);
         if (ms_now() - last_log > 30000) {
             last_log = ms_now();
-            say("audio %d: %llu packets, %llu not authentic, %llu lost", s->type, s->packets, s->bad, s->lost);
+            say("audio %d: %llu packets, %llu not authentic", s->type, s->packets, s->bad);
         }
     }
     return 0;
@@ -307,44 +450,119 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
     snprintf(s->audio_type, sizeof(s->audio_type), "%s", audio_type);
     s->format = format;
     s->connection = connection;
-    s->rate = audio_rate(format, &s->channels);
-    if (!s->rate) {
-        say("audio %d (%s): format 0x%llx not taken (not LPCM)", type, audio_type, format);
+    if (audio_format(format, &s->codec, &s->rate, &s->channels)) {
+        say("audio %d (%s): format 0x%llx not taken", type, audio_type, format);
         return -1;
     }
-    s->queue = type == 100 && !strcmp(audio_type, "media") ? Q_MEDIA : Q_PROMPT;
-    if (type == 100)
-        echo_call(!strcmp(audio_type, "telephony"));
+    if (s->codec != CODEC_LPCM && !(s->dec = decoder_open(s->codec, s->rate, s->channels))) {
+        say("audio %d (%s): no %s decoder for %d Hz %d channel(s)", type, audio_type, codec_name(s->codec), s->rate,
+            s->channels);
+        return -1;
+    }
+    if (s->dec) {
+        s->rate = decoder_rate(s->dec);
+        s->channels = decoder_channels(s->dec);
+    }
+    s->queue = (type == 100 || type == 102) && !strcmp(audio_type, "media") ? Q_MEDIA : Q_PROMPT;
     memcpy(s->key, key, 32);
     s->data = net_udp(0, &s->data_port);
     s->control = net_udp(0, &s->control_port);
     if (s->data < 0 || s->control < 0) {
         net_close(s->data);
         net_close(s->control);
+        decoder_close(s->dec);
+        s->dec = 0;
         return -1;
     }
-    if (g_opt.audio_dump) {
+    /* the call's stream as it came, while /fs/ram3/nbt-cp-dump-call exists (a WAV in /fs/ram3: to tell the iPhone's
+     * sound from ours) */
+    if (g_opt.audio_dump || (!strcmp(audio_type, "telephony") && access("/fs/ram3/nbt-cp-dump-call", F_OK) == 0)) {
         char path[300];
-        snprintf(path, sizeof(path), "%s/carplay-%d-%s-%lld.wav", g_opt.audio_dump, type, audio_type, ms_now());
+        snprintf(path, sizeof(path), "%s/carplay-%d-%s-%lld.wav", g_opt.audio_dump ? g_opt.audio_dump : "/fs/ram3", type,
+                 audio_type, ms_now());
         s->wav = fopen(path, "wb");
         if (s->wav)
             wav_header(s->wav, s->rate, s->channels, 0);
-    } else if (type == 100) {
-        g_call_stamp = !strcmp(audio_type, "telephony") ? (long long)time(0) : 0;
-        s->wav = audio_call_dump("far", s->rate, s->channels);
-        s->wav_limit = (unsigned)(s->rate * s->channels * 2 * 60);
     }
     if (pthread_create(&s->thread, 0, stream_thread, s)) {
         net_close(s->data);
         net_close(s->control);
+        decoder_close(s->dec);
+        s->dec = 0;
         return -1;
     }
     s->on = 1;
+    tel_stream(audio_type, 1);
+    if (!strcmp(audio_type, "telephony")) {
+        s->call = 1;
+        if (g_cs) {
+            /* the shim starts 40 ms behind the newest sample: silence there, not the end of the last call (user
+             * 2026-12-01: heard very shortly when the next call began) */
+            memset(g_cs->ring, 0, sizeof(g_cs->ring));
+            g_cs->active = 1;
+        }
+        ++g_calls;
+    }
     *data_port = s->data_port;
     *control_port = s->control_port;
-    say("audio %d (%s): %u Hz, %u channel(s) -> %s, ports %u / %u", type, audio_type, s->rate, s->channels,
-        s->queue == Q_MEDIA ? "media" : "prompts", s->data_port, s->control_port);
+    say("audio %d (%s): %s %u Hz, %u channel(s) -> %s, ports %u / %u", type, audio_type, codec_name(s->codec),
+        s->rate, s->channels, s->queue == Q_MEDIA ? "media" : "prompts", s->data_port, s->control_port);
     return 0;
+}
+
+/* Music after the iPhone's call (user 2026-12-01): iOS pauses it for the call and resumes it itself, but the YouTube app
+ * sometimes stays paused. So if the music played when the call began (the iPhone reports the call before its pause for
+ * it, car 2026-12-01; music paused before the call is left paused), an explicit Play (media HID 1: nothing happens if
+ * it plays already) goes 2 s after the call's end (iOS resumed about 1.5 s after it, car 2026-12-01) unless it plays
+ * again by then.
+ * Car 2026-12-03, five calls: after outgoing ones that Play worked; after incoming ones it was ignored twice (2 s and
+ * 4 s), and once the iPhone resumed the music and paused it again 0.6 s later; the driver's play / pause (the HID's
+ * play and pause together) 20 s later worked. So the tries go on longer, 2, 4, 7, 10 and 15 s after the end, the
+ * first a Play, the later ones the driver's play / pause (sent only while the iPhone reports paused, so it plays),
+ * each only while not playing, and none after a media key of the driver's (audio_key_ms) since the call's end. */
+volatile long long audio_key_ms;
+
+static void* call_play_thread(void* arg)
+{
+    static const unsigned waits[] = {2000, 2000, 3000, 3000, 5000};
+    const unsigned gen = (unsigned)(size_t)arg;
+    const long long end = ms_now();
+    unsigned tries;
+    for (tries = 1; tries <= sizeof(waits) / sizeof(waits[0]); ++tries) {
+        sleep_ms(waits[tries - 1]);
+        if (gen != g_call_gen)
+            return 0;   /* another call began */
+        if (audio_key_ms > end) {
+            say("audio: after the call: a media key of the driver's, no more play from us");
+            return 0;
+        }
+        if (audio_playing) {
+            say("audio: after the call: music plays%s", tries == 1 ? " (the iPhone resumed it)" : "");
+            return 0;
+        }
+        input_media_key(tries == 1 ? 1 : 3);
+        say("audio: after the call: music did not play again, %s sent (%u)", tries == 1 ? "play" : "play / pause",
+            tries);
+    }
+    say("audio: after the call: music still paused, left so");
+    return 0;
+}
+
+void audio_call_state(int on)
+{
+    pthread_t t;
+    if (on && !g_call_on) {
+        g_call_on = 1;
+        ++g_call_gen;
+        g_call_played = audio_playing;
+        say("audio: a call: %s", g_call_played ? "music was playing (played again after it if the iPhone does not)"
+                                                : "no music was playing");
+    } else if (!on && g_call_on) {
+        g_call_on = 0;
+        if (g_call_played && pthread_create(&t, 0, call_play_thread, (void*)(size_t)g_call_gen) == 0)
+            pthread_detach(t);
+        g_call_played = 0;
+    }
 }
 
 void audio_stream_close(int type)
@@ -362,11 +580,14 @@ void audio_stream_close(int type)
             wav_header(s->wav, s->rate, s->channels, s->wav_bytes);
             fclose(s->wav);
         }
+        decoder_close(s->dec);
+        s->dec = 0;
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
-        if (s->type == 100) {
-            echo_call(0);
-            g_call_stamp = 0;
-        }
+        tel_stream(s->audio_type, 0);
+        if (!strcmp(s->audio_type, "telephony") && g_calls > 0)
+            --g_calls;
+        if (!g_calls && g_cs)
+            g_cs->active = 0;
         pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
@@ -475,8 +696,8 @@ static void mix_main(short* o, unsigned frames)
             g_duck -= 1.0 / 2400;
         else if (!p && g_duck < 1.0)
             g_duck += 1.0 / 24000;
-        l = (m ? (int)(ml * g_duck) : 0) + pl;
-        r = (m ? (int)(mr * g_duck) : 0) + pr;
+        l = (m && !g_calls ? (int)(ml * g_duck) : 0) + pl;
+        r = (m && !g_calls ? (int)(mr * g_duck) : 0) + pr;
         clamp(&l);
         clamp(&r);
         o[2 * i] = (short)l;
@@ -542,57 +763,13 @@ static void raise_priority(void)
     pthread_setschedparam(pthread_self(), SCHED_RR, &p);
 }
 
-/* This project's sound path instead of the A2I input (NBT_AA_AUDIO_FIFO, set by native_service): the FIFO that the
- * service's sound program reads (nbt_aa_wms = "iPod over Bluetooth", or nbt_a2i_play), 48 kHz stereo as for Android
- * Auto. Frames go out as they come and nothing while the iPhone is silent; what the reader does not take is dropped,
- * as oneplus_native does. One write stays below PIPE_BUF, so it is taken whole or not at all. */
-static const char* g_fifo_path;
-static int g_fifo = -1;
-
-static void fifo_pump(void)
-{
-    static short b[2 * 960];
-    unsigned n, prompt;
-    /* Who sets the pace (car 2026-11-30: a prompt or Siri over music stuttered about ten times a second): nothing
-     * here runs on a clock. Music and prompt come in packets of their own; writing "the longer of the two" wrote a
-     * piece of music without prompt, then a piece of prompt without music, twice the sound per second, which the
-     * sound program cut back. While the music runs (a packet in the last 250 ms) it alone decides how much is
-     * written and the prompt is laid over that; the prompt waits for 150 ms of reserve first (q_take). Without
-     * music the prompt is passed on as it comes, once its reserve is there. */
-    pthread_mutex_lock(&g_m);
-    n = g_q[Q_MEDIA].count;
-    if (g_q[Q_PROMPT].waiting && g_q[Q_PROMPT].count && ms_now() - g_q[Q_PROMPT].last_in >= 100)
-        g_q[Q_PROMPT].waiting = 0;   /* a sound shorter than the reserve: nothing more is coming */
-    prompt = g_q[Q_PROMPT].waiting && g_q[Q_PROMPT].count < g_q[Q_PROMPT].reserve ? 0 : g_q[Q_PROMPT].count;
-    if (prompt > n && ms_now() - g_q[Q_MEDIA].last_in >= 250)
-        n = prompt;
-    pthread_mutex_unlock(&g_m);
-    if (!n) {
-        sleep_ms(5);
-        return;
-    }
-    if (n > 960)
-        n = 960;
-    mix_main(b, n);
-    echo_out(b, n, ms_now());
-    if (g_fifo < 0)
-        g_fifo = open(g_fifo_path, O_WRONLY | O_NONBLOCK);   /* fails while nobody reads */
-    if (g_fifo >= 0 && write(g_fifo, b, n * 4) < 0 && errno != EAGAIN) {
-        close(g_fifo);
-        g_fifo = -1;
-    }
-}
-
 static void* main_thread(void* arg)
 {
     long long next = ms_now() + 30000;
     (void)arg;
     raise_priority();
     while (!g_audio_stop) {
-        if (g_fifo_path)
-            fifo_pump();
-        else
-            pump(&g_main, mix_main);
+        pump(&g_main, mix_main);
         if (ms_now() >= next) {
             int i;
             next = ms_now() + 30000;
@@ -689,19 +866,9 @@ int audio_start(void)
 {
     if (g_running)
         return 0;
-    g_fifo_path = getenv("NBT_AA_AUDIO_FIFO");
-    if (g_fifo_path) {   /* no reserve: the reader of the FIFO buffers; prompts are mixed in (g_elsewhere stays 0) */
-        q_init(&g_q[Q_MEDIA], "media", RATE * 2, 0);
-        q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE * 15 / 100);
-        say("audio: main output into %s (the service's sound program)", g_fifo_path);
-        g_audio_stop = 0;
-        if (pthread_create(&g_main_thread, 0, main_thread, 0))
-            return -1;
-        g_running = 1;
-        return 0;
-    }
     q_init(&g_q[Q_MEDIA], "media", RATE * 2, RATE / 10);
     q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE / 20);
+    callshm_open();
     if (a2i_load(&g_a2i)) {
         say("audio: no liba2i_client.so: the streams are taken but not played");
         return -1;
@@ -737,8 +904,5 @@ void audio_stop(void)
     if (g_prompt_on)
         pthread_join(g_prompt_thread, 0);
     out_close(&g_main);
-    if (g_fifo >= 0)
-        close(g_fifo);
-    g_fifo = -1;
     g_running = 0;
 }

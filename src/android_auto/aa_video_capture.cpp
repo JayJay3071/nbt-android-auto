@@ -15,9 +15,8 @@
 //   AASession navigation callback --> nav_status() --> /fs/ram3/nbt-aa-native/nav.state
 #include "aa_video_capture.h"
 #include "aa_session.hpp"
+#include "aa_media_out.hpp"
 #include "aa_mic.hpp"
-#include "aa_prompt_out.hpp"
-#include "h264_sps_timing.hpp"
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <sys/stat.h>
@@ -351,30 +350,15 @@ namespace {
 // lag), the phone throttled the video and finally ended the session. Now the session thread only queues the access unit;
 // a writer thread feeds the FIFO. When the queue exceeds its budget the frames are dropped up to the next IDR picture, so
 // the decoder always resumes on a clean picture and the session thread never waits.
-// Flow control (2026-11-12): with the video ack gate on (NBT_AA_VIDEO_GATE, set by native_service) the phone gets the ack
-// for a picture only after the writer has handed it to the decoder (or dropped it), see AASession::setVideoAckGate. The
-// phone then is never more than its ack window (3 pictures) ahead of the player: a player that reads slowly or stops for
-// a moment pauses the phone's video instead of filling this queue, overflowing it and forcing a key frame request.
-struct LiveItem {
-    std::vector<uint8_t> data; // one H.264 access unit (or the codec config)
-    unsigned acks;             // phone pictures it stands for: 1 for a picture, 0 for config / filler
-    LiveItem() : acks(0) {}
-    LiveItem(const uint8_t* p, size_t n, unsigned a) : data(p, p + n), acks(a) {}
-    size_t size() const { return data.size(); }
-};
-
 struct LiveQueue {
     pthread_mutex_t m;
     pthread_cond_t cv;
-    std::deque<LiveItem> items;              // H.264 access units
+    std::deque<std::vector<uint8_t> > items; // H.264 access units
+    std::deque<bool> frame;                  // per item: a video frame (true) or codec config (video flow control)
     size_t bytes;                            // total size of items
     bool stop, dropping;                     // dropping: skipping frames until the next IDR / config
-    bool resync;                             // the decoder needs a fresh key frame: the main loop asks the phone for one
-    bool reader_lost;                        // resync because the decoder was restarted (it has no codec config yet)
     unsigned dropped, drops;                 // dropped frames, number of drop runs
-    unsigned reader_losses;                  // how often the decoder side of the FIFO went away (decoder restart)
-    std::vector<uint8_t> config;             // last codec config (SPS/PPS): a restarted decoder needs it before the IDR
-    LiveQueue() : bytes(0), stop(false), dropping(false), resync(false), reader_lost(false), dropped(0), drops(0), reader_losses(0)
+    LiveQueue() : bytes(0), stop(false), dropping(false), dropped(0), drops(0)
     {
         pthread_mutex_init(&m, 0);
         pthread_cond_init(&cv, 0);
@@ -385,12 +369,7 @@ struct LiveQueue {
         pthread_mutex_destroy(&m);
     }
 };
-// Queue limit in bytes. Frames are padded to 8 KB (NBT_AA_PAD), so this is about 1.5 s of video: with the old 3 MB the
-// picture could run up to 12 s behind the controller before anything was dropped (review 2026-11-11).
-// 2026-11-12: 384 KB was too tight. With the navigation map moving, the queue overflowed 14 times in 20 minutes; every
-// overflow costs a key frame request (the phone restarts its video: picture gone for a moment) and, because nothing was
-// sent meanwhile, the player ended the stream ("stream inactive") and had to be restarted: 42 restarts in that drive.
-const size_t kLiveBudget = 1024 * 1024;
+const size_t kLiveBudget = 3 * 1024 * 1024; // queue limit in bytes
 
 struct Capture {
     pthread_mutex_t mutex;
@@ -404,34 +383,18 @@ struct Capture {
     unsigned frames, configs, frame_limit;
     bool live;
     LiveQueue queue;
-    nbt::AASession* session; // for the video ack gate
-    Capture()
-        : socket(-1), data(-1), index(-1), error(0), bytes(0), frames(0), configs(0), frame_limit(300), live(false),
-          session(0)
+    // Video flow control (2026-11-19, AASession::setDeferredVideoAcks): each video frame is reported once it was written
+    // into the decoder FIFO or dropped, and only then acked to the phone; so the phone can be at most its video window
+    // (10 frames) ahead of the decoder. NBT_AA_VIDEO_ACKS=0: acked on arrival as before.
+    nbt::AASession* session;
+    bool vacks;
+    Capture() : socket(-1), data(-1), index(-1), error(0), bytes(0), frames(0), configs(0), frame_limit(300), live(false),
+                session(0), vacks(false)
     {
         pthread_mutex_init(&mutex, 0);
     }
     ~Capture() { pthread_mutex_destroy(&mutex); }
 };
-
-// n phone pictures have left the queue (written or dropped): their acks may go out. wake = false from the session thread
-// itself (it sends the acks right after the callback returns).
-void grant(Capture* c, unsigned n, bool wake)
-{
-    if (n && c->session)
-        c->session->postVideoConsumed(n, wake);
-}
-
-// empties the queue (lock held) and returns how many phone pictures were in it
-unsigned clear_items(LiveQueue& q)
-{
-    unsigned acks = 0;
-    for (size_t i = 0; i < q.items.size(); ++i)
-        acks += q.items[i].acks;
-    q.items.clear();
-    q.bytes = 0;
-    return acks;
-}
 
 // Annex-B access unit contains an IDR slice (NAL type 5)?
 bool has_idr(const uint8_t* p, size_t n)
@@ -442,52 +405,48 @@ bool has_idr(const uint8_t* p, size_t n)
     return false;
 }
 
+// video flow control: frames handed to the decoder or dropped (any thread)
+void video_consumed(Capture* c, unsigned frames)
+{
+    if (frames && c->vacks && c->session)
+        c->session->postVideoConsumed(frames);
+}
+
 // session thread: never blocks on the decoder
 void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
 {
     LiveQueue& q = c->queue;
     pthread_mutex_lock(&q.m);
     const bool restart = config || has_idr(p, n);
-    if (config)
-        q.config.assign(p, p + n);
-    const unsigned acks = config ? 0u : 1u;
     if (q.dropping && !restart) {
         ++q.dropped;
         pthread_mutex_unlock(&q.m);
-        grant(c, acks, false);
+        video_consumed(c, 1);
         return;
     }
-    // first key frame after the decoder was restarted: it has never seen the codec config, so that goes first
-    if (q.resync && !config && !q.config.empty()) {
-        q.items.push_back(LiveItem(&q.config[0], q.config.size(), 0));
-        q.bytes += q.config.size();
-    }
-    if (restart)
-        q.resync = q.reader_lost = false;
+    unsigned gone = 0;   // queued frames thrown away below
     if (q.bytes + n > kLiveBudget) {
         if (!restart) {
-            if (!q.dropping)
-                printf("AA_LIVE_OVERFLOW queue full (%u bytes): dropping until the next key frame\n", (unsigned)q.bytes);
             q.dropping = true;
-            q.resync = true; // the phone only sends a key frame when asked
             ++q.drops;
             ++q.dropped;
             pthread_mutex_unlock(&q.m);
-            grant(c, acks, false);
+            video_consumed(c, 1);
             return;
         }
         // a fresh IDR/config does not fit: throw away the old backlog, the decoder restarts on this picture
-        unsigned freed = 0;
         while (!q.items.empty() && q.bytes + n > kLiveBudget) {
             q.bytes -= q.items.front().size();
-            freed += q.items.front().acks;
             q.items.pop_front();
+            if (q.frame.front())
+                ++gone;
+            q.frame.pop_front();
             ++q.dropped;
         }
-        grant(c, freed, false);
     }
     q.dropping = false;
-    q.items.push_back(LiveItem(p, n, acks));
+    q.items.push_back(std::vector<uint8_t>(p, p + n));
+    q.frame.push_back(!config);
     // NBT_AA_PAD (bytes, car 2026-11-07): a static Android Auto screen is only ~600 bytes per frame (~16 KB/s), so any
     // byte-sized input buffer of the decoder chain (HTTP client, demuxer) delays the picture by seconds. Each access
     // unit is padded with one H.264 filler NAL (type 12, ignored by decoders) up to this size.
@@ -499,30 +458,25 @@ void live_enqueue(Capture* c, const uint8_t* p, size_t n, bool config)
             pad = 0;
     }
     if (!config && pad > 0 && n + 6 < (size_t)pad) {
-        std::vector<uint8_t>& v = q.items.back().data;
+        std::vector<uint8_t>& v = q.items.back();
         const size_t fill = (size_t)pad - n - 6;
         static const uint8_t head[5] = {0, 0, 0, 1, 0x0c}; // start code + NAL header type 12 (filler data)
         v.insert(v.end(), head, head + 5);
         v.insert(v.end(), fill, (uint8_t)0xff);
         v.push_back(0x80); // rbsp trailing bits
     }
-    // Input lag (2026-11-11): a decoder that reads a raw H.264 stream only knows that a picture is complete when the next
-    // one begins. The phone sends pictures only while the screen changes, so the LAST picture of every change (the one
-    // that shows what a turn or push did) waited in the decoder until something else moved. An access unit delimiter
-    // (NAL type 9) right behind each picture tells the decoder at once that it is complete. NBT_AA_AUD=0 switches it off.
-    static int aud = -1;
-    if (aud < 0) {
-        const char* e = getenv("NBT_AA_AUD");
-        aud = !(e && e[0] == '0');
-    }
-    if (!config && aud) {
-        static const uint8_t delimiter[6] = {0, 0, 0, 1, 0x09, 0xf0};
-        std::vector<uint8_t>& v = q.items.back().data;
-        v.insert(v.end(), delimiter, delimiter + 6);
+    // End of the picture (2026-11-19): the decoder only knows a NAL unit, and so a picture, is complete when the next
+    // start code arrives, i.e. with the phone's NEXT frame. Waze / the Android Auto screens send ~30-60 frames per second,
+    // YouTube Music only a few, so the knob's focus change showed up late there. An access unit delimiter (type 9) after
+    // each frame starts the next access unit at once; nbt_decoder decodes the picture as soon as it sees it.
+    if (!config) {
+        static const uint8_t aud[6] = {0, 0, 0, 1, 0x09, 0xf0};
+        q.items.back().insert(q.items.back().end(), aud, aud + 6);
     }
     q.bytes += q.items.back().size();
     pthread_cond_signal(&q.cv);
     pthread_mutex_unlock(&q.m);
+    video_consumed(c, gone);
 }
 
 long long now_ms();
@@ -560,11 +514,15 @@ bool write_all(int fd, const unsigned char* p, size_t n)
 void save(Capture* c, const uint8_t* p, size_t n, uint64_t pts, bool config)
 {
     pthread_mutex_lock(&c->mutex);
+    if (c->live && !config && (c->error || c->frames >= c->frame_limit))
+        video_consumed(c, 1);   // not taken: must not hold the phone's video window
     if (!c->error && c->frames < c->frame_limit) {
         const bool annexb = n >= 4 && p[0] == 0 && p[1] == 0 && (p[2] == 1 || (p[2] == 0 && p[3] == 1));
-        if (!annexb || n > 2 * 1024 * 1024 || (!c->live && n > 8 * 1024 * 1024 - c->bytes))
+        if (!annexb || n > 2 * 1024 * 1024 || (!c->live && n > 8 * 1024 * 1024 - c->bytes)) {
             c->error = 1;
-        else {
+            if (c->live && !config)
+                video_consumed(c, 1);   // refused: must not hold the phone's video window
+        } else {
             char row[160];
             int k = snprintf(row, sizeof(row), "%s,%u,%llu,%u,%u\n", config ? "config" : "frame", c->frames,
                              (unsigned long long)pts, (unsigned)c->bytes, (unsigned)n);
@@ -590,6 +548,23 @@ void video(uint32_t, const uint8_t* p, size_t n, uint64_t pts, void* v)
     save((Capture*)v, p, n, pts, false);
 }
 
+// Android Auto sound into the car (2026-11-18, aa_media_out.hpp): the service sets NBT_AA_MEDIA_OUT to the io-amp input
+// of the Android Auto audio source (input_stereo_1 = connection f6) and offers the media channel to the phone.
+void media_audio(uint8_t channel, const uint8_t* pcm, size_t len, uint64_t, void*)
+{
+    nbt::mediaout::onAudio(channel, pcm, len);
+}
+
+void media_state(uint8_t channel, bool started, uint32_t rate, uint32_t channels, void*)
+{
+    nbt::mediaout::onState(channel, started, rate, channels);
+}
+
+void media_consumed(uint8_t channel, size_t bytes, void* session)
+{
+    static_cast<nbt::AASession*>(session)->postAudioConsumed(channel, bytes);
+}
+
 // The phone asked for the screen back (car 2026-11-10: the "exit to car" icon in the Android Auto rail, picked with the
 // controller): it stops the video, our decoder ran dry ("stream inactive"), the service ended the session and the phone
 // refused the reconnect - the "connected but nothing works" drop-out. This head unit has no native screen to hand back
@@ -602,423 +577,24 @@ void focus_request(bool projected, uint32_t reason, void*)
         return;
     printf("AA_FOCUS phone asked for the native screen (reason %u): giving the projection back in 0.5 s\n",
            (unsigned)reason);
+    // the car's action for it (user 2026-12-03, as CarPlay's car icon): nbt_knob, MENU or favourite 8
+    {
+        const int fd = open("/fs/ram3/nbt-aa-oem", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0) {
+            if (write(fd, "android\n", 8) != 8)
+                printf("AA_FOCUS /fs/ram3/nbt-aa-oem not written\n");
+            close(fd);
+        }
+    }
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     g_refocus_at = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 500;
 }
 
-// Sound over USB (NBT_AA_AUDIO_FIFO set by native_service, 2026-11-11): 48 kHz stereo PCM into the FIFO that the
-// service's sound program reads (nbt_aa_wms, "iPod over Bluetooth"). Since 2026-11-29 the prompts are mixed in, as
-// nbt_carplay does it (cp_audio.c, fifo_pump): the guidance channel (8: navigation prompts, the Assistant's answers;
-// the service keeps it a GUIDANCE sink with NBT_GUIDANCE_BT=0) and the system channel (16, if the phone has one),
-// brought to 48 kHz stereo, with the music turned down under them. They are heard while the car plays this project's
-// Bluetooth entry, like the music.
-// Who sets the pace (car 2026-11-30: a prompt over music stuttered about ten times a second, and so did the music):
-// nothing here runs on a clock, sound is passed on as the phone delivers it. Music and prompt come in packets of their
-// own, at different moments; writing "whatever is there" put a piece of music without prompt and a piece of prompt
-// without music one after the other, twice the sound per second, which the sound program then cut back. So while the
-// music runs (a packet in the last 250 ms) it alone decides how much is written, and the prompt, which waits for a
-// reserve first, is laid over exactly that much. Without music the prompt is passed on as it comes.
-// A prompt without music (the Assistant's pings and answer, a navigation prompt while the player is paused) is not
-// heard on that path: car 2026-12-01, the answer was written and read by the car's player, yet silent, and writing
-// "playing" into media.state meanwhile (2026-12-01 to 12-07) did not change that. It goes to the car's prompt
-// connection instead (aa_prompt_out.hpp, NBT_AA_PROMPT_OUT). Which way a prompt goes is decided when it starts and
-// kept until it has been quiet for half a second.
-// The session thread only queues (car 2026-11-11: waiting for a full FIFO there held up the session, the phone
-// throttled the video and the session ended right when the music started; a single non-blocking write lost most of
-// every 8 KB packet, because the FIFO is smaller than that, and the sound was badly distorted).
-uint32_t g_audio_rate[256], g_audio_channels[256];
-int g_audio_fd = -1;
-unsigned long long g_audio_bytes, g_audio_lost;
-pthread_mutex_t g_audio_m = PTHREAD_MUTEX_INITIALIZER;
-pthread_cond_t g_audio_cv = PTHREAD_COND_INITIALIZER;
-std::deque<int16_t> g_audio_q, g_prompt_q;   // 48 kHz stereo samples (left, right, ...), guarded by g_audio_m
-struct AudioResample {                       // per channel: the last input frame and the place between two frames
-    int l, r;
-    unsigned pos;
-} g_audio_rs[256];
-bool g_prompt_live = false;                  // a prompt is being mixed in (it started with a reserve)
-long long g_prompt_since = 0;                // when the waiting prompt began to arrive
-long long g_music_at = -100000;              // when the last music packet came
-unsigned long long g_audio_in[256];          // bytes per channel since its stream started
-unsigned long long g_prompt_dry;             // prompt pieces under running music: one per prompt, more = it ran out
-enum { kRouteNone, kRouteMix, kRouteOut };
-int g_prompt_route = kRouteNone;             // the running prompt: into the music's path, or to the prompt output
-bool g_prompt_out = false;                   // the prompt output is there (aa_prompt_out started)
-long long g_prompt_at = -100000;             // when prompt sound last came
-volatile bool g_audio_stop = false;
-long long now_ms();
-
-const size_t kMediaLimit = 2 * 48000 * 2;    // samples: about 2 s, then the player is not taking the sound
-const size_t kPromptLimit = 5 * 48000 * 2;
-const size_t kPromptReserve = 7200 * 2;      // 150 ms before a prompt starts, against gaps inside a word
-
-bool prompt_channel(uint8_t channel)
-{
-    return channel == 8 || channel == 16;
-}
-
-void audio_state(uint8_t channel, bool started, uint32_t rate, uint32_t channels, void*)
-{
-    g_audio_rate[channel] = started ? rate : 0;
-    g_audio_channels[channel] = started ? channels : 0;
-    if (started) {
-        const AudioResample fresh = {0, 0, 0};
-        pthread_mutex_lock(&g_audio_m);
-        g_audio_rs[channel] = fresh;
-        pthread_mutex_unlock(&g_audio_m);
-    }
-    printf("AA_AUDIO channel %u %s rate=%u channels=%u, %llu bytes came on it (in all %llu bytes played, %llu dropped, "
-           "%llu prompt pieces under music)\n", (unsigned)channel, started ? "started" : "stopped", (unsigned)rate,
-           (unsigned)channels, g_audio_in[channel], g_audio_bytes, g_audio_lost, g_prompt_dry);
-    g_audio_in[channel] = 0;
-}
-
-// frames of 16-bit PCM (rate, 1 or 2 channels) -> 48 kHz stereo at the end of q, straight lines between the samples
-void audio_to_48k(std::deque<int16_t>& q, AudioResample& rs, const uint8_t* pcm, size_t n, uint32_t rate,
-                  uint32_t channels)
-{
-    const size_t frames = n / (2 * channels);
-    for (size_t f = 0; f < frames; ++f) {
-        const uint8_t* s = pcm + f * 2 * channels;
-        const int l = (int16_t)(s[0] | (s[1] << 8));
-        const int r = channels > 1 ? (int16_t)(s[2] | (s[3] << 8)) : l;
-        if (rate == 48000) {
-            q.push_back((int16_t)l);
-            q.push_back((int16_t)r);
-            continue;
-        }
-        while (rs.pos < 48000) {                 // the outputs between the last frame and this one
-            q.push_back((int16_t)(rs.l + (int)(((long long)(l - rs.l) * rs.pos) / 48000)));
-            q.push_back((int16_t)(rs.r + (int)(((long long)(r - rs.r) * rs.pos) / 48000)));
-            rs.pos += rate;                      // one output = rate / 48000 of an input frame
-        }
-        rs.pos -= 48000;
-        rs.l = l;
-        rs.r = r;
-    }
-}
-
-void audio_frame(uint8_t channel, const uint8_t* pcm, size_t n, uint64_t, void*)
-{
-    uint32_t rate = g_audio_rate[channel], channels = g_audio_channels[channel];
-    const bool prompt = prompt_channel(channel);
-    g_audio_in[channel] += n;
-    if (!rate && channel == 9) {                 // the media sink also counts when no stream start was reported for it
-        rate = 48000;
-        channels = 2;
-    }
-    if (!rate && prompt) {                       // what the phone uses for speech when nothing else was agreed
-        rate = 16000;
-        channels = 1;
-    }
-    const bool media = !prompt && rate == 48000 && channels == 2;
-    if ((!media && !prompt) || !n || rate < 8000 || rate > 48000 || channels < 1 || channels > 2)
-        return;
-    std::deque<int16_t>& q = prompt ? g_prompt_q : g_audio_q;
-    const size_t limit = prompt ? kPromptLimit : kMediaLimit;
-    pthread_mutex_lock(&g_audio_m);
-    if (prompt) {
-        const long long now = now_ms();
-        if (g_prompt_q.empty())
-            g_prompt_since = now;
-        if (now - g_prompt_at >= 500 && !g_prompt_live)
-            g_prompt_route = kRouteNone;         // a new prompt: its way is decided when it starts
-        g_prompt_at = now;
-    } else
-        g_music_at = now_ms();
-    audio_to_48k(q, g_audio_rs[channel], pcm, n, rate, channels);
-    if (q.size() > limit) {
-        const size_t cut = (q.size() - limit + 1) & ~(size_t)1;
-        g_audio_lost += cut * 2;
-        q.erase(q.begin(), q.begin() + cut);
-    }
-    pthread_cond_signal(&g_audio_cv);
-    pthread_mutex_unlock(&g_audio_m);
-}
-
-// A waiting prompt starts once its reserve is there, and then gets its way: without running music to the prompt
-// output, if there is one. Call with g_audio_m held.
-void prompt_gate(long long now)
-{
-    if (!g_prompt_live && !g_prompt_q.empty() &&
-        (g_prompt_q.size() >= kPromptReserve || now - g_prompt_since >= 150)) {
-        g_prompt_live = true;
-        if (g_prompt_route == kRouteNone) {
-            g_prompt_route = g_prompt_out && now - g_music_at >= 250 ? kRouteOut : kRouteMix;
-            printf("AA_AUDIO prompt -> %s\n", g_prompt_route == kRouteOut ? "the car's prompt connection (no music running)"
-                                                                           : "the music's path");
-        }
-    }
-    if (g_prompt_q.empty()) {
-        if (g_prompt_live && g_prompt_route == kRouteMix && now - g_music_at < 250)
-            ++g_prompt_dry;
-        g_prompt_live = false;
-    }
-}
-
-// aa_prompt_out's thread (aa_prompt_out.hpp, Source)
-bool prompt_out_pending()
-{
-    pthread_mutex_lock(&g_audio_m);
-    const long long now = now_ms();
-    prompt_gate(now);
-    const bool pending = g_prompt_route == kRouteOut && (!g_prompt_q.empty() || now - g_prompt_at < 300);
-    pthread_mutex_unlock(&g_audio_m);
-    return pending;
-}
-
-void prompt_out_fill(int16_t* out, size_t frames, bool play)
-{
-    pthread_mutex_lock(&g_audio_m);
-    prompt_gate(now_ms());
-    for (size_t i = 0; i < frames; ++i) {
-        int16_t l = 0, r = 0;
-        if (play && g_prompt_live && g_prompt_route == kRouteOut && !g_prompt_q.empty()) {
-            l = g_prompt_q[0];
-            r = g_prompt_q[1];
-            g_prompt_q.pop_front();
-            g_prompt_q.pop_front();
-            g_audio_bytes += 4;
-        }
-        out[2 * i] = l;
-        out[2 * i + 1] = r;
-    }
-    pthread_mutex_unlock(&g_audio_m);
-}
-
-void prompt_out_failed()   // no b8 on this car: from now on every prompt goes into the music's path
-{
-    pthread_mutex_lock(&g_audio_m);
-    g_prompt_out = false;
-    if (g_prompt_route == kRouteOut)
-        g_prompt_route = kRouteMix;
-    pthread_cond_signal(&g_audio_cv);
-    pthread_mutex_unlock(&g_audio_m);
-}
-
-// Up to max_frames of the mix into out; 0 while there is nothing to play. Call with g_audio_m held.
-size_t audio_mix(int16_t* out, size_t max_frames, long long now)
-{
-    static double duck = 1.0;                    // the music's volume, 0.25 under a prompt
-    prompt_gate(now);
-    const bool mixing = g_prompt_live && g_prompt_route == kRouteMix;
-    size_t frames = g_audio_q.size() / 2;        // the music as it came
-    if (mixing && now - g_music_at >= 250 && g_prompt_q.size() / 2 > frames)
-        frames = g_prompt_q.size() / 2;          // no music running: the prompt as it came
-    if (frames > max_frames)
-        frames = max_frames;
-    for (size_t i = 0; i < frames; ++i) {
-        int l = 0, r = 0;
-        const bool p = mixing && !g_prompt_q.empty();
-        if (p && duck > 0.25)
-            duck -= 1.0 / 2400;                  // down in 40 ms
-        else if (!p && duck < 1.0)
-            duck += 1.0 / 24000;                 // back up in 0.4 s
-        if (!g_audio_q.empty()) {
-            l = (int)(g_audio_q[0] * duck);
-            r = (int)(g_audio_q[1] * duck);
-            g_audio_q.pop_front();
-            g_audio_q.pop_front();
-        }
-        if (p) {
-            l += g_prompt_q[0];
-            r += g_prompt_q[1];
-            g_prompt_q.pop_front();
-            g_prompt_q.pop_front();
-        }
-        out[2 * i] = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
-        out[2 * i + 1] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
-    }
-    return frames;
-}
-
-// own thread: the mix -> FIFO of the sound program, every block completely
-void* audio_writer(void*)
-{
-    static int16_t block[2 * 2048];
-    for (;;) {
-        pthread_mutex_lock(&g_audio_m);
-        size_t frames = 0;
-        while (!g_audio_stop && !(frames = audio_mix(block, 2048, now_ms()))) {
-            if (g_prompt_q.empty() || g_prompt_route == kRouteOut)
-                pthread_cond_wait(&g_audio_cv, &g_audio_m);
-            else {                               // a prompt is collecting its reserve
-                pthread_mutex_unlock(&g_audio_m);
-                usleep(20000);
-                pthread_mutex_lock(&g_audio_m);
-            }
-        }
-        pthread_mutex_unlock(&g_audio_m);
-        if (g_audio_stop)
-            return 0;
-        const uint8_t* item = (const uint8_t*)block;
-        const size_t size = frames * 4;
-        if (g_audio_fd < 0) {
-            const char* path = getenv("NBT_AA_AUDIO_FIFO");
-            g_audio_fd = path ? open(path, O_WRONLY | O_NONBLOCK) : -1;
-            if (g_audio_fd < 0) {
-                g_audio_lost += size;
-                continue;
-            }
-        }
-        size_t off = 0;
-        const long long give_up = now_ms() + 1000;
-        while (off < size && !g_audio_stop) {
-            ssize_t k = write(g_audio_fd, item + off, size - off);
-            if (k > 0) {
-                off += (size_t)k;
-                continue;
-            }
-            if (k < 0 && errno == EINTR)
-                continue;
-            if (k < 0 && errno == EAGAIN && now_ms() < give_up) {
-                fd_set set;
-                FD_ZERO(&set);
-                FD_SET(g_audio_fd, &set);
-                timeval t = {0, 20000};
-                select(g_audio_fd + 1, 0, &set, 0, &t);
-                continue;
-            }
-            // the player is gone or stuck: start again with the next block (whole sample frames are kept by padding)
-            if (off & 3) {
-                static const uint8_t zero[4] = {0, 0, 0, 0};
-                ssize_t r = write(g_audio_fd, zero, 4 - (off & 3));
-                (void)r;
-            }
-            if (k < 0 && errno != EAGAIN) {
-                close(g_audio_fd);
-                g_audio_fd = -1;
-            }
-            break;
-        }
-        g_audio_bytes += off;
-        g_audio_lost += size - off;
-    }
-}
-
-// ===== media playback status (channel 12) -> media.state / media.cover (2026-11-12) ====================================
-//
-// What the phone plays, for the head unit's own displays (instrument cluster, later the stock media source):
-//   0x8001 MediaPlaybackStatus   {1 state (1 stopped, 2 playing, 3 paused), 2 media source (app name),
-//                                 3 playback position in seconds}                              about once a second
-//   0x8003 MediaPlaybackMetadata {1 song, 2 artist, 3 album, 4 album art (image file bytes), 6 duration in seconds}
-// media.state is rewritten atomically whenever something changes; "track" counts the song changes, "cover" is the size
-// of media.cover (0 = none; the picture itself is written before the state file names it).
-const char* const kMediaState = "/fs/ram3/nbt-aa-native/media.state";
-const char* const kMediaCover = "/fs/ram3/nbt-aa-native/media.cover";
-
-struct MediaInfo {
-    int state;
-    long long position, duration;
-    std::string source, title, artist, album;
-    size_t cover;
-    unsigned seq, track;
-    MediaInfo() : state(0), position(-1), duration(-1), cover(0), seq(0), track(0) {}
-};
-MediaInfo g_media;
-
-void media_write()
-{
-    char buf[900];
-    ++g_media.seq;
-    const int n = snprintf(buf, sizeof(buf),
-                           "seq=%u\ntrack=%u\nstate=%d\nposition=%lld\nduration=%lld\nsource=%s\ntitle=%s\nartist=%s\n"
-                           "album=%s\ncover=%u\n",
-                           g_media.seq, g_media.track, g_media.state, g_media.position, g_media.duration,
-                           g_media.source.substr(0, 60).c_str(), g_media.title.substr(0, 200).c_str(),
-                           g_media.artist.substr(0, 200).c_str(), g_media.album.substr(0, 200).c_str(),
-                           (unsigned)g_media.cover);
-    if (n <= 0 || n >= (int)sizeof(buf))
-        return;
-    char tmp[80];
-    snprintf(tmp, sizeof(tmp), "%s.tmp", kMediaState);
-    const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0)
-        return;
-    const ssize_t w = write(fd, buf, (size_t)n);
-    close(fd);
-    if (w == n)
-        rename(tmp, kMediaState);
-}
-
-// AASession media status callback (session thread: small RAM files only, never blocks on anything else)
-void media_status(uint16_t id, const uint8_t* b, size_t len, void*)
-{
-    long long x;
-    if (!b)
-        return;
-    if (id == 0x8001) {
-        const int state = pb_int(b, len, 1, &x) ? (int)x : 0;
-        const long long position = pb_int(b, len, 3, &x) ? x : 0;
-        const std::string source = pb_str(b, len, 2);
-        if (state == g_media.state && position == g_media.position && source == g_media.source)
-            return;
-        if (state != g_media.state || source != g_media.source)
-            printf("[MEDIA] state %d source '%s'\n", state, source.c_str());
-        g_media.state = state;
-        g_media.position = position;
-        g_media.source = source;
-        media_write();
-    } else if (id == 0x8003) {
-        const std::string title = pb_str(b, len, 1), artist = pb_str(b, len, 2), album = pb_str(b, len, 3);
-        const uint8_t* art = 0;
-        size_t art_len = 0;
-        const bool has_art = pb_field(b, len, 4, 0, &art, &art_len) == 2 && art_len > 0 && art_len <= 2 * 1024 * 1024;
-        if (title != g_media.title || artist != g_media.artist || album != g_media.album)
-            ++g_media.track;
-        g_media.title = title;
-        g_media.artist = artist;
-        g_media.album = album;
-        g_media.duration = pb_int(b, len, 6, &x) ? x : -1;
-        g_media.cover = 0;
-        if (has_art) {
-            char tmp[80];
-            snprintf(tmp, sizeof(tmp), "%s.tmp", kMediaCover);
-            const int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0) {
-                const ssize_t w = write(fd, art, art_len);
-                close(fd);
-                if (w == (ssize_t)art_len && !rename(tmp, kMediaCover))
-                    g_media.cover = art_len;
-            }
-        } else
-            unlink(kMediaCover);
-        printf("[MEDIA] track %u: '%s' - '%s' ('%s', %lld s, cover %u bytes)\n", g_media.track, artist.c_str(),
-               title.c_str(), album.c_str(), g_media.duration, (unsigned)g_media.cover);
-        media_write();
-    }
-}
-
 // AASession codec config callback (SPS/PPS)
-// NBT_AA_SPS_FPS > 0 writes that frame rate into the SPS (h264_sps_timing.hpp). OFF by default: car 2026-11-12 with
-// 60 fps the player kept a 3.9 MB video queue ("NmeGraph video 3.9 MB") = ~10 s delay. The frame rate is limited with
-// paced video acks in the session instead (NBT_AA_VIDEO_FPS).
 void config(const uint8_t* p, size_t n, void* v)
 {
-    Capture* c = (Capture*)v;
-    static long fps = -1;
-    if (fps < 0) {
-        const char* e = getenv("NBT_AA_SPS_FPS");
-        fps = e ? strtol(e, 0, 10) : 0;
-        if (fps < 0 || fps > 240)
-            fps = 0;
-    }
-    if (c->live && fps > 0) {
-        bool changed = false;
-        const std::vector<uint8_t> patched = nbt_sps::annexb_with_timing(p, n, (unsigned)fps, changed);
-        static bool told = false;
-        if (!told) {
-            told = true;
-            printf("AA_SPS %s (%u -> %u bytes)\n", changed ? "timing info added" : "left as it is", (unsigned)n,
-                   (unsigned)patched.size());
-        }
-        if (changed && !patched.empty()) {
-            save(c, &patched[0], patched.size(), 0, true);
-            return;
-        }
-    }
-    save(c, p, n, 0, true);
+    save((Capture*)v, p, n, 0, true);
 }
 
 // reader thread: USB -> socket pair (the session reads the other end)
@@ -1026,10 +602,15 @@ void* reader(void* v)
 {
     Capture* c = (Capture*)v;
     unsigned char b[65536];
+    long long last = 0;   // the phone pings once a second: a longer pause is a stall (logged, this thread only)
     for (;;) {
         unsigned n = sizeof(b);
         if (!c->transfer(c->transport, 1, b, &n) || !n || n > sizeof(b) || !write_all(c->socket, b, n))
             break;
+        const long long t = now_ms();
+        if (last && t - last >= 1500)
+            printf("AA_USB_PAUSE %lld ms without data from the phone, then %u bytes\n", t - last, n);
+        last = t;
     }
     shutdown(c->socket, SHUT_RDWR);
     return 0;
@@ -1050,52 +631,20 @@ void* live_writer(void* v)
     LiveQueue& q = c->queue;
     for (;;) {
         pthread_mutex_lock(&q.m);
-        // flush_left: after the last picture of a change, three 8 KB fillers go out 30 ms apart, so that picture is
-        // pushed through the byte buffers of the player's HTTP reader instead of waiting there for the next change
-        static int flush_left = 0;
-        bool idle = false;
-        while (q.items.empty() && !q.stop && !idle) {
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
-            if (flush_left > 0) {
-                until.tv_nsec += 30000000;
-                if (until.tv_nsec >= 1000000000) {
-                    until.tv_nsec -= 1000000000;
-                    until.tv_sec += 1;
-                }
-            } else
-                until.tv_sec += 1;
-            idle = pthread_cond_timedwait(&q.cv, &q.m, &until) == ETIMEDOUT;
-        }
+        while (q.items.empty() && !q.stop)
+            pthread_cond_wait(&q.cv, &q.m);
         if (q.stop) {
             pthread_mutex_unlock(&q.m);
             return 0;
         }
         std::vector<uint8_t> item;
-        unsigned item_acks = 0;
-        if (!q.items.empty()) {
-            item.swap(q.items.front().data);
-            item_acks = q.items.front().acks;
-            q.items.pop_front();
-            q.bytes -= item.size();
-            flush_left = 3;
-        } else if (!q.reader_lost && !q.config.empty()) {   // also while waiting for a key frame after an overflow
-            // Nothing from the phone for a second (it only sends pictures when the screen changes, and it pauses when
-            // the session is busy): one filler NAL keeps the stream alive. The stock player ends a stream that is
-            // silent for a few seconds ("stream inactive"), which used to end the whole session.
-            static const uint8_t head[5] = {0, 0, 0, 1, 0x0c};
-            item.assign(head, head + 5);
-            item.insert(item.end(), flush_left > 0 ? 8192 : 2048, (uint8_t)0xff);
-            item.push_back(0x80);
-        }
-        if (idle && flush_left > 0)
-            --flush_left;
+        item.swap(q.items.front());
+        q.items.pop_front();
+        const bool frame = q.frame.front();
+        q.frame.pop_front();
+        q.bytes -= item.size();
         pthread_mutex_unlock(&q.m);
         size_t off = 0;
-        // Diagnostics (2026-11-12): how long the player did not read. A player that falls behind fills its own input
-        // buffer and then stops reading; this shows it in the capture log before the chain is restarted.
-        long long blocked_since = 0;
-        static long long last_blocked_report = 0;
         while (off < item.size()) {
             ssize_t k = write(c->data, &item[off], item.size() - off);
             if (k > 0) {
@@ -1104,14 +653,7 @@ void* live_writer(void* v)
             }
             if (k < 0 && errno == EINTR)
                 continue;
-            if (k < 0 && errno == EPIPE && blocked_since) {
-                const int saved = errno; // printf may change it
-                printf("AA_LIVE_BLOCKED %lld ms, then the reader went away\n", now_ms() - blocked_since);
-                errno = saved;
-            }
             if (k < 0 && errno == EAGAIN) { // FIFO full: wait for the decoder, unless we are stopping
-                if (!blocked_since)
-                    blocked_since = now_ms();
                 pthread_mutex_lock(&q.m);
                 bool stop = q.stop;
                 pthread_mutex_unlock(&q.m);
@@ -1124,48 +666,15 @@ void* live_writer(void* v)
                 select(c->data + 1, 0, &set, 0, &t);
                 continue;
             }
-            if (k < 0 && errno == EPIPE) {
-                // Nobody reads the FIFO: the decoder chain ended (car 2026-11-11: the stock player gave up after a
-                // stall and the whole session was ended, after which the phone refused to reconnect until replugged).
-                // The session stays up; native_service starts a new decoder, which needs config + key frame.
-                pthread_mutex_lock(&q.m);
-                const bool stop = q.stop;
-                if (!q.resync)
-                    ++q.reader_losses;
-                const unsigned freed = clear_items(q);
-                q.dropping = true;
-                q.resync = true;
-                q.reader_lost = true;
-                pthread_mutex_unlock(&q.m);
-                if (stop)
-                    return 0;
-                grant(c, freed, true);
-                usleep(100000);
-                break; // drop the rest of this access unit
-            }
             pthread_mutex_lock(&c->mutex);
             c->error = 1;
             pthread_mutex_unlock(&c->mutex);
             printf("AA_LIVE_WRITER_FAILED errno=%d\n", errno);
             return 0;
         }
-        grant(c, item_acks, true); // written or given up: either way the phone may send the next picture
-        if (blocked_since && off >= item.size()) {
-            const long long waited = now_ms() - blocked_since;
-            if (waited >= 500 && now_ms() - last_blocked_report >= 5000) {
-                last_blocked_report = now_ms();
-                printf("AA_LIVE_BLOCKED %lld ms (player did not read)\n", waited);
-            }
-        }
+        if (frame)
+            video_consumed(c, 1);   // in the decoder FIFO: the phone may send the next one
     }
-}
-
-// SIGUSR1 from native_service: a new decoder is connected, start the stream again with config + key frame
-volatile sig_atomic_t g_force_resync = 0;
-
-void force_resync(int)
-{
-    g_force_resync = 1;
 }
 
 volatile sig_atomic_t live_stop = 0;
@@ -1179,15 +688,38 @@ void stop_live(int)
 //
 // nbt_knob writes "R <key> <delta>" (rotary) / "K <key> <0|1>" (key up/down) lines into this FIFO.
 // Opened O_RDWR so the FIFO never reports EOF when nbt_knob is not running. Only the keys declared on input channel 7
-// are accepted: HOME 3, BACK 4, CALL 5, DPAD 19..23, SEARCH 84, ROTARY 65536, MEDIA 65537, NAVIGATION 65538.
+// are accepted: HOME 3, BACK 4, CALL 5, DPAD 19..23, SEARCH 84, ROTARY 65536, MEDIA 65537, NAVIGATION 65538, and the
+// media keys PLAY_PAUSE 85, NEXT 87, PREVIOUS 88 (steering wheel, 2026-11-12; all in the DHU template's keycodes_supported).
 const char* const kInputFifo = "/fs/ram3/nbt-aa-native/input.fifo";
 
-// Media keys (2026-11-12, steering wheel / skip): PLAY_PAUSE 85, NEXT 87, PREVIOUS 88, PLAY 126, PAUSE 127. They are
-// added to the declared keys with NBT_SDR_MEDIA_KEYS=1 (sdr_builder).
+// Car day/night for Android Auto's night mode (dark maps at night). This NBT has no day/night car data property, so the
+// headlights stand in: the HMI plugin writes CDS controls.headlights to this file as '{"headlights":N}'; 0 = day,
+// anything else = night. Returns 1 night, 0 day, -1 unknown (no file, or an error answer: keep what the phone has).
+const char* const kHeadlightsFile = "/fs/ram3/nbt-aa-headlights";
+int car_night()
+{
+    char b[96];
+    const int fd = open(kHeadlightsFile, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    const ssize_t n = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0)
+        return -1;
+    b[n] = 0;
+    const char* p = strstr(b, "\"headlights\":");
+    if (!p)
+        return -1;
+    p += 13;
+    if (*p < '0' || *p > '9')
+        return -1;
+    return atoi(p) != 0 ? 1 : 0;
+}
+
 bool allowed_key(unsigned k)
 {
-    return k == 3 || k == 4 || k == 5 || (k >= 19 && k <= 23) || k == 84 || k == 85 || k == 87 || k == 88 || k == 126 ||
-           k == 127 || k == 65536 || k == 65537 || k == 65538;
+    return k == 3 || k == 4 || k == 5 || (k >= 19 && k <= 23) || k == 84 || k == 85 || k == 87 || k == 88 ||
+           k == 65536 || k == 65537 || k == 65538;
 }
 
 struct InputLines {
@@ -1277,9 +809,6 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
         live_stop = 0;
         signal(SIGTERM, stop_live);
         signal(SIGINT, stop_live);
-        g_force_resync = 0;
-        signal(SIGUSR1, force_resync);
-        setvbuf(stdout, 0, _IOLBF, 0); // the session log is read while the session runs
     } else
         c.data = open((name + ".h264").c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (c.data < 0)
@@ -1300,42 +829,42 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     }
     c.socket = pair[1];
     nbt::AASession session;
-    c.session = &session;
     session.setVideoFrameCallback(video, &c);
     session.setCodecConfigCallback(config, &c);
     if (c.live) {
-        // video acks only after the picture went to the decoder (flow control); NBT_AA_VIDEO_GATE=0 = acks on arrival
-        const char* gate = getenv("NBT_AA_VIDEO_GATE");
-        session.setVideoAckGate(!(gate && gate[0] == '0'));
+        const char* va = getenv("NBT_AA_VIDEO_ACKS");
+        c.session = &session;
+        c.vacks = !(va && !strcmp(va, "0"));
+        session.setDeferredVideoAcks(c.vacks);
         session.setNavStatusCallback(nav_status, 0);
-        g_media = MediaInfo();
-        unlink(kMediaState);
-        unlink(kMediaCover);
-        session.setMediaStatusCallback(media_status, 0);
         unlink("/fs/ram3/nbt-aa-native/nav.state");
         g_refocus_at = 0;
         session.setVideoFocusCallback(focus_request, 0);
-        if (getenv("NBT_AA_AUDIO_FIFO")) {
-            pthread_t audio_thread;
-            g_audio_stop = false;
-            if (!pthread_create(&audio_thread, 0, audio_writer, 0)) {
-                pthread_detach(audio_thread);
-                session.setAudioStateCallback(audio_state, 0);
-                session.setAudioFrameCallback(audio_frame, 0);
+        const char* media_out = getenv("NBT_AA_MEDIA_OUT");
+        if (media_out && *media_out) {
+            nbt::mediaout::setConsumedCallback(media_consumed, &session);
+            if (nbt::mediaout::start(media_out)) {
+                // acks once played: the phone sends at the speed the car plays (no queue growing, no cuts)
+                session.setDeferredAudioAcks(true);
+                session.setAudioFrameCallback(media_audio, 0);
+                session.setAudioStateCallback(media_state, 0);
+                printf("AA_MEDIA_OUT Android Auto sound -> %s\n", media_out);
+            } else {
+                printf("AA_MEDIA_OUT not available: no Android Auto sound in the car this session\n");
             }
         }
-        // the car's microphone to the phone while it asks for it (Google Assistant, voice search), aa_mic.hpp
+        // car microphone to the phone while it asks for it (Google Assistant, voice search), aa_mic.hpp
+        unlink("/fs/ram3/nbt-aa-voice");   // the voice session flag (session patch voice-session): none yet
         nbt::mic::start(session);
-        // prompts without music over the car's prompt connection (aa_prompt_out.hpp)
-        if (getenv("NBT_AA_AUDIO_FIFO") && getenv("NBT_AA_PROMPT_OUT")) {
-            const nbt::promptout::Source source = {prompt_out_pending, prompt_out_fill, prompt_out_failed};
-            const bool on = nbt::promptout::start(getenv("NBT_AA_PROMPT_OUT"), source);
-            pthread_mutex_lock(&g_audio_m);
-            g_prompt_out = on;
-            pthread_mutex_unlock(&g_audio_m);
-        }
     }
     setenv("NBT_VID_RES", "1", 0); // 800x480 unless the service asks for 1280x720 (res720)
+    // Day/night before the session starts: the phone asks for the NIGHT_MODE sensor early and gets this value
+    int night_posted = c.live ? car_night() : -1;
+    if (night_posted >= 0) {
+        session.postNightMode(night_posted != 0);
+        printf("AA_NIGHT car is in %s mode at session start\n", night_posted ? "night" : "day");
+    }
+    long long next_night_check = 0;
     printf("AA_VIDEO_CAPTURE_BEGIN max_seconds=%u max_bytes=8388608 max_frames=%u no_display=1 no_audio_playback=1\n",
            seconds, c.frame_limit);
     if (!session.start(pair[0])) {
@@ -1348,7 +877,6 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     bool have_writer = false;
     if (c.live) {
         if (pthread_create(&writer, 0, live_writer, &c)) {
-            nbt::mic::stop();
             session.stop();
             close(pair[1]);
             close(c.data);
@@ -1364,7 +892,6 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             pthread_mutex_unlock(&c.queue.m);
             pthread_join(writer, 0);
         }
-        nbt::mic::stop();
         session.stop();
         close(pair[1]);
         close(c.data);
@@ -1379,9 +906,9 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             input = open(kInputFifo, O_RDWR | O_NONBLOCK);
         printf("AA_INPUT %s\n", input >= 0 ? "controller FIFO open" : "no controller FIFO (video only)");
     }
-    // Optional (NBT_AA_BG_FOCUS=1, off until car-tested): while the Android Auto page is not on screen
-    // (/fs/ram3/nbt-aa-hidden) tell the phone it lost the screen (video focus NATIVE): it pauses the video and sends a
-    // fresh key frame when the page comes back. Off: the phone keeps streaming in the background (proven path).
+    // NBT_AA_BG_FOCUS=1 (native_service: decoder mode unless decoder.bgvideo, 2026-11-25): while the Android Auto page
+    // is not on screen (/fs/ram3/nbt-aa-hidden) tell the phone it lost the screen (video focus NATIVE): it pauses the
+    // video and sends a fresh key frame when the page comes back. Unset: the phone keeps streaming in the background.
     const char* bg = getenv("NBT_AA_BG_FOCUS");
     const bool bg_focus = c.live && bg && !strcmp(bg, "1");
     int shown_state = 1;
@@ -1392,7 +919,6 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     // stopping, a ByeByeRequest goes out and the session keeps pumping both directions for up to 1 s until the phone's
     // ByeByeResponse ends it.
     long long bye_until = 0;
-    long long next_resync_check = 0, resync_since = 0, next_keyframe_request = 0;
 
     // ---- main loop: socket pair -> USB, controller FIFO -> session, focus and shutdown handling ----
     while (start >= 0 && session.isActive()) {
@@ -1409,48 +935,19 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             printf("AA_BYEBYE no answer within 1 s\n");
             break;
         }
-        // The decoder needs a key frame (restarted decoder, or frames were dropped): the phone sends one when it gets the
-        // screen back, so the video focus goes NATIVE and 0.3 s later PROJECTED again. Repeated every 1.5 s until the key
-        // frame is through; after 25 s without success the session ends the old way.
-        if (!bye_until && c.live && now_ms() >= next_resync_check) {
-            next_resync_check = now_ms() + 100;
-            pthread_mutex_lock(&c.queue.m);
-            if (g_force_resync) {
-                g_force_resync = 0;
-                grant(&c, clear_items(c.queue), true);
-                c.queue.dropping = true;
-                c.queue.resync = true;
-                c.queue.reader_lost = true;
-                resync_since = next_keyframe_request = 0;
-                printf("AA_RESYNC new decoder connected\n");
-            }
-            const bool resync = c.queue.resync;
-            const unsigned losses = c.queue.reader_losses;
-            pthread_mutex_unlock(&c.queue.m);
-            if (!resync)
-                resync_since = next_keyframe_request = 0;
-            else if (now_ms() - start >= 3000) { // not during the session start
-                if (!resync_since) {
-                    resync_since = now_ms();
-                    printf("AA_RESYNC key frame needed (decoder restarts so far: %u)\n", losses);
-                }
-                if (now_ms() - resync_since >= 25000) {
-                    printf("AA_RESYNC no key frame reached the decoder within 25 s: ending the session\n");
-                    pthread_mutex_lock(&c.mutex);
-                    c.error = 1;
-                    pthread_mutex_unlock(&c.mutex);
-                } else if (now_ms() >= next_keyframe_request && !g_refocus_at) {
-                    next_keyframe_request = now_ms() + 1500;
-                    session.postVideoFocus(false);
-                    g_refocus_at = now_ms() + 300;
-                    printf("AA_RESYNC asked the phone for a key frame\n");
-                }
-            }
-        }
         if (!bye_until && g_refocus_at && now_ms() >= g_refocus_at) {
             g_refocus_at = 0;
             session.postVideoFocus(true);
             printf("AA_FOCUS projection given back to the phone\n");
+        }
+        if (!bye_until && c.live && now_ms() >= next_night_check) {
+            next_night_check = now_ms() + 1000;
+            const int n = car_night();
+            if (n >= 0 && n != night_posted) {
+                night_posted = n;
+                session.postNightMode(n != 0);
+                printf("AA_NIGHT car switched to %s mode: Android Auto %s\n", n ? "night" : "day", n ? "dark" : "light");
+            }
         }
         if (!bye_until && bg_focus && now_ms() >= next_focus_check && now_ms() - start >= 2000) {
             next_focus_check = now_ms() + 250;
@@ -1491,14 +988,12 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     if (bye_until)
         printf("AA_BYEBYE %s\n", session.isActive() ? "session still open: closing it" : "session ended cleanly");
     shutdown(c.socket, SHUT_RDWR);
-    nbt::promptout::stop();
-    nbt::mic::stop();   // before the session: the capture sends to it
+    nbt::mediaout::stop();   // before the session: its writer reports consumed audio to the session
+    nbt::mic::stop();        // before the session: the capture sends to it
+    unlink("/fs/ram3/nbt-aa-voice");   // a voice session the phone did not end
     session.stop();
-    if (c.live) {
+    if (c.live)
         unlink("/fs/ram3/nbt-aa-native/nav.state");
-        unlink(kMediaState);
-        unlink(kMediaCover);
-    }
     // USB reader's individual transfer is bounded; no cancellation of a live URB.
     pthread_join(thread, 0);
     if (have_writer) {

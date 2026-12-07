@@ -1,541 +1,711 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- "Android Auto" entry under Multimedia. Base structure as the vehicle-confirmed NbtLiveImage page; hold state 13 and
-     focusEvent 52 as in the NBT-AAD reference rhmiapp (screen exclusivity). The picture is drawn by nbt_wal_present in
-     front of the HMI; libNbtAndroidAuto.so moves iDrive from state 10 to the inert state 13 and toggles
-     /fs/ram3/nbt-aa-hidden / nbt-aa-request (see aa_entry_plugin.cpp). -->
+<!-- "CarPlay / Android Auto" under ConnectedDrive: applicationType "OnlineServices" (application 7 in HmiMain3D's
+     hmigen_generationrules.pbg, the menu of BMW's online apps; user 2026-12-04). Under Multimedia (application 1) until
+     then: there, after the parking screen, iDrive returned to the screen of the current audio source, which ours does
+     not have, and stayed on the parking screen (docs/PARKING-RETURN.md). Every id in this file
+     is unique across actions, models, components, states and events (car 2026-11-12: a model with an action's id broke
+     that action). Checkboxes are raActions with an raBoolModel, as in the NBT-AAD reference's NbtAad.xml; the plugin
+     handles the action and sets the model. The main page: hold state 13 (iDrive's TerminalUI page type, nothing
+     selectable), opened by the entry, start at boot and the plugin's focus events (user 2026-12-04: the menu page 10 and
+     the status page 14 are gone; Connect automatically and Listen to ... are on page 40, reached with OPTION). -->
 <pluginApps>
-  <pluginApp applicationType="Multimedia" applicationWeight="200" text="Android Auto / CarPlay">
+  <pluginApp applicationType="OnlineServices" applicationWeight="200" text="CarPlay / Android Auto">
     <entryButton id="1" action="2" model="3"/>
     <actions>
-      <hmiAction id="2" target="10" targetModel="5"/>
-      <!-- decoder button -> inert page 30; the plugin switches software / hardware decoding (file decoder.hw, used from
-           the next start of the head unit) and sends a focus event back to 10 -->
-      <hmiAction id="26" target="30"/>
-      <!-- restart of the Android Auto service only (not the head unit) -> inert page 32, then back to 10 -->
-      <hmiAction id="28" target="32"/>
-      <!-- "NBT neu starten" (from valinet's fork): page 33 asks, its button leads to the inert page 34, whose focus
-           runs nbt_reset (restart of the whole head unit) -->
+      <hmiAction id="2" target="13"/>
+      <raAction id="702"/>
+      <raAction id="703"/>
+      <hmiAction id="704" target="40"/>
+      <raAction id="711"/>
+      <raAction id="712"/>
+      <raAction id="713"/>
+      <raAction id="714"/>
+      <hmiAction id="715" target="42"/>
+      <hmiAction id="716" target="44"/>
+      <raAction id="721"/>
+      <raAction id="722"/>
+      <raAction id="723"/>
+      <raAction id="724"/>
+      <raAction id="725"/>
+      <!-- "Restore audio source" (Advanced, 2026-11-29): on by default, flag restore-source-off when unticked, used by nbt_knob -->
+      <raAction id="733"/>
+      <!-- "Alternative overlay position" (Advanced, 2026-12-03): off by default, flag decoder.altoverlay, used by
+           nbt_decoder (its trip box next to the phone's navigation bar, lower; the other overlays stay) -->
+      <raAction id="735"/>
+      <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default (square corners), flag carplay.rounded, read
+           by nbt_carplay at each connection (CarPlay only: Android Auto has no such request here) -->
+      <raAction id="736"/>
+      <!-- "Maintain Bluetooth" (Advanced, 2026-12-03): off by default (user 2026-12-03), flag maintain-bt-on when ticked,
+           read by boot.sh at the next boot (unticked: the CarPlay-only call mode, no natp shim) -->
+      <raAction id="737"/>
+      <!-- "TEL to CarPlay when BT off" (Advanced, 2026-12-03): off by default, flag tel-to-carplay, read by nbt_knob at
+           each TEL press (Maintain Bluetooth off: the controller's TEL key opens CarPlay's Phone app) -->
+      <raAction id="738"/>
+      <!-- "Favourites before Recent calls" (Advanced, 2026-12-03; "CALL to CarPlay when BT off" before): off by default,
+           flag favourites-first, read by nbt_knob at each press (Maintain Bluetooth off: the steering wheel's PHONE key
+           shows the iPhone's favourites first in the cluster, else its recent calls) -->
+      <raAction id="739"/>
+      <!-- "NAV to CarPlay / Android Auto" (Advanced, 2026-12-03): off by default, flag nav-to-phone, read by nbt_knob at
+           each NAV press (the picture to the front, the phone's navigation opened); its text by the phone (model 760) -->
+      <raAction id="740"/>
+      <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
+           of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
+      <raAction id="741"/>
+      <!-- the TerminalUI hold state's action (controller events it takes) -->
+      <raAction id="726"/>
+      <!-- start at boot (2026-11-28): opens the main page 13 (page 10 until 2026-12-04) as if the driver had chosen the
+           entry, through actionEvent 785. With the
+           TerminalUI hold state in this app iDrive takes our focus events only once the app was opened; HmiMain3D's
+           CActionEvent::perform refuses a plain hmiAction ("dynamic HmiActions are no longer allowed") but performs a
+           combinedAction. The raAction only tells the plugin that it ran. -->
+      <combinedAction id="727">
+        <actions>
+          <raAction id="728"/>
+          <hmiAction id="729" target="13"/>
+        </actions>
+      </combinedAction>
+      <raAction id="731"/>
+      <raAction id="732"/>
+      <!-- "Reboot": page 33 asks, Yes leads to the inert page 34, whose focus runs nbt_reset; No: the plugin has nbt_knob
+           press BACK -->
       <hmiAction id="80" target="33"/>
       <hmiAction id="81" target="34"/>
+      <raAction id="734"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
-      <textIdModel id="4" textId="2" preinst="false"/>
-      <raIntModel id="5" value="10"/>
-      <textIdModel id="6" textId="11" preinst="false"/>
-      <textIdModel id="8" textId="13" preinst="false"/>
-      <textIdModel id="9" textId="13" preinst="false"/>
-      <textIdModel id="24" textId="10" preinst="false"/>
-      <textIdModel id="25" textId="19" preinst="false"/>
-      <!-- 70, not 26: every id in this file must be unique across actions, models, components, states and events. With a
-           model 26 next to action 26 the button of action 26 did nothing (valinet's car 2026-11-12, this car 2026-11-24:
-           the decoder button, and before it the 16:9 button) -->
-      <textIdModel id="70" textId="20" preinst="false"/>
-      <textIdModel id="82" textId="21" preinst="false"/>
+      <textIdModel id="751" textId="50" preinst="false"/>
+      <textIdModel id="752" textId="51" preinst="false"/>
+      <textIdModel id="753" textId="52" preinst="false"/>
+      <textIdModel id="754" textId="53" preinst="false"/>
+      <textIdModel id="755" textId="54" preinst="false"/>
+      <textIdModel id="756" textId="55" preinst="false"/>
+      <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
+      <textIdModel id="757" textId="59" preinst="false"/>
+      <textIdModel id="760" textId="64" preinst="false"/>
+      <!-- the full-screen page's status line: the status texts with leading spaces (ids 70.., make_aa_entry_resources.py
+           HOLD_STATUS; user 2026-12-04: iDrive covers the line's start there) -->
+      <textIdModel id="761" textId="70" preinst="false"/>
+      <!-- under it, on two lines (user 2026-12-04): "Press OPTION for" (762), then "CarPlay Settings." / Android Auto / both
+           by the phone (763, plugin; texts 68 / 69 / 79), with the same leading spaces -->
+      <textIdModel id="762" textId="67" preinst="false"/>
+      <textIdModel id="763" textId="79" preinst="false"/>
+      <!-- the page titles: "CarPlay / Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
+           button's model 3, which stays as it is: start at boot broke with model 3 changed at run time (car 2026-11-28) -->
+      <textIdModel id="759" textId="1" preinst="false"/>
+      <!-- OPTION panel: "CarPlay Settings" / "Android Auto Settings" by the phone, "Settings" without one (plugin) -->
+      <textIdModel id="758" textId="50" preinst="false"/>
+      <textIdModel id="82" textId="56" preinst="false"/>
       <textIdModel id="83" textId="22" preinst="false"/>
-      <textIdModel id="84" textId="23" preinst="false"/>
       <textIdModel id="85" textId="24" preinst="false"/>
+      <raBoolModel id="789"/>
+      <raBoolModel id="786"/>
+      <raBoolModel id="787"/>
+      <raBoolModel id="788"/>
+      <raBoolModel id="780"/>
+      <raBoolModel id="781"/>
+      <raBoolModel id="782"/>
+      <raBoolModel id="783"/>
+      <raBoolModel id="784"/>
+      <raBoolModel id="790"/>
+      <raBoolModel id="791"/>
+      <raBoolModel id="792"/>
+      <raBoolModel id="793"/>
+      <raBoolModel id="794"/>
+      <raBoolModel id="795"/>
+      <raBoolModel id="796"/>
+      <raBoolModel id="797"/>
+      <raBoolModel id="798"/>
+      <raBoolModel id="799"/>
     </models>
     <events>
-      <!-- iDrive performs each focus event at most 11 times per start of the HMI (valinet's car 2026-11-18, "FocusEvent
-           counter > 10"), so the plugin has a pool and uses each event 10 times: 180..199 back to page 10 after a
-           button page, 200..599 into the deepest hold state. -->
-      <focusEvent id="180" target="10"/>
-      <focusEvent id="181" target="10"/>
-      <focusEvent id="182" target="10"/>
-      <focusEvent id="183" target="10"/>
-      <focusEvent id="184" target="10"/>
-      <focusEvent id="185" target="10"/>
-      <focusEvent id="186" target="10"/>
-      <focusEvent id="187" target="10"/>
-      <focusEvent id="188" target="10"/>
-      <focusEvent id="189" target="10"/>
-      <focusEvent id="190" target="10"/>
-      <focusEvent id="191" target="10"/>
-      <focusEvent id="192" target="10"/>
-      <focusEvent id="193" target="10"/>
-      <focusEvent id="194" target="10"/>
-      <focusEvent id="195" target="10"/>
-      <focusEvent id="196" target="10"/>
-      <focusEvent id="197" target="10"/>
-      <focusEvent id="198" target="10"/>
-      <focusEvent id="199" target="10"/>
-      <focusEvent id="200" target="20"/>
-      <focusEvent id="201" target="20"/>
-      <focusEvent id="202" target="20"/>
-      <focusEvent id="203" target="20"/>
-      <focusEvent id="204" target="20"/>
-      <focusEvent id="205" target="20"/>
-      <focusEvent id="206" target="20"/>
-      <focusEvent id="207" target="20"/>
-      <focusEvent id="208" target="20"/>
-      <focusEvent id="209" target="20"/>
-      <focusEvent id="210" target="20"/>
-      <focusEvent id="211" target="20"/>
-      <focusEvent id="212" target="20"/>
-      <focusEvent id="213" target="20"/>
-      <focusEvent id="214" target="20"/>
-      <focusEvent id="215" target="20"/>
-      <focusEvent id="216" target="20"/>
-      <focusEvent id="217" target="20"/>
-      <focusEvent id="218" target="20"/>
-      <focusEvent id="219" target="20"/>
-      <focusEvent id="220" target="20"/>
-      <focusEvent id="221" target="20"/>
-      <focusEvent id="222" target="20"/>
-      <focusEvent id="223" target="20"/>
-      <focusEvent id="224" target="20"/>
-      <focusEvent id="225" target="20"/>
-      <focusEvent id="226" target="20"/>
-      <focusEvent id="227" target="20"/>
-      <focusEvent id="228" target="20"/>
-      <focusEvent id="229" target="20"/>
-      <focusEvent id="230" target="20"/>
-      <focusEvent id="231" target="20"/>
-      <focusEvent id="232" target="20"/>
-      <focusEvent id="233" target="20"/>
-      <focusEvent id="234" target="20"/>
-      <focusEvent id="235" target="20"/>
-      <focusEvent id="236" target="20"/>
-      <focusEvent id="237" target="20"/>
-      <focusEvent id="238" target="20"/>
-      <focusEvent id="239" target="20"/>
-      <focusEvent id="240" target="20"/>
-      <focusEvent id="241" target="20"/>
-      <focusEvent id="242" target="20"/>
-      <focusEvent id="243" target="20"/>
-      <focusEvent id="244" target="20"/>
-      <focusEvent id="245" target="20"/>
-      <focusEvent id="246" target="20"/>
-      <focusEvent id="247" target="20"/>
-      <focusEvent id="248" target="20"/>
-      <focusEvent id="249" target="20"/>
-      <focusEvent id="250" target="20"/>
-      <focusEvent id="251" target="20"/>
-      <focusEvent id="252" target="20"/>
-      <focusEvent id="253" target="20"/>
-      <focusEvent id="254" target="20"/>
-      <focusEvent id="255" target="20"/>
-      <focusEvent id="256" target="20"/>
-      <focusEvent id="257" target="20"/>
-      <focusEvent id="258" target="20"/>
-      <focusEvent id="259" target="20"/>
-      <focusEvent id="260" target="20"/>
-      <focusEvent id="261" target="20"/>
-      <focusEvent id="262" target="20"/>
-      <focusEvent id="263" target="20"/>
-      <focusEvent id="264" target="20"/>
-      <focusEvent id="265" target="20"/>
-      <focusEvent id="266" target="20"/>
-      <focusEvent id="267" target="20"/>
-      <focusEvent id="268" target="20"/>
-      <focusEvent id="269" target="20"/>
-      <focusEvent id="270" target="20"/>
-      <focusEvent id="271" target="20"/>
-      <focusEvent id="272" target="20"/>
-      <focusEvent id="273" target="20"/>
-      <focusEvent id="274" target="20"/>
-      <focusEvent id="275" target="20"/>
-      <focusEvent id="276" target="20"/>
-      <focusEvent id="277" target="20"/>
-      <focusEvent id="278" target="20"/>
-      <focusEvent id="279" target="20"/>
-      <focusEvent id="280" target="20"/>
-      <focusEvent id="281" target="20"/>
-      <focusEvent id="282" target="20"/>
-      <focusEvent id="283" target="20"/>
-      <focusEvent id="284" target="20"/>
-      <focusEvent id="285" target="20"/>
-      <focusEvent id="286" target="20"/>
-      <focusEvent id="287" target="20"/>
-      <focusEvent id="288" target="20"/>
-      <focusEvent id="289" target="20"/>
-      <focusEvent id="290" target="20"/>
-      <focusEvent id="291" target="20"/>
-      <focusEvent id="292" target="20"/>
-      <focusEvent id="293" target="20"/>
-      <focusEvent id="294" target="20"/>
-      <focusEvent id="295" target="20"/>
-      <focusEvent id="296" target="20"/>
-      <focusEvent id="297" target="20"/>
-      <focusEvent id="298" target="20"/>
-      <focusEvent id="299" target="20"/>
-      <focusEvent id="300" target="20"/>
-      <focusEvent id="301" target="20"/>
-      <focusEvent id="302" target="20"/>
-      <focusEvent id="303" target="20"/>
-      <focusEvent id="304" target="20"/>
-      <focusEvent id="305" target="20"/>
-      <focusEvent id="306" target="20"/>
-      <focusEvent id="307" target="20"/>
-      <focusEvent id="308" target="20"/>
-      <focusEvent id="309" target="20"/>
-      <focusEvent id="310" target="20"/>
-      <focusEvent id="311" target="20"/>
-      <focusEvent id="312" target="20"/>
-      <focusEvent id="313" target="20"/>
-      <focusEvent id="314" target="20"/>
-      <focusEvent id="315" target="20"/>
-      <focusEvent id="316" target="20"/>
-      <focusEvent id="317" target="20"/>
-      <focusEvent id="318" target="20"/>
-      <focusEvent id="319" target="20"/>
-      <focusEvent id="320" target="20"/>
-      <focusEvent id="321" target="20"/>
-      <focusEvent id="322" target="20"/>
-      <focusEvent id="323" target="20"/>
-      <focusEvent id="324" target="20"/>
-      <focusEvent id="325" target="20"/>
-      <focusEvent id="326" target="20"/>
-      <focusEvent id="327" target="20"/>
-      <focusEvent id="328" target="20"/>
-      <focusEvent id="329" target="20"/>
-      <focusEvent id="330" target="20"/>
-      <focusEvent id="331" target="20"/>
-      <focusEvent id="332" target="20"/>
-      <focusEvent id="333" target="20"/>
-      <focusEvent id="334" target="20"/>
-      <focusEvent id="335" target="20"/>
-      <focusEvent id="336" target="20"/>
-      <focusEvent id="337" target="20"/>
-      <focusEvent id="338" target="20"/>
-      <focusEvent id="339" target="20"/>
-      <focusEvent id="340" target="20"/>
-      <focusEvent id="341" target="20"/>
-      <focusEvent id="342" target="20"/>
-      <focusEvent id="343" target="20"/>
-      <focusEvent id="344" target="20"/>
-      <focusEvent id="345" target="20"/>
-      <focusEvent id="346" target="20"/>
-      <focusEvent id="347" target="20"/>
-      <focusEvent id="348" target="20"/>
-      <focusEvent id="349" target="20"/>
-      <focusEvent id="350" target="20"/>
-      <focusEvent id="351" target="20"/>
-      <focusEvent id="352" target="20"/>
-      <focusEvent id="353" target="20"/>
-      <focusEvent id="354" target="20"/>
-      <focusEvent id="355" target="20"/>
-      <focusEvent id="356" target="20"/>
-      <focusEvent id="357" target="20"/>
-      <focusEvent id="358" target="20"/>
-      <focusEvent id="359" target="20"/>
-      <focusEvent id="360" target="20"/>
-      <focusEvent id="361" target="20"/>
-      <focusEvent id="362" target="20"/>
-      <focusEvent id="363" target="20"/>
-      <focusEvent id="364" target="20"/>
-      <focusEvent id="365" target="20"/>
-      <focusEvent id="366" target="20"/>
-      <focusEvent id="367" target="20"/>
-      <focusEvent id="368" target="20"/>
-      <focusEvent id="369" target="20"/>
-      <focusEvent id="370" target="20"/>
-      <focusEvent id="371" target="20"/>
-      <focusEvent id="372" target="20"/>
-      <focusEvent id="373" target="20"/>
-      <focusEvent id="374" target="20"/>
-      <focusEvent id="375" target="20"/>
-      <focusEvent id="376" target="20"/>
-      <focusEvent id="377" target="20"/>
-      <focusEvent id="378" target="20"/>
-      <focusEvent id="379" target="20"/>
-      <focusEvent id="380" target="20"/>
-      <focusEvent id="381" target="20"/>
-      <focusEvent id="382" target="20"/>
-      <focusEvent id="383" target="20"/>
-      <focusEvent id="384" target="20"/>
-      <focusEvent id="385" target="20"/>
-      <focusEvent id="386" target="20"/>
-      <focusEvent id="387" target="20"/>
-      <focusEvent id="388" target="20"/>
-      <focusEvent id="389" target="20"/>
-      <focusEvent id="390" target="20"/>
-      <focusEvent id="391" target="20"/>
-      <focusEvent id="392" target="20"/>
-      <focusEvent id="393" target="20"/>
-      <focusEvent id="394" target="20"/>
-      <focusEvent id="395" target="20"/>
-      <focusEvent id="396" target="20"/>
-      <focusEvent id="397" target="20"/>
-      <focusEvent id="398" target="20"/>
-      <focusEvent id="399" target="20"/>
-      <focusEvent id="400" target="20"/>
-      <focusEvent id="401" target="20"/>
-      <focusEvent id="402" target="20"/>
-      <focusEvent id="403" target="20"/>
-      <focusEvent id="404" target="20"/>
-      <focusEvent id="405" target="20"/>
-      <focusEvent id="406" target="20"/>
-      <focusEvent id="407" target="20"/>
-      <focusEvent id="408" target="20"/>
-      <focusEvent id="409" target="20"/>
-      <focusEvent id="410" target="20"/>
-      <focusEvent id="411" target="20"/>
-      <focusEvent id="412" target="20"/>
-      <focusEvent id="413" target="20"/>
-      <focusEvent id="414" target="20"/>
-      <focusEvent id="415" target="20"/>
-      <focusEvent id="416" target="20"/>
-      <focusEvent id="417" target="20"/>
-      <focusEvent id="418" target="20"/>
-      <focusEvent id="419" target="20"/>
-      <focusEvent id="420" target="20"/>
-      <focusEvent id="421" target="20"/>
-      <focusEvent id="422" target="20"/>
-      <focusEvent id="423" target="20"/>
-      <focusEvent id="424" target="20"/>
-      <focusEvent id="425" target="20"/>
-      <focusEvent id="426" target="20"/>
-      <focusEvent id="427" target="20"/>
-      <focusEvent id="428" target="20"/>
-      <focusEvent id="429" target="20"/>
-      <focusEvent id="430" target="20"/>
-      <focusEvent id="431" target="20"/>
-      <focusEvent id="432" target="20"/>
-      <focusEvent id="433" target="20"/>
-      <focusEvent id="434" target="20"/>
-      <focusEvent id="435" target="20"/>
-      <focusEvent id="436" target="20"/>
-      <focusEvent id="437" target="20"/>
-      <focusEvent id="438" target="20"/>
-      <focusEvent id="439" target="20"/>
-      <focusEvent id="440" target="20"/>
-      <focusEvent id="441" target="20"/>
-      <focusEvent id="442" target="20"/>
-      <focusEvent id="443" target="20"/>
-      <focusEvent id="444" target="20"/>
-      <focusEvent id="445" target="20"/>
-      <focusEvent id="446" target="20"/>
-      <focusEvent id="447" target="20"/>
-      <focusEvent id="448" target="20"/>
-      <focusEvent id="449" target="20"/>
-      <focusEvent id="450" target="20"/>
-      <focusEvent id="451" target="20"/>
-      <focusEvent id="452" target="20"/>
-      <focusEvent id="453" target="20"/>
-      <focusEvent id="454" target="20"/>
-      <focusEvent id="455" target="20"/>
-      <focusEvent id="456" target="20"/>
-      <focusEvent id="457" target="20"/>
-      <focusEvent id="458" target="20"/>
-      <focusEvent id="459" target="20"/>
-      <focusEvent id="460" target="20"/>
-      <focusEvent id="461" target="20"/>
-      <focusEvent id="462" target="20"/>
-      <focusEvent id="463" target="20"/>
-      <focusEvent id="464" target="20"/>
-      <focusEvent id="465" target="20"/>
-      <focusEvent id="466" target="20"/>
-      <focusEvent id="467" target="20"/>
-      <focusEvent id="468" target="20"/>
-      <focusEvent id="469" target="20"/>
-      <focusEvent id="470" target="20"/>
-      <focusEvent id="471" target="20"/>
-      <focusEvent id="472" target="20"/>
-      <focusEvent id="473" target="20"/>
-      <focusEvent id="474" target="20"/>
-      <focusEvent id="475" target="20"/>
-      <focusEvent id="476" target="20"/>
-      <focusEvent id="477" target="20"/>
-      <focusEvent id="478" target="20"/>
-      <focusEvent id="479" target="20"/>
-      <focusEvent id="480" target="20"/>
-      <focusEvent id="481" target="20"/>
-      <focusEvent id="482" target="20"/>
-      <focusEvent id="483" target="20"/>
-      <focusEvent id="484" target="20"/>
-      <focusEvent id="485" target="20"/>
-      <focusEvent id="486" target="20"/>
-      <focusEvent id="487" target="20"/>
-      <focusEvent id="488" target="20"/>
-      <focusEvent id="489" target="20"/>
-      <focusEvent id="490" target="20"/>
-      <focusEvent id="491" target="20"/>
-      <focusEvent id="492" target="20"/>
-      <focusEvent id="493" target="20"/>
-      <focusEvent id="494" target="20"/>
-      <focusEvent id="495" target="20"/>
-      <focusEvent id="496" target="20"/>
-      <focusEvent id="497" target="20"/>
-      <focusEvent id="498" target="20"/>
-      <focusEvent id="499" target="20"/>
-      <focusEvent id="500" target="20"/>
-      <focusEvent id="501" target="20"/>
-      <focusEvent id="502" target="20"/>
-      <focusEvent id="503" target="20"/>
-      <focusEvent id="504" target="20"/>
-      <focusEvent id="505" target="20"/>
-      <focusEvent id="506" target="20"/>
-      <focusEvent id="507" target="20"/>
-      <focusEvent id="508" target="20"/>
-      <focusEvent id="509" target="20"/>
-      <focusEvent id="510" target="20"/>
-      <focusEvent id="511" target="20"/>
-      <focusEvent id="512" target="20"/>
-      <focusEvent id="513" target="20"/>
-      <focusEvent id="514" target="20"/>
-      <focusEvent id="515" target="20"/>
-      <focusEvent id="516" target="20"/>
-      <focusEvent id="517" target="20"/>
-      <focusEvent id="518" target="20"/>
-      <focusEvent id="519" target="20"/>
-      <focusEvent id="520" target="20"/>
-      <focusEvent id="521" target="20"/>
-      <focusEvent id="522" target="20"/>
-      <focusEvent id="523" target="20"/>
-      <focusEvent id="524" target="20"/>
-      <focusEvent id="525" target="20"/>
-      <focusEvent id="526" target="20"/>
-      <focusEvent id="527" target="20"/>
-      <focusEvent id="528" target="20"/>
-      <focusEvent id="529" target="20"/>
-      <focusEvent id="530" target="20"/>
-      <focusEvent id="531" target="20"/>
-      <focusEvent id="532" target="20"/>
-      <focusEvent id="533" target="20"/>
-      <focusEvent id="534" target="20"/>
-      <focusEvent id="535" target="20"/>
-      <focusEvent id="536" target="20"/>
-      <focusEvent id="537" target="20"/>
-      <focusEvent id="538" target="20"/>
-      <focusEvent id="539" target="20"/>
-      <focusEvent id="540" target="20"/>
-      <focusEvent id="541" target="20"/>
-      <focusEvent id="542" target="20"/>
-      <focusEvent id="543" target="20"/>
-      <focusEvent id="544" target="20"/>
-      <focusEvent id="545" target="20"/>
-      <focusEvent id="546" target="20"/>
-      <focusEvent id="547" target="20"/>
-      <focusEvent id="548" target="20"/>
-      <focusEvent id="549" target="20"/>
-      <focusEvent id="550" target="20"/>
-      <focusEvent id="551" target="20"/>
-      <focusEvent id="552" target="20"/>
-      <focusEvent id="553" target="20"/>
-      <focusEvent id="554" target="20"/>
-      <focusEvent id="555" target="20"/>
-      <focusEvent id="556" target="20"/>
-      <focusEvent id="557" target="20"/>
-      <focusEvent id="558" target="20"/>
-      <focusEvent id="559" target="20"/>
-      <focusEvent id="560" target="20"/>
-      <focusEvent id="561" target="20"/>
-      <focusEvent id="562" target="20"/>
-      <focusEvent id="563" target="20"/>
-      <focusEvent id="564" target="20"/>
-      <focusEvent id="565" target="20"/>
-      <focusEvent id="566" target="20"/>
-      <focusEvent id="567" target="20"/>
-      <focusEvent id="568" target="20"/>
-      <focusEvent id="569" target="20"/>
-      <focusEvent id="570" target="20"/>
-      <focusEvent id="571" target="20"/>
-      <focusEvent id="572" target="20"/>
-      <focusEvent id="573" target="20"/>
-      <focusEvent id="574" target="20"/>
-      <focusEvent id="575" target="20"/>
-      <focusEvent id="576" target="20"/>
-      <focusEvent id="577" target="20"/>
-      <focusEvent id="578" target="20"/>
-      <focusEvent id="579" target="20"/>
-      <focusEvent id="580" target="20"/>
-      <focusEvent id="581" target="20"/>
-      <focusEvent id="582" target="20"/>
-      <focusEvent id="583" target="20"/>
-      <focusEvent id="584" target="20"/>
-      <focusEvent id="585" target="20"/>
-      <focusEvent id="586" target="20"/>
-      <focusEvent id="587" target="20"/>
-      <focusEvent id="588" target="20"/>
-      <focusEvent id="589" target="20"/>
-      <focusEvent id="590" target="20"/>
-      <focusEvent id="591" target="20"/>
-      <focusEvent id="592" target="20"/>
-      <focusEvent id="593" target="20"/>
-      <focusEvent id="594" target="20"/>
-      <focusEvent id="595" target="20"/>
-      <focusEvent id="596" target="20"/>
-      <focusEvent id="597" target="20"/>
-      <focusEvent id="598" target="20"/>
-      <focusEvent id="599" target="20"/>
+      <actionEvent id="785" action="727"/>
+      <focusEvent id="52" target="13"/>
+      <focusEvent id="54" target="13"/>
+      <!-- 200..699: the pool the plugin uses to bring the picture up (car 2026-11-18, HmiMain3D CFocusEvent::perform):
+           iDrive performs each focus event at most 11 times per HMI start; the plugin uses each 10 times -->
+      <focusEvent id="200" target="13"/>
+      <focusEvent id="201" target="13"/>
+      <focusEvent id="202" target="13"/>
+      <focusEvent id="203" target="13"/>
+      <focusEvent id="204" target="13"/>
+      <focusEvent id="205" target="13"/>
+      <focusEvent id="206" target="13"/>
+      <focusEvent id="207" target="13"/>
+      <focusEvent id="208" target="13"/>
+      <focusEvent id="209" target="13"/>
+      <focusEvent id="210" target="13"/>
+      <focusEvent id="211" target="13"/>
+      <focusEvent id="212" target="13"/>
+      <focusEvent id="213" target="13"/>
+      <focusEvent id="214" target="13"/>
+      <focusEvent id="215" target="13"/>
+      <focusEvent id="216" target="13"/>
+      <focusEvent id="217" target="13"/>
+      <focusEvent id="218" target="13"/>
+      <focusEvent id="219" target="13"/>
+      <focusEvent id="220" target="13"/>
+      <focusEvent id="221" target="13"/>
+      <focusEvent id="222" target="13"/>
+      <focusEvent id="223" target="13"/>
+      <focusEvent id="224" target="13"/>
+      <focusEvent id="225" target="13"/>
+      <focusEvent id="226" target="13"/>
+      <focusEvent id="227" target="13"/>
+      <focusEvent id="228" target="13"/>
+      <focusEvent id="229" target="13"/>
+      <focusEvent id="230" target="13"/>
+      <focusEvent id="231" target="13"/>
+      <focusEvent id="232" target="13"/>
+      <focusEvent id="233" target="13"/>
+      <focusEvent id="234" target="13"/>
+      <focusEvent id="235" target="13"/>
+      <focusEvent id="236" target="13"/>
+      <focusEvent id="237" target="13"/>
+      <focusEvent id="238" target="13"/>
+      <focusEvent id="239" target="13"/>
+      <focusEvent id="240" target="13"/>
+      <focusEvent id="241" target="13"/>
+      <focusEvent id="242" target="13"/>
+      <focusEvent id="243" target="13"/>
+      <focusEvent id="244" target="13"/>
+      <focusEvent id="245" target="13"/>
+      <focusEvent id="246" target="13"/>
+      <focusEvent id="247" target="13"/>
+      <focusEvent id="248" target="13"/>
+      <focusEvent id="249" target="13"/>
+      <focusEvent id="250" target="13"/>
+      <focusEvent id="251" target="13"/>
+      <focusEvent id="252" target="13"/>
+      <focusEvent id="253" target="13"/>
+      <focusEvent id="254" target="13"/>
+      <focusEvent id="255" target="13"/>
+      <focusEvent id="256" target="13"/>
+      <focusEvent id="257" target="13"/>
+      <focusEvent id="258" target="13"/>
+      <focusEvent id="259" target="13"/>
+      <focusEvent id="260" target="13"/>
+      <focusEvent id="261" target="13"/>
+      <focusEvent id="262" target="13"/>
+      <focusEvent id="263" target="13"/>
+      <focusEvent id="264" target="13"/>
+      <focusEvent id="265" target="13"/>
+      <focusEvent id="266" target="13"/>
+      <focusEvent id="267" target="13"/>
+      <focusEvent id="268" target="13"/>
+      <focusEvent id="269" target="13"/>
+      <focusEvent id="270" target="13"/>
+      <focusEvent id="271" target="13"/>
+      <focusEvent id="272" target="13"/>
+      <focusEvent id="273" target="13"/>
+      <focusEvent id="274" target="13"/>
+      <focusEvent id="275" target="13"/>
+      <focusEvent id="276" target="13"/>
+      <focusEvent id="277" target="13"/>
+      <focusEvent id="278" target="13"/>
+      <focusEvent id="279" target="13"/>
+      <focusEvent id="280" target="13"/>
+      <focusEvent id="281" target="13"/>
+      <focusEvent id="282" target="13"/>
+      <focusEvent id="283" target="13"/>
+      <focusEvent id="284" target="13"/>
+      <focusEvent id="285" target="13"/>
+      <focusEvent id="286" target="13"/>
+      <focusEvent id="287" target="13"/>
+      <focusEvent id="288" target="13"/>
+      <focusEvent id="289" target="13"/>
+      <focusEvent id="290" target="13"/>
+      <focusEvent id="291" target="13"/>
+      <focusEvent id="292" target="13"/>
+      <focusEvent id="293" target="13"/>
+      <focusEvent id="294" target="13"/>
+      <focusEvent id="295" target="13"/>
+      <focusEvent id="296" target="13"/>
+      <focusEvent id="297" target="13"/>
+      <focusEvent id="298" target="13"/>
+      <focusEvent id="299" target="13"/>
+      <focusEvent id="300" target="13"/>
+      <focusEvent id="301" target="13"/>
+      <focusEvent id="302" target="13"/>
+      <focusEvent id="303" target="13"/>
+      <focusEvent id="304" target="13"/>
+      <focusEvent id="305" target="13"/>
+      <focusEvent id="306" target="13"/>
+      <focusEvent id="307" target="13"/>
+      <focusEvent id="308" target="13"/>
+      <focusEvent id="309" target="13"/>
+      <focusEvent id="310" target="13"/>
+      <focusEvent id="311" target="13"/>
+      <focusEvent id="312" target="13"/>
+      <focusEvent id="313" target="13"/>
+      <focusEvent id="314" target="13"/>
+      <focusEvent id="315" target="13"/>
+      <focusEvent id="316" target="13"/>
+      <focusEvent id="317" target="13"/>
+      <focusEvent id="318" target="13"/>
+      <focusEvent id="319" target="13"/>
+      <focusEvent id="320" target="13"/>
+      <focusEvent id="321" target="13"/>
+      <focusEvent id="322" target="13"/>
+      <focusEvent id="323" target="13"/>
+      <focusEvent id="324" target="13"/>
+      <focusEvent id="325" target="13"/>
+      <focusEvent id="326" target="13"/>
+      <focusEvent id="327" target="13"/>
+      <focusEvent id="328" target="13"/>
+      <focusEvent id="329" target="13"/>
+      <focusEvent id="330" target="13"/>
+      <focusEvent id="331" target="13"/>
+      <focusEvent id="332" target="13"/>
+      <focusEvent id="333" target="13"/>
+      <focusEvent id="334" target="13"/>
+      <focusEvent id="335" target="13"/>
+      <focusEvent id="336" target="13"/>
+      <focusEvent id="337" target="13"/>
+      <focusEvent id="338" target="13"/>
+      <focusEvent id="339" target="13"/>
+      <focusEvent id="340" target="13"/>
+      <focusEvent id="341" target="13"/>
+      <focusEvent id="342" target="13"/>
+      <focusEvent id="343" target="13"/>
+      <focusEvent id="344" target="13"/>
+      <focusEvent id="345" target="13"/>
+      <focusEvent id="346" target="13"/>
+      <focusEvent id="347" target="13"/>
+      <focusEvent id="348" target="13"/>
+      <focusEvent id="349" target="13"/>
+      <focusEvent id="350" target="13"/>
+      <focusEvent id="351" target="13"/>
+      <focusEvent id="352" target="13"/>
+      <focusEvent id="353" target="13"/>
+      <focusEvent id="354" target="13"/>
+      <focusEvent id="355" target="13"/>
+      <focusEvent id="356" target="13"/>
+      <focusEvent id="357" target="13"/>
+      <focusEvent id="358" target="13"/>
+      <focusEvent id="359" target="13"/>
+      <focusEvent id="360" target="13"/>
+      <focusEvent id="361" target="13"/>
+      <focusEvent id="362" target="13"/>
+      <focusEvent id="363" target="13"/>
+      <focusEvent id="364" target="13"/>
+      <focusEvent id="365" target="13"/>
+      <focusEvent id="366" target="13"/>
+      <focusEvent id="367" target="13"/>
+      <focusEvent id="368" target="13"/>
+      <focusEvent id="369" target="13"/>
+      <focusEvent id="370" target="13"/>
+      <focusEvent id="371" target="13"/>
+      <focusEvent id="372" target="13"/>
+      <focusEvent id="373" target="13"/>
+      <focusEvent id="374" target="13"/>
+      <focusEvent id="375" target="13"/>
+      <focusEvent id="376" target="13"/>
+      <focusEvent id="377" target="13"/>
+      <focusEvent id="378" target="13"/>
+      <focusEvent id="379" target="13"/>
+      <focusEvent id="380" target="13"/>
+      <focusEvent id="381" target="13"/>
+      <focusEvent id="382" target="13"/>
+      <focusEvent id="383" target="13"/>
+      <focusEvent id="384" target="13"/>
+      <focusEvent id="385" target="13"/>
+      <focusEvent id="386" target="13"/>
+      <focusEvent id="387" target="13"/>
+      <focusEvent id="388" target="13"/>
+      <focusEvent id="389" target="13"/>
+      <focusEvent id="390" target="13"/>
+      <focusEvent id="391" target="13"/>
+      <focusEvent id="392" target="13"/>
+      <focusEvent id="393" target="13"/>
+      <focusEvent id="394" target="13"/>
+      <focusEvent id="395" target="13"/>
+      <focusEvent id="396" target="13"/>
+      <focusEvent id="397" target="13"/>
+      <focusEvent id="398" target="13"/>
+      <focusEvent id="399" target="13"/>
+      <focusEvent id="400" target="13"/>
+      <focusEvent id="401" target="13"/>
+      <focusEvent id="402" target="13"/>
+      <focusEvent id="403" target="13"/>
+      <focusEvent id="404" target="13"/>
+      <focusEvent id="405" target="13"/>
+      <focusEvent id="406" target="13"/>
+      <focusEvent id="407" target="13"/>
+      <focusEvent id="408" target="13"/>
+      <focusEvent id="409" target="13"/>
+      <focusEvent id="410" target="13"/>
+      <focusEvent id="411" target="13"/>
+      <focusEvent id="412" target="13"/>
+      <focusEvent id="413" target="13"/>
+      <focusEvent id="414" target="13"/>
+      <focusEvent id="415" target="13"/>
+      <focusEvent id="416" target="13"/>
+      <focusEvent id="417" target="13"/>
+      <focusEvent id="418" target="13"/>
+      <focusEvent id="419" target="13"/>
+      <focusEvent id="420" target="13"/>
+      <focusEvent id="421" target="13"/>
+      <focusEvent id="422" target="13"/>
+      <focusEvent id="423" target="13"/>
+      <focusEvent id="424" target="13"/>
+      <focusEvent id="425" target="13"/>
+      <focusEvent id="426" target="13"/>
+      <focusEvent id="427" target="13"/>
+      <focusEvent id="428" target="13"/>
+      <focusEvent id="429" target="13"/>
+      <focusEvent id="430" target="13"/>
+      <focusEvent id="431" target="13"/>
+      <focusEvent id="432" target="13"/>
+      <focusEvent id="433" target="13"/>
+      <focusEvent id="434" target="13"/>
+      <focusEvent id="435" target="13"/>
+      <focusEvent id="436" target="13"/>
+      <focusEvent id="437" target="13"/>
+      <focusEvent id="438" target="13"/>
+      <focusEvent id="439" target="13"/>
+      <focusEvent id="440" target="13"/>
+      <focusEvent id="441" target="13"/>
+      <focusEvent id="442" target="13"/>
+      <focusEvent id="443" target="13"/>
+      <focusEvent id="444" target="13"/>
+      <focusEvent id="445" target="13"/>
+      <focusEvent id="446" target="13"/>
+      <focusEvent id="447" target="13"/>
+      <focusEvent id="448" target="13"/>
+      <focusEvent id="449" target="13"/>
+      <focusEvent id="450" target="13"/>
+      <focusEvent id="451" target="13"/>
+      <focusEvent id="452" target="13"/>
+      <focusEvent id="453" target="13"/>
+      <focusEvent id="454" target="13"/>
+      <focusEvent id="455" target="13"/>
+      <focusEvent id="456" target="13"/>
+      <focusEvent id="457" target="13"/>
+      <focusEvent id="458" target="13"/>
+      <focusEvent id="459" target="13"/>
+      <focusEvent id="460" target="13"/>
+      <focusEvent id="461" target="13"/>
+      <focusEvent id="462" target="13"/>
+      <focusEvent id="463" target="13"/>
+      <focusEvent id="464" target="13"/>
+      <focusEvent id="465" target="13"/>
+      <focusEvent id="466" target="13"/>
+      <focusEvent id="467" target="13"/>
+      <focusEvent id="468" target="13"/>
+      <focusEvent id="469" target="13"/>
+      <focusEvent id="470" target="13"/>
+      <focusEvent id="471" target="13"/>
+      <focusEvent id="472" target="13"/>
+      <focusEvent id="473" target="13"/>
+      <focusEvent id="474" target="13"/>
+      <focusEvent id="475" target="13"/>
+      <focusEvent id="476" target="13"/>
+      <focusEvent id="477" target="13"/>
+      <focusEvent id="478" target="13"/>
+      <focusEvent id="479" target="13"/>
+      <focusEvent id="480" target="13"/>
+      <focusEvent id="481" target="13"/>
+      <focusEvent id="482" target="13"/>
+      <focusEvent id="483" target="13"/>
+      <focusEvent id="484" target="13"/>
+      <focusEvent id="485" target="13"/>
+      <focusEvent id="486" target="13"/>
+      <focusEvent id="487" target="13"/>
+      <focusEvent id="488" target="13"/>
+      <focusEvent id="489" target="13"/>
+      <focusEvent id="490" target="13"/>
+      <focusEvent id="491" target="13"/>
+      <focusEvent id="492" target="13"/>
+      <focusEvent id="493" target="13"/>
+      <focusEvent id="494" target="13"/>
+      <focusEvent id="495" target="13"/>
+      <focusEvent id="496" target="13"/>
+      <focusEvent id="497" target="13"/>
+      <focusEvent id="498" target="13"/>
+      <focusEvent id="499" target="13"/>
+      <focusEvent id="500" target="13"/>
+      <focusEvent id="501" target="13"/>
+      <focusEvent id="502" target="13"/>
+      <focusEvent id="503" target="13"/>
+      <focusEvent id="504" target="13"/>
+      <focusEvent id="505" target="13"/>
+      <focusEvent id="506" target="13"/>
+      <focusEvent id="507" target="13"/>
+      <focusEvent id="508" target="13"/>
+      <focusEvent id="509" target="13"/>
+      <focusEvent id="510" target="13"/>
+      <focusEvent id="511" target="13"/>
+      <focusEvent id="512" target="13"/>
+      <focusEvent id="513" target="13"/>
+      <focusEvent id="514" target="13"/>
+      <focusEvent id="515" target="13"/>
+      <focusEvent id="516" target="13"/>
+      <focusEvent id="517" target="13"/>
+      <focusEvent id="518" target="13"/>
+      <focusEvent id="519" target="13"/>
+      <focusEvent id="520" target="13"/>
+      <focusEvent id="521" target="13"/>
+      <focusEvent id="522" target="13"/>
+      <focusEvent id="523" target="13"/>
+      <focusEvent id="524" target="13"/>
+      <focusEvent id="525" target="13"/>
+      <focusEvent id="526" target="13"/>
+      <focusEvent id="527" target="13"/>
+      <focusEvent id="528" target="13"/>
+      <focusEvent id="529" target="13"/>
+      <focusEvent id="530" target="13"/>
+      <focusEvent id="531" target="13"/>
+      <focusEvent id="532" target="13"/>
+      <focusEvent id="533" target="13"/>
+      <focusEvent id="534" target="13"/>
+      <focusEvent id="535" target="13"/>
+      <focusEvent id="536" target="13"/>
+      <focusEvent id="537" target="13"/>
+      <focusEvent id="538" target="13"/>
+      <focusEvent id="539" target="13"/>
+      <focusEvent id="540" target="13"/>
+      <focusEvent id="541" target="13"/>
+      <focusEvent id="542" target="13"/>
+      <focusEvent id="543" target="13"/>
+      <focusEvent id="544" target="13"/>
+      <focusEvent id="545" target="13"/>
+      <focusEvent id="546" target="13"/>
+      <focusEvent id="547" target="13"/>
+      <focusEvent id="548" target="13"/>
+      <focusEvent id="549" target="13"/>
+      <focusEvent id="550" target="13"/>
+      <focusEvent id="551" target="13"/>
+      <focusEvent id="552" target="13"/>
+      <focusEvent id="553" target="13"/>
+      <focusEvent id="554" target="13"/>
+      <focusEvent id="555" target="13"/>
+      <focusEvent id="556" target="13"/>
+      <focusEvent id="557" target="13"/>
+      <focusEvent id="558" target="13"/>
+      <focusEvent id="559" target="13"/>
+      <focusEvent id="560" target="13"/>
+      <focusEvent id="561" target="13"/>
+      <focusEvent id="562" target="13"/>
+      <focusEvent id="563" target="13"/>
+      <focusEvent id="564" target="13"/>
+      <focusEvent id="565" target="13"/>
+      <focusEvent id="566" target="13"/>
+      <focusEvent id="567" target="13"/>
+      <focusEvent id="568" target="13"/>
+      <focusEvent id="569" target="13"/>
+      <focusEvent id="570" target="13"/>
+      <focusEvent id="571" target="13"/>
+      <focusEvent id="572" target="13"/>
+      <focusEvent id="573" target="13"/>
+      <focusEvent id="574" target="13"/>
+      <focusEvent id="575" target="13"/>
+      <focusEvent id="576" target="13"/>
+      <focusEvent id="577" target="13"/>
+      <focusEvent id="578" target="13"/>
+      <focusEvent id="579" target="13"/>
+      <focusEvent id="580" target="13"/>
+      <focusEvent id="581" target="13"/>
+      <focusEvent id="582" target="13"/>
+      <focusEvent id="583" target="13"/>
+      <focusEvent id="584" target="13"/>
+      <focusEvent id="585" target="13"/>
+      <focusEvent id="586" target="13"/>
+      <focusEvent id="587" target="13"/>
+      <focusEvent id="588" target="13"/>
+      <focusEvent id="589" target="13"/>
+      <focusEvent id="590" target="13"/>
+      <focusEvent id="591" target="13"/>
+      <focusEvent id="592" target="13"/>
+      <focusEvent id="593" target="13"/>
+      <focusEvent id="594" target="13"/>
+      <focusEvent id="595" target="13"/>
+      <focusEvent id="596" target="13"/>
+      <focusEvent id="597" target="13"/>
+      <focusEvent id="598" target="13"/>
+      <focusEvent id="599" target="13"/>
+      <focusEvent id="600" target="13"/>
+      <focusEvent id="601" target="13"/>
+      <focusEvent id="602" target="13"/>
+      <focusEvent id="603" target="13"/>
+      <focusEvent id="604" target="13"/>
+      <focusEvent id="605" target="13"/>
+      <focusEvent id="606" target="13"/>
+      <focusEvent id="607" target="13"/>
+      <focusEvent id="608" target="13"/>
+      <focusEvent id="609" target="13"/>
+      <focusEvent id="610" target="13"/>
+      <focusEvent id="611" target="13"/>
+      <focusEvent id="612" target="13"/>
+      <focusEvent id="613" target="13"/>
+      <focusEvent id="614" target="13"/>
+      <focusEvent id="615" target="13"/>
+      <focusEvent id="616" target="13"/>
+      <focusEvent id="617" target="13"/>
+      <focusEvent id="618" target="13"/>
+      <focusEvent id="619" target="13"/>
+      <focusEvent id="620" target="13"/>
+      <focusEvent id="621" target="13"/>
+      <focusEvent id="622" target="13"/>
+      <focusEvent id="623" target="13"/>
+      <focusEvent id="624" target="13"/>
+      <focusEvent id="625" target="13"/>
+      <focusEvent id="626" target="13"/>
+      <focusEvent id="627" target="13"/>
+      <focusEvent id="628" target="13"/>
+      <focusEvent id="629" target="13"/>
+      <focusEvent id="630" target="13"/>
+      <focusEvent id="631" target="13"/>
+      <focusEvent id="632" target="13"/>
+      <focusEvent id="633" target="13"/>
+      <focusEvent id="634" target="13"/>
+      <focusEvent id="635" target="13"/>
+      <focusEvent id="636" target="13"/>
+      <focusEvent id="637" target="13"/>
+      <focusEvent id="638" target="13"/>
+      <focusEvent id="639" target="13"/>
+      <focusEvent id="640" target="13"/>
+      <focusEvent id="641" target="13"/>
+      <focusEvent id="642" target="13"/>
+      <focusEvent id="643" target="13"/>
+      <focusEvent id="644" target="13"/>
+      <focusEvent id="645" target="13"/>
+      <focusEvent id="646" target="13"/>
+      <focusEvent id="647" target="13"/>
+      <focusEvent id="648" target="13"/>
+      <focusEvent id="649" target="13"/>
+      <focusEvent id="650" target="13"/>
+      <focusEvent id="651" target="13"/>
+      <focusEvent id="652" target="13"/>
+      <focusEvent id="653" target="13"/>
+      <focusEvent id="654" target="13"/>
+      <focusEvent id="655" target="13"/>
+      <focusEvent id="656" target="13"/>
+      <focusEvent id="657" target="13"/>
+      <focusEvent id="658" target="13"/>
+      <focusEvent id="659" target="13"/>
+      <focusEvent id="660" target="13"/>
+      <focusEvent id="661" target="13"/>
+      <focusEvent id="662" target="13"/>
+      <focusEvent id="663" target="13"/>
+      <focusEvent id="664" target="13"/>
+      <focusEvent id="665" target="13"/>
+      <focusEvent id="666" target="13"/>
+      <focusEvent id="667" target="13"/>
+      <focusEvent id="668" target="13"/>
+      <focusEvent id="669" target="13"/>
+      <focusEvent id="670" target="13"/>
+      <focusEvent id="671" target="13"/>
+      <focusEvent id="672" target="13"/>
+      <focusEvent id="673" target="13"/>
+      <focusEvent id="674" target="13"/>
+      <focusEvent id="675" target="13"/>
+      <focusEvent id="676" target="13"/>
+      <focusEvent id="677" target="13"/>
+      <focusEvent id="678" target="13"/>
+      <focusEvent id="679" target="13"/>
+      <focusEvent id="680" target="13"/>
+      <focusEvent id="681" target="13"/>
+      <focusEvent id="682" target="13"/>
+      <focusEvent id="683" target="13"/>
+      <focusEvent id="684" target="13"/>
+      <focusEvent id="685" target="13"/>
+      <focusEvent id="686" target="13"/>
+      <focusEvent id="687" target="13"/>
+      <focusEvent id="688" target="13"/>
+      <focusEvent id="689" target="13"/>
+      <focusEvent id="690" target="13"/>
+      <focusEvent id="691" target="13"/>
+      <focusEvent id="692" target="13"/>
+      <focusEvent id="693" target="13"/>
+      <focusEvent id="694" target="13"/>
+      <focusEvent id="695" target="13"/>
+      <focusEvent id="696" target="13"/>
+      <focusEvent id="697" target="13"/>
+      <focusEvent id="698" target="13"/>
+      <focusEvent id="699" target="13"/>
     </events>
     <hmiStates>
-      <hmiState id="10" textModel="3" text="Android Auto">
+      <!-- the main page, first (user 2026-12-04: the entry's and start at boot's page; iDrive's return after the parking
+           screen opened the entry's page). Hold state 13 (2026-11-28: iDrive's TerminalUI page type, as the stock
+           TerminalUIApp's state 3; the plugin sets its TERMINALUI_FULLSCREEN property 13 while a session runs): nothing
+           selectable, so controller turns / pushes / tilts do nothing in iDrive (nbt_knob's guards keep iDrive's focus
+           here). focusEvent 52 / 54 and the pool lead here. -->
+      <!-- only the attributes the stock state has (action, id): an unknown one might make iDrive reject the file -->
+      <!-- textModel 759: the title of iDrive's option panel (CarPlay / Android Auto; without it the panel said "CD/DVD") -->
+      <terminalUI action="726" id="13" textModel="759">
         <components>
-          <label id="11" model="4" text="Telefon per USB verbinden"><properties><property id="2" value="false"/></properties></label>
-          <button id="68" action="28" model="25" text="Android Auto neu starten"/>
-          <button id="61" action="26" model="6" text="Decoder: Software"/>
-          <button id="86" action="80" model="82" text="NBT neu starten"/>
-          <label id="63" model="8" text="Gilt nach NBT-Neustart"><properties><property id="2" value="false"/></properties></label>
+          <label id="41" model="761" text="                              Connect phone via USB"/>
+          <label id="848" model="762" text="                              Press OPTION for"/>
+          <label id="849" model="763" text="                              CarPlay / Android Auto Settings."/>
+        </components>
+        <!-- OPTION in Android Auto / CarPlay (user 2026-11-28): iDrive's option panel of this state (as hmiStates'
+             optionComponents in BMW's RHMI layouts), only Settings: page 40, BACK there goes back to this page -->
+        <optionComponents>
+          <button id="829" action="704" model="758" text="Settings"/>
+        </optionComponents>
+      </terminalUI>
+      <!-- * = applies after a reboot -->
+      <hmiState id="40" parentId="13" textModel="751" text="Settings">
+        <components>
+          <!-- Connect automatically and Listen to ... (on the menu page 10 until 2026-12-04) -->
+          <checkbox id="827" action="702" model="790" text="Connect automatically"/>
+          <checkbox id="828" action="703" model="791" textModel="757" text="Listen to audio"/>
+          <checkbox id="822" action="712" model="793" text="Hold BACK to show"/>
+          <checkbox id="823" action="713" model="794" text="Show info overlay"/>
+          <button id="826" action="716" model="753" text="Reset"/>
+          <button id="825" action="715" model="752" text="Advanced"/>
         </components>
       </hmiState>
-      <!-- decoder page: nothing selectable, the plugin returns to page 10 at once -->
-      <hmiState id="30" parentId="10" textModel="3" text="Android Auto">
+      <hmiState id="42" parentId="40" textModel="752" text="Advanced">
         <components>
-          <label id="66" model="9" text="Gilt nach NBT-Neustart"/>
+          <checkbox id="821" action="711" model="792" text="Full screen display *"/>
+          <checkbox id="831" action="721" model="796" text="Use software decoder *"/>
+          <checkbox id="832" action="722" model="797" text="Limit frame rate *"/>
+          <checkbox id="833" action="723" model="798" text="Show frame rate"/>
+          <checkbox id="834" action="724" model="799" text="Display volume changes"/>
+          <checkbox id="824" action="714" model="795" text="Use large info overlay"/>
+          <!-- nbt_decoder's trip box next to the phone's navigation bar, lower (the other overlays stay) -->
+          <checkbox id="837" action="735" model="787" text="Alternative overlay position"/>
+          <!-- CarPlay's rounded corners; unticked square ones, from the next connection on -->
+          <checkbox id="838" action="736" model="788" text="Prefer rounded corners"/>
+          <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
+          <checkbox id="839" action="737" model="780" text="Maintain Bluetooth *"/>
+          <!-- Maintain Bluetooth unticked: the controller's TEL key opens CarPlay's Phone app instead of iDrive's Telephone menu -->
+          <checkbox id="840" action="738" model="781" text="TEL to CarPlay when BT off"/>
+          <!-- Maintain Bluetooth unticked: the steering wheel's PHONE key shows the iPhone's favourites first in the cluster -->
+          <checkbox id="845" action="739" model="782" text="Favourites before Recent calls"/>
+          <!-- the controller's NAV: the picture to the front, the phone's navigation app opened -->
+          <checkbox id="846" action="740" model="783" textModel="760" text="NAV to CarPlay / Android Auto"/>
+          <!-- the car's icon in CarPlay / Android Auto: favourite button 8 instead of MENU -->
+          <checkbox id="847" action="741" model="784" text="BMW to favourite 8"/>
+          <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
+          <checkbox id="836" action="733" model="786" text="Restore audio source"/>
+          <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
+          <checkbox id="835" action="725" model="789" text="Debug interaction"/>
+          <button id="86" action="80" model="82" text="Reboot"/>
         </components>
       </hmiState>
-      <hmiState id="32" parentId="10" textModel="3" text="Android Auto">
+      <hmiState id="44" parentId="40" textModel="753" text="Reset">
         <components>
-          <label id="69" model="70" text="Android Auto startet neu"/>
+          <!-- grey, as iDrive's own question texts: the label disabled (RHMI property 1 = enabled) and not selectable (2) -->
+          <label id="841" model="754" text="Reset all values?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="842" action="731" model="755" text="Yes"/>
+          <button id="843" action="732" model="756" text="No"/>
         </components>
       </hmiState>
-      <!-- restart of the head unit: page 33 asks; page 34 has nothing selectable, reaching it starts the restart and
-           model 85 shows the result -->
-      <hmiState id="33" parentId="10" textModel="82" text="NBT neu starten">
+      <hmiState id="33" parentId="42" textModel="82" text="Reboot">
         <components>
-          <label id="87" model="83" text="NBT jetzt neu starten?"><properties><property id="2" value="false"/></properties></label>
-          <button id="88" action="81" model="84" text="Jetzt neu starten"/>
+          <!-- grey, as page 44's question -->
+          <label id="87" model="83" text="Reboot head unit now?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="88" action="81" model="755" text="Yes"/>
+          <button id="844" action="734" model="756" text="No"/>
         </components>
       </hmiState>
-      <hmiState id="34" parentId="33" textModel="82" text="NBT neu starten">
+      <!-- nothing selectable: reaching it starts the restart; model 85 shows the result -->
+      <hmiState id="34" parentId="33" textModel="82" text="Reboot">
         <components>
-          <label id="89" model="85" text="Startet neu ..."/>
-        </components>
-      </hmiState>
-      <!-- hold states 13..20, each nested in the previous one: nothing selectable, so controller turns / pushes / tilts do
-           nothing in iDrive. BACK (or tilt left) only climbs one level, so no focus event is needed for it; focusEvent 52
-           goes to the deepest level (car 2026-11-07: too many events made the HMI ignore them until a reboot). -->
-      <hmiState id="13" parentId="10" textModel="3" text="Android Auto">
-        <components>
-          <label id="41" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="14" parentId="13" textModel="3" text="Android Auto">
-        <components>
-          <label id="42" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="15" parentId="14" textModel="3" text="Android Auto">
-        <components>
-          <label id="43" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="16" parentId="15" textModel="3" text="Android Auto">
-        <components>
-          <label id="44" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="17" parentId="16" textModel="3" text="Android Auto">
-        <components>
-          <label id="45" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="18" parentId="17" textModel="3" text="Android Auto">
-        <components>
-          <label id="46" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="19" parentId="18" textModel="3" text="Android Auto">
-        <components>
-          <label id="47" model="4" text="Telefon per USB verbinden"/>
-        </components>
-      </hmiState>
-      <hmiState id="20" parentId="19" textModel="3" text="Android Auto">
-        <components>
-          <label id="48" model="4" text="Telefon per USB verbinden"/>
+          <label id="89" model="85" text="Rebooting ..."/>
         </components>
       </hmiState>
     </hmiStates>

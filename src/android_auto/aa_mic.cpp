@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Copyright (c) 2026 Valentin Radu. Taken unchanged from his fork (https://github.com/valinet/nbt-android-auto,
-// src/android_auto/aa_mic.cpp at f656542), where it is under the PolyForm Noncommercial License 1.0.0; see NOTICE.md.
 // aa_mic: the car's microphone to the phone, see aa_mic.hpp.
 #include "aa_mic.hpp"
 #include "aa_session.hpp"

@@ -12,7 +12,7 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / '.local/video-tools'))
+sys.path.insert(0, str(ROOT / 'local/video-tools'))
 import imageio_ffmpeg
 
 

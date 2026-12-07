@@ -3,7 +3,8 @@ Usage: python installer/make_payload.py [version]
        python installer/make_payload.py [version] --built build/qnx-build-<time> [--pem-dir <folder>]
 The payload contains binaries and the head-unit TLS identity; it is not committed (see .gitignore) but bundled into the
 release builds. Rebuild libNbtAndroidAuto.so in the QNX VM after any change to src/idrive/aa_entry_plugin.cpp first.
---built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders;
+--built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders,
+plus nbt_reset ("Restart system" on the Android Auto page);
 the PEM files (public NBT-AAD head-unit identity) then come from --pem-dir (default: rt/ of an existing payload,
 e.g. unpacked from a release ZIP).
 """
@@ -36,22 +37,8 @@ FILES = [
     (PROTO / 'ca.pem', 'rt/ca.pem', RT + '/ca.pem', '600'),
     (REPO / 'scripts' / 'nbt-aa-boot.sh', 'rt/boot.sh', RT + '/boot.sh', '700'),
     (REPO / 'scripts' / 'nbt-aa-restart.sh', 'rt/restart.sh', RT + '/restart.sh', '700'),
-    # Android Auto sound as "iPod over Bluetooth" (2026-11-24): boot.sh switches the mode on when these are present
-    (ENTRY / 'nbt_aa_wms', 'rt/nbt_aa_wms', RT + '/nbt_aa_wms', '700'),
-    (ENTRY / 'nbt_ipod_tap', 'rt/nbt_ipod_tap', RT + '/nbt_ipod_tap', '700'),
-    (ENTRY / 'nbt_aa_ipod', 'rt/nbt_aa_ipod', RT + '/nbt_aa_ipod', '700'),
-    (REPO / 'scripts' / 'nbt-aa-iap.sh', 'rt/iap.sh', RT + '/iap.sh', '700'),
-    # 1280-wide picture (nbt_decoder), wired CarPlay (nbt_carplay) and "Restart NBT" on the page (nbt_reset): the three
-    # GPLv3 programs from valinet's fork, see NOTICE.md. boot.sh uses nbt_decoder / nbt_carplay when they are present.
-    (ENTRY / 'nbt_decoder', 'rt/nbt_decoder', RT + '/nbt_decoder', '700'),
-    (ENTRY / 'nbt_carplay', 'rt/nbt_carplay', RT + '/nbt_carplay', '700'),
-    (ENTRY / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'),
-    # Valentin Radu's permission for binary releases: its conditions want the full text in every binary release, so it
-    # goes into the payload and onto the head unit next to his programs (the installer shows it under "Credits")
-    (REPO / 'PERMISSION-valinet-binary-releases.txt', 'rt/PERMISSION-valinet-binary-releases.txt',
-     RT + '/PERMISSION-valinet-binary-releases.txt', '644'),
-    # radio panel skip keys -> Android Auto media keys (read by nbt_knob)
-    (REPO / 'config' / 'mfl.map', 'rt/mfl.map', RT + '/mfl.map', '644'),
+    (REPO / 'scripts' / 'nbt-gpu-watch.sh', 'rt/gpu-watch.sh', RT + '/gpu-watch.sh', '700'),
+    (REPO / 'scripts' / 'nbt-a2i-shim.sh', 'rt/a2i-shim.sh', RT + '/a2i-shim.sh', '700'),
     (ENTRY / 'NbtAndroidAuto' / 'libNbtAndroidAuto.so', 'plugin/libNbtAndroidAuto.so', PLUGIN + '/libNbtAndroidAuto.so', '755'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto.xml', 'plugin/NbtAndroidAuto.xml', PLUGIN + '/NbtAndroidAuto.xml', '644'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto_ALL_Texts.zip', 'plugin/NbtAndroidAuto_ALL_Texts.zip',
@@ -73,11 +60,16 @@ def built_files(built, pem_dir):
             source = pem_dir / leaf
         elif name.startswith('plugin/') and leaf != 'libNbtAndroidAuto.so':
             source = resources / leaf
-        elif leaf in ('boot.sh', 'restart.sh', 'iap.sh', 'mfl.map', 'PERMISSION-valinet-binary-releases.txt'):
-            pass  # straight from scripts/ and config/
+        elif leaf.endswith('.sh'):
+            pass  # boot.sh, restart.sh, gpu-watch.sh: straight from scripts/
         else:
             source = programs / leaf
         result.append((source, name, target, mode))
+    # "Restart system" on the Android Auto page (src/idrive/reboot); the car-specific "gateway" file next to it is written
+    # by the installer itself (its Gateway field or the HSFZ search), not part of the payload
+    result.append((programs / 'nbt_reset', 'rt/nbt_reset', RT + '/nbt_reset', '700'))
+    # read-only test tool for the parking screen analysis (docs/PARKING-RETURN.md)
+    result.append((programs / 'nbt_hmi_peek', 'rt/nbt_hmi_peek', RT + '/nbt_hmi_peek', '700'))
     return result
 
 
@@ -86,6 +78,9 @@ def main():
     parser.add_argument('version', nargs='?', default=time.strftime('%Y.%m.%d'))
     parser.add_argument('--built', type=Path, help='output folder of scripts/build_all.py')
     parser.add_argument('--pem-dir', type=Path, default=OUT / 'rt', help='folder with cert.pem, key.pem, ca.pem')
+    parser.add_argument('--decoder', type=Path,
+                        help='nbt_decoder to include (decoder mode). Default: the one --built has '
+                             '(src/android_auto/decoder/nbt_decoder.c)')
     args = parser.parse_args()
     version = args.version
     if args.built:
@@ -100,12 +95,30 @@ def main():
         plugin_bin = ENTRY / 'NbtAndroidAuto' / 'libNbtAndroidAuto.so'
         if plugin_bin.stat().st_mtime < plugin_src.stat().st_mtime:
             sys.exit('libNbtAndroidAuto.so is older than aa_entry_plugin.cpp: rebuild it in the QNX VM first.')
+    if not args.decoder and args.built:
+        args.decoder = args.built.resolve() / 'programs' / 'nbt_decoder'
+    if args.decoder and args.decoder.is_file():
+        files = list(files) + [(args.decoder, 'rt/nbt_decoder', RT + '/nbt_decoder', '700')]
+        print('including', args.decoder, '(decoder mode, used unless decoder.off is on the car)')
+    carplay = args.built.resolve() / 'programs' / 'nbt_carplay' if args.built else None
+    if carplay and carplay.is_file():
+        files = list(files) + [(carplay, 'rt/nbt_carplay', RT + '/nbt_carplay', '700')]
+        print('including', carplay, '(CarPlay mode, used unless carplay.off is on the car)')
+    # CarPlay's car icon (2026-12-03): local/carplay.oem-icon.png, the driver's own picture (local/ is not committed),
+    # goes to the package when it is there; nbt_carplay takes it before the car's own logo (cp_airplay.c, oem_icon)
+    icon = REPO / 'local' / 'carplay.oem-icon.png'
+    if icon.is_file():
+        files = list(files) + [(icon, 'rt/carplay.oem-icon.png', RT + '/carplay.oem-icon.png', '644')]
+        print('including', icon, "(CarPlay's car icon)")
+    shim = args.built.resolve() / 'programs' / 'libnbt_a2i_shim.so' if args.built else None
+    if shim and shim.is_file():
+        files = list(files) + [(shim, 'rt/libnbt_a2i_shim.so', RT + '/libnbt_a2i_shim.so', '755')]
     if OUT.exists():
         shutil.rmtree(OUT)
     entries = []
     for source, name, target, mode in files:
         data = pems[name] if name in pems else source.read_bytes()
-        if name.endswith(('.sh', '.map', '.txt')):
+        if name.endswith('.sh'):
             data = data.replace(b'\r\n', b'\n')     # the car's shell does not accept CR
         destination = OUT / name
         destination.parent.mkdir(parents=True, exist_ok=True)

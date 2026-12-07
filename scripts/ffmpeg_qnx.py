@@ -1,25 +1,23 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 Valentin Radu
-"""FFmpeg 2.8.22 (H.264 decoder only) for our decoder program nbt_decoder, built in the QNX 6.5.0 VM.
+"""FFmpeg 2.8.22 (H.264 decoder only) for our decoder program nbt_decoder, built with the QNX 6.5.0 toolchain.
 
 With FFmpeg's VDPAU interface (hwaccel h264_vdpau): FFmpeg parses the stream and keeps the reference pictures,
 nbt_decoder hands each picture to the car's own hardware decoder (libnmsdk's VideoDecode, see nbt_decoder.c).
 There is no libvdpau: the only part used is libvdpau's header vdpau.h (MIT licence), kept in
 src/android_auto/decoder/ffmpeg/vdpau/ with a stand-in vdpau_x11.h (configure and libavcodec/vdpau.h include it).
 
-The VM has no bash, perl or yasm, so FFmpeg's configure cannot run there and its assembly cannot be assembled there.
-Instead:
+FFmpeg's configure cannot run for the QNX toolchain (no bash or perl in the former build VM, none with the Windows
+toolchain), and the toolchain has no yasm. Instead:
   - FFmpeg's configure ran once on Linux (gcc -m32, yasm, same options as below); its config.h, config.asm,
     libavutil/avconfig.h and libavutil/ffversion.h were adjusted for QNX 6.5 / GCC 4.4.2 by sanitize() and are kept in
-    src/android_auto/decoder/ffmpeg/. Values that depend on the QNX C library are probed in the VM by
-    scripts/build-ffmpeg-qnx.sh before compiling.
+    src/android_auto/decoder/ffmpeg/. Values that depend on the QNX C library are probed with the toolchain by
+    scripts/build_qnx.py before compiling.
   - src/android_auto/decoder/ffmpeg/sources.txt lists every FFmpeg file the build needs with its SHA-256,
     objects.txt the .c and .asm files that go into libavcodec.a and libavutil.a (the same objects
     "make libavcodec/libavcodec.a libavutil/libavutil.a" builds for this configuration).
-  - build_all.py takes the files from an FFmpeg checkout at tag n2.8.22 (cloned into .local/ once), assembles the .asm
-    files here with yasm 1.3.0 (the yasm on PATH, or on Windows the official yasm-1.3.0-win64.exe, downloaded once into
-    .local/, SHA-256 checked) into ELF objects, and the VM compiles the .c files with qcc and puts everything into
-    libavcodec.a and libavutil.a (scripts/build-ffmpeg-qnx.sh).
+  - build_all.py takes the files from an FFmpeg checkout at tag n2.8.22 (cloned into local/ once), assembles the .asm
+    files here with yasm 1.3.0 (on Windows always the official yasm-1.3.0-win64.exe, downloaded once into local/,
+    SHA-256 checked; elsewhere the yasm on PATH) into ELF objects, and scripts/build_qnx.py compiles the .c files with qcc and puts
+    everything into libavcodec.a and libavutil.a.
 
 FFmpeg is LGPL 2.1 or later; with these options no GPL or non-free parts are enabled.
 
@@ -50,7 +48,7 @@ CONFIGURE_ARGS = ("--enable-cross-compile --arch=x86 --cpu=i686 --target-os=qnx 
                   "--disable-avfilter --disable-swresample --disable-swscale --disable-avdevice --disable-postproc "
                   "--disable-network --disable-iconv --disable-zlib --disable-bzlib --disable-lzma --disable-sdl "
                   "--disable-xlib --disable-debug --enable-static --disable-shared")
-# fixed for QNX 6.5 / GCC 4.4.2 / binutils 2.19 (everything else the C library decides is probed in the VM)
+# fixed for QNX 6.5 / GCC 4.4.2 / binutils 2.19 (everything else the C library decides is probed by build_qnx.py)
 FIXED = {
     # GCC 4.4 / binutils 2.19: no AVX/AVX2/FMA/XOP instructions in inline assembly, no __atomic builtins (the
     # __sync ones stay: HAVE_ATOMICS_GCC, HAVE_SYNC_VAL_COMPARE_AND_SWAP), no "GCC diagnostic" inside functions.
@@ -130,7 +128,7 @@ def generate(source, cfg):
             if path.is_relative_to(source):
                 sources.add(path.relative_to(source).as_posix())
         sources.add(name)
-    # headers whose #include depends on a value the VM probes, and FFmpeg's licence texts
+    # headers whose #include depends on a probed value, and FFmpeg's licence texts
     for extra in ["libavutil/time_internal.h", "COPYING.LGPLv2.1", "LICENSE.md", "CREDITS"]:
         if (source / extra).is_file():
             sources.add(extra)
@@ -141,8 +139,8 @@ def generate(source, cfg):
 
 
 def checkout():
-    """The FFmpeg checkout used by build_all.py (cloned once into .local/, only the tag)."""
-    path = ROOT / ".local" / ("ffmpeg-" + FFMPEG_TAG)
+    """The FFmpeg checkout used by build_all.py (cloned once into local/, only the tag)."""
+    path = ROOT / "local" / ("ffmpeg-" + FFMPEG_TAG)
     if not path.exists():
         print("cloning FFmpeg", FFMPEG_TAG, "into", path, flush=True)
         subprocess.run(["git", "-c", "core.autocrlf=false", "clone", "--depth", "1", "--branch", FFMPEG_TAG,
@@ -155,26 +153,32 @@ def checkout():
 
 
 def yasm():
-    """yasm 1.3.0: the one on PATH, or on Windows the official release binary (downloaded once, SHA-256 checked)."""
-    found = shutil.which("yasm")
-    if found:
-        version = subprocess.run([found, "--version"], stdout=subprocess.PIPE).stdout.decode(errors="replace")
-        if version.startswith("yasm 1.3.0"):
-            return found
+    """yasm 1.3.0: on Windows always the official release binary (downloaded once, SHA-256 checked), never one that
+    happens to be on PATH (GitHub's Windows runners have Strawberry Perl's); elsewhere the one on PATH."""
     if os.name != "nt":
-        raise SystemExit("yasm 1.3.0 not found (install it, e.g. apt install yasm)")
-    exe = ROOT / ".local" / "yasm-1.3.0-win64.exe"
+        found = shutil.which("yasm")
+        version = subprocess.run([found, "--version"], stdout=subprocess.PIPE).stdout.decode(errors="replace") \
+            if found else ""
+        if not version.startswith("yasm 1.3.0"):
+            raise SystemExit("yasm 1.3.0 not found (install it, e.g. apt install yasm)")
+        return found
+    exe = ROOT / "local" / "yasm-1.3.0-win64.exe"
     if not exe.exists():
         exe.parent.mkdir(exist_ok=True)
         print("downloading", YASM_URL, flush=True)
         urllib.request.urlretrieve(YASM_URL, exe)
     if hashlib.sha256(exe.read_bytes()).hexdigest() != YASM_SHA256:
         raise SystemExit("yasm: SHA-256 mismatch (%s)" % exe)
+    # it is linked against the Visual C++ 2010 runtime; without it Windows refuses to start it (0xC0000135)
+    if subprocess.run([str(exe), "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode \
+            == 0xC0000135:
+        raise SystemExit("yasm-1.3.0-win64.exe needs MSVCR100.dll: install the Visual C++ 2010 x64 runtime "
+                         "(vcredist_x64.exe 2010 SP1 from Microsoft, or: choco install vcredist2010)")
     return str(exe)
 
 
 def add_ffmpeg(archive):
-    """Put the FFmpeg files from sources.txt (SHA-256 checked) into the VM archive under ffmpeg/ and the assembled
+    """Put the FFmpeg files from sources.txt (SHA-256 checked) into the work folder under ffmpeg/ and the assembled
     objects under ffmpeg-asm/."""
     source = checkout()
     assembler = yasm()
@@ -203,9 +207,9 @@ def add_ffmpeg(archive):
         data = text(OUT / name)
         archive.add("ffmpeg-config/" + name, data)
         key.update(hashlib.sha256(data).digest())
-    # the VM keeps the built libraries under this key, so FFmpeg is compiled again only when something changed
-    key.update(hashlib.sha256(text(ROOT / "scripts/build-ffmpeg-qnx.sh")).digest())
-    archive.add("build-ffmpeg-qnx.sh", text(ROOT / "scripts/build-ffmpeg-qnx.sh"), 0o700)
+    # the built libraries are kept under this key (local/ffmpeg-lib-<KEY>), so FFmpeg is compiled again only when
+    # something that goes into them changed, the build steps included
+    key.update(hashlib.sha256(text(ROOT / "scripts/build_qnx.py")).digest())
     archive.add("ffmpeg-config/KEY", key.hexdigest()[:16].encode() + b"\n")
 
 

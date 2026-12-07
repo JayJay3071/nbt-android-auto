@@ -1,7 +1,7 @@
 """Build pinned Mbed TLS and run a real TLS 1.2 memory-transport test on the VM.
 
 No vehicle access or system-library replacement. Requires Python cryptography
-(already available in .local/python-packages from the SSH setup). Generated
+(already available in local/python-packages from the SSH setup). Generated
 private keys are disposable laboratory fixtures, saved only in ignored build/.
 """
 import hashlib
@@ -30,7 +30,7 @@ def run(args, **kwargs):
 
 
 def fixtures():
-    local_packages = ROOT / ".local/python-packages"
+    local_packages = ROOT / "local/python-packages"
     if local_packages.is_dir():
         sys.path.insert(0, str(local_packages))
     from cryptography import x509
@@ -67,8 +67,8 @@ def fixtures():
 
 
 def main():
-    opts = ["-F", str(ROOT / ".local/ssh_config"), "-o",
-            "UserKnownHostsFile=" + str(ROOT / ".local/known_hosts"),
+    opts = ["-F", str(ROOT / "local/ssh_config"), "-o",
+            "UserKnownHostsFile=" + str(ROOT / "local/known_hosts"),
             "-o", "GlobalKnownHostsFile=none", "-o", "StrictHostKeyChecking=yes",
             "-o", "BatchMode=yes", "-o", "ClearAllForwardings=yes",
             "-o", "ProxyCommand=none", "-o", "ProxyJump=none",
@@ -78,7 +78,7 @@ def main():
         raise SystemExit("This workflow is restricted to the development VM")
     run(["ssh", *opts, "qnx-build", 'test "$(uname -s)" = QNX && test "$(uname -p)" = x86 && '
          'test "$(uname -r)" = 6.5.0 && test "$(id -u)" != 0'], timeout=20)
-    cache = ROOT / ".local" / f"mbedtls-{VERSION}.tar.bz2"
+    cache = ROOT / "local" / f"mbedtls-{VERSION}.tar.bz2"
     if not cache.exists():
         urllib.request.urlretrieve(URL, cache)
     if hashlib.sha256(cache.read_bytes()).hexdigest() != SHA256:

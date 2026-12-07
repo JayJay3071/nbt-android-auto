@@ -1,6 +1,3 @@
-// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
-// Copyright (c) 2026 Valentin Radu. Taken unchanged from his fork (https://github.com/valinet/nbt-android-auto,
-// src/android_auto/aa_mic.hpp at f656542), where it is under the PolyForm Noncommercial License 1.0.0; see NOTICE.md.
 // aa_mic: the car's microphone to the phone (Google Assistant, voice search), 2026-11-20.
 //
 // The phone opens the microphone over the Android Auto connection (channel 14, offered by the NBT-AAD service

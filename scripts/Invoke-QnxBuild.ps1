@@ -9,10 +9,10 @@ function Get-Sha256Hex([string]$Path) {
     finally { $stream.Dispose(); $algorithm.Dispose() }
 }
 $root = Split-Path $PSScriptRoot -Parent
-$config = Join-Path $root '.local/ssh_config'
-$known = Join-Path $root '.local/known_hosts'
+$config = Join-Path $root 'local/ssh_config'
+$known = Join-Path $root 'local/known_hosts'
 if (!(Test-Path -LiteralPath $config) -or !(Test-Path -LiteralPath $known)) {
-    throw 'First configure .local/ssh_config and verify the VM host key in .local/known_hosts. See README.md.'
+    throw 'First configure local/ssh_config and verify the VM host key in local/known_hosts. See README.md.'
 }
 $options = @('-F', $config, '-o', "UserKnownHostsFile=$known", '-o', 'GlobalKnownHostsFile=none',
     '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=publickey',

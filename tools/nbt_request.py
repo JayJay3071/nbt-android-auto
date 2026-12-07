@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-QUEUE = Path(__file__).resolve().parent.parent / '.local' / 'ssh-session'
+QUEUE = Path(__file__).resolve().parent.parent / 'local' / 'ssh-session'
 
 p = argparse.ArgumentParser()
 p.add_argument('command')

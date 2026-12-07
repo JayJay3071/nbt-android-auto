@@ -117,9 +117,8 @@ T = {
     'intro': ('Laptop per Ethernet (ENET) mit dem Auto verbinden, Zuendung an, IP und root-Passwort eingeben.',
               'Connect the laptop to the car via Ethernet (ENET), ignition on, enter IP and root password.'),
     'confirm_uninstall': ('Android Auto wirklich vom NBT entfernen?', 'Really remove Android Auto from the NBT?'),
-    'done_install': ('Fertig. Jetzt das NBT neu starten (Knopf "NBT neu starten"). Danach: Multimedia -> Android Auto '
-                     '/ CarPlay.',
-                     'Done. Now restart the NBT ("Restart NBT" button). Then: Multimedia -> Android Auto / CarPlay.'),
+    'done_install': ('Fertig. Jetzt das NBT neu starten (Knopf "NBT neu starten"). Danach im iDrive: %s.',
+                     'Done. Now restart the NBT ("Restart NBT" button). Then in iDrive: %s.'),
     'done_uninstall': ('Entfernt. Nach dem naechsten Neustart des NBT ist der Menuepunkt weg.',
                        'Removed. The menu entry is gone after the next restart of the NBT.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
@@ -448,18 +447,21 @@ def install(nbt, log, root='', gateway=''):
     if len(guard) == 2 and guard[1].isdigit() and int(guard[1]) > 0:
         log(tr('guard_was') % ' '.join(guard))
     nbt.run("rm -f '%s/boot.guard'" % (root + RT_DIR))
-    if any(e['target'].endswith('/iap.sh') for e in files):
+    # A package without iap.sh is not this project's own sound path (a test package built on valinet's release): its
+    # sound, decoder choice and Bluetooth set-up are its own, so none of the hints and defaults below apply to it.
+    own = any(e['target'].endswith('/iap.sh') for e in files)
+    if own:
         # Android Auto sound as "iPod over Bluetooth": on with every install / update (off: touch iap.off on the NBT)
         nbt.run("rm -f '%s/iap.off'" % (root + RT_DIR))
         log(tr('sound_hint'))
-    if any(e['target'].endswith('/nbt_decoder') for e in files):
+    if own and any(e['target'].endswith('/nbt_decoder') for e in files):
         if not had_decoder:
             # The first install of the 1280-wide picture path decodes with the car's own H.264 decoder (fluid on the
             # developer's car; the CPU path loads the head unit fully). Later installs keep what the "Decoder" button
             # on the page chose. nbt_decoder falls back to the CPU by itself if the car refuses the decoder.
             nbt.run("touch '%s/decoder.hw'" % (root + RT_DIR))
         log(tr('decoder_hint'))
-    if any(e['target'].endswith('/nbt_carplay') for e in files):
+    if own and any(e['target'].endswith('/nbt_carplay') for e in files):
         log(tr('carplay_hint'))
     if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
         # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
@@ -477,7 +479,19 @@ def install(nbt, log, root='', gateway=''):
     nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
-    log(tr('done_install'))
+    log(tr('done_install') % menu_place(files))
+
+
+def menu_place(files):
+    """Where iDrive shows the entry, from the plugin description in the package: its menu and its name."""
+    for entry in files:
+        if entry['target'].endswith('/NbtAndroidAuto.xml'):
+            text = entry['data'].decode('utf-8', 'replace')
+            found = re.search(r'<pluginApp applicationType="(\w+)"[^>]*\btext="([^"]+)"', text)
+            if found:
+                menu = {'OnlineServices': 'ConnectedDrive'}.get(found.group(1), found.group(1))
+                return '%s -> %s' % (menu, found.group(2))
+    return 'Multimedia -> Android Auto / CarPlay'
 
 
 def uninstall(nbt, log, root=''):
@@ -514,6 +528,7 @@ def save_logs(nbt, log, target_zip, root=''):
     sources += ['/fs/ram3/nbt-aa-plugin.log', '/fs/ram3/nbt-aa-boot.log', '/fs/ram3/nbt-aa-state', '/fs/ram3/nbt-cluster.log',
                 '/fs/ram3/nbt-aa-native/iap.log', '/fs/ram3/nbt-aa-native/btipod.log',
                 '/fs/ram3/nbt-aa-native/sound.log', root + RT_DIR + '/iap.off',
+                '/fs/ram3/nbt-aa-native/native.log', '/fs/ram3/nbt-a2i-shim.log', '/fs/ram3/nbt-cp-bt-mode',
                 '/fs/ram3/nbt-aa-native/decoder.notes', '/fs/ram3/nbt-reboot.log', root + RT_DIR + '/gateway',
                 root + RT_DIR + '/VERSION', root + RT_DIR + '/vid.dpi',
                 root + RT_DIR + '/sessions.log', root + RT_DIR + '/sessions.log.1',

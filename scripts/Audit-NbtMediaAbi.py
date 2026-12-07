@@ -1,6 +1,6 @@
 """Inspect copied ELF libraries offline. Never load or execute vehicle code.
 
-Requires pyelftools (the project's ignored .local/analysis-packages is supported).
+Requires pyelftools (the project's ignored local/analysis-packages is supported).
 Symbol presence is ABI evidence only, never proof of a working AA backend.
 """
 import argparse
@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / '.local/analysis-packages'))
+sys.path.insert(0, str(ROOT / 'local/analysis-packages'))
 from elftools.elf.elffile import ELFFile
 
 
