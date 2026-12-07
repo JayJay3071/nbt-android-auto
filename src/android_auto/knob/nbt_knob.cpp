@@ -2,7 +2,8 @@
 // since 2026-11-07).
 //
 // Observe-only: it registers one DSI client on the MOST server and receives COPIES of the controller's status messages
-// (FBlock 0xE5). Nothing is ever sent to the controller or any other function block; the HMI keeps receiving every event.
+// (FBlock 0xE5). Nothing is ever sent to the controller; the HMI keeps receiving every event. The one thing sent to the
+// car (since 2026-12-07) is the build / remove of the prompt connection b8, see prompt_conn.hpp.
 // The MOST/DSI client and the decoder are the NBT-AAD reference code (src/android_auto/knob/ref, PolyForm Noncommercial,
 // notices kept), adapted for this NBT: libsys_dsi_colibry.so.3, MOSTSubSystemIntel.DSYSMOSTServer 4.4.
 //
@@ -22,6 +23,7 @@
 // Environment: NBT_MOST_ROLE / NBT_MOST_MAJOR / NBT_MOST_MINOR, NBT_DSI_LIB, NBT_KNOB_INST, NBT_KNOB_CCS_INST,
 //              NBT_KNOB_INVERT=1, NBT_KEY_<MENU|BACK|OPTIONS|COM|MEDIA|NAV|MAP>=keycode (0 = keep for iDrive)
 #include "most/client.hpp"
+#include "prompt_conn.hpp"
 #include "car/ccs_config.hpp"
 #include "car/ccs_input.hpp"
 #include <dlfcn.h>
@@ -180,6 +182,13 @@ void onWheel(const nbt::most::View& m, void*) {
         const bool fire = match && !r.active;
         r.active = match;
         if (!fire) continue;
+        // The music entry (nbt_aa_ipod at /fs/btipod, since 2026-11-24) makes the phone a source of the car's own
+        // player, and that player answers the same key with its own "next" to the entry, which sends it to the phone.
+        // Forwarded here as well, one press skipped two or three titles (user 2026-12-07).
+        if ((r.key == 87 || r.key == 88) && access("/fs/btipod", F_OK) == 0) {
+            printf("[Wheel] key %u left to the car's player: it skips through the music entry\n", r.key);
+            continue;
+        }
         if ((r.key == 87 || r.key == 88) && !aaPlaying()) {
             printf("[Wheel] key %u not taken: Android Auto is not playing\n", r.key);
             continue;
@@ -293,6 +302,8 @@ int main(int argc, char** argv) {
     if (!most.addRoute(0x15, nbt::most::kAny, nbt::most::kAny, nbt::most::kAny, &onWheel, NULL))
         printf("[Wheel] no room on the MOST client: steering wheel keys are not observed\n");
     if (trace && !most.setTap(&onTap, NULL)) return 3;
+    const bool prompts = !trace && sends.empty();
+    if (prompts) promptconn::start(most);
     if (!most.start("NBTPROJ_KNOB")) return 3;
     printf("nbt_knob: observing the iDrive controller, forwarding to %s%s\n", g_fifo, seconds ? "" : " until SIGTERM");
     struct timespec t0, t;
@@ -309,7 +320,8 @@ int main(int argc, char** argv) {
         g_mydev = most.deviceId();
     }
     while (!g_stop) {
-        usleep(200000);
+        usleep(50000);
+        if (prompts) promptconn::poll(most);
         clock_gettime(CLOCK_MONOTONIC, &t);
         long el = (long)(t.tv_sec - t0.tv_sec);
         if (seconds && el >= seconds) break;
@@ -321,6 +333,7 @@ int main(int argc, char** argv) {
             pthread_mutex_unlock(&g_mx);
         }
     }
+    if (prompts) promptconn::stop(most);
     printf("nbt_knob: end forwarded=%u dropped=%u\n", g_sent, g_dropped);
     fflush(stdout);
     _exit(0);   // the DSI library threads are not joined; leave without running their destructors

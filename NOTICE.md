@@ -99,6 +99,18 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
+These files come from valinet's fork (<https://github.com/valinet/nbt-android-auto>), Copyright (c) 2026 Valentin Radu,
+where they are under the PolyForm Noncommercial License 1.0.0 as well:
+
+- `src/android_auto/aa_mic.cpp`, `src/android_auto/aa_mic.hpp` (the car's microphone for Android Auto), unchanged;
+  contained in the `oneplus_native` binary
+- `src/android_auto/aa_prompt_out.cpp`, `src/android_auto/aa_prompt_out.hpp` (prompts into the car's prompt
+  connection), based on his `aa_media_out.cpp` with only the prompt output kept; contained in `oneplus_native`
+- `src/android_auto/knob/prompt_conn.hpp` (build and removal of that connection), taken from his `nbt_knob.cpp`;
+  contained in the `nbt_knob` binary
+
+Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
+
 The license text is in [LICENSE-PolyForm-Noncommercial-1.0.0.md](LICENSE-PolyForm-Noncommercial-1.0.0.md) and also
 kept next to the code in [src/android_auto/LICENSE.NBT-AAD.md](src/android_auto/LICENSE.NBT-AAD.md).
 

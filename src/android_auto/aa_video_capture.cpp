@@ -15,6 +15,8 @@
 //   AASession navigation callback --> nav_status() --> /fs/ram3/nbt-aa-native/nav.state
 #include "aa_video_capture.h"
 #include "aa_session.hpp"
+#include "aa_mic.hpp"
+#include "aa_prompt_out.hpp"
 #include "h264_sps_timing.hpp"
 #include <sys/socket.h>
 #include <sys/select.h>
@@ -605,72 +607,265 @@ void focus_request(bool projected, uint32_t reason, void*)
     g_refocus_at = (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000 + 500;
 }
 
-// Media sound over USB (NBT_AA_AUDIO_FIFO set by native_service, 2026-11-11): the PCM of every started 48 kHz stereo
-// stream goes into the FIFO that nbt_a2i_play reads. Never blocks the session thread: what does not fit is dropped.
+// Sound over USB (NBT_AA_AUDIO_FIFO set by native_service, 2026-11-11): 48 kHz stereo PCM into the FIFO that the
+// service's sound program reads (nbt_aa_wms, "iPod over Bluetooth"). Since 2026-11-29 the prompts are mixed in, as
+// nbt_carplay does it (cp_audio.c, fifo_pump): the guidance channel (8: navigation prompts, the Assistant's answers;
+// the service keeps it a GUIDANCE sink with NBT_GUIDANCE_BT=0) and the system channel (16, if the phone has one),
+// brought to 48 kHz stereo, with the music turned down under them. They are heard while the car plays this project's
+// Bluetooth entry, like the music.
+// Who sets the pace (car 2026-11-30: a prompt over music stuttered about ten times a second, and so did the music):
+// nothing here runs on a clock, sound is passed on as the phone delivers it. Music and prompt come in packets of their
+// own, at different moments; writing "whatever is there" put a piece of music without prompt and a piece of prompt
+// without music one after the other, twice the sound per second, which the sound program then cut back. So while the
+// music runs (a packet in the last 250 ms) it alone decides how much is written, and the prompt, which waits for a
+// reserve first, is laid over exactly that much. Without music the prompt is passed on as it comes.
+// A prompt without music (the Assistant's pings and answer, a navigation prompt while the player is paused) is not
+// heard on that path: car 2026-12-01, the answer was written and read by the car's player, yet silent, and writing
+// "playing" into media.state meanwhile (2026-12-01 to 12-07) did not change that. It goes to the car's prompt
+// connection instead (aa_prompt_out.hpp, NBT_AA_PROMPT_OUT). Which way a prompt goes is decided when it starts and
+// kept until it has been quiet for half a second.
+// The session thread only queues (car 2026-11-11: waiting for a full FIFO there held up the session, the phone
+// throttled the video and the session ended right when the music started; a single non-blocking write lost most of
+// every 8 KB packet, because the FIFO is smaller than that, and the sound was badly distorted).
 uint32_t g_audio_rate[256], g_audio_channels[256];
 int g_audio_fd = -1;
 unsigned long long g_audio_bytes, g_audio_lost;
 pthread_mutex_t g_audio_m = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t g_audio_cv = PTHREAD_COND_INITIALIZER;
-std::deque<std::vector<uint8_t> > g_audio_q;
+std::deque<int16_t> g_audio_q, g_prompt_q;   // 48 kHz stereo samples (left, right, ...), guarded by g_audio_m
+struct AudioResample {                       // per channel: the last input frame and the place between two frames
+    int l, r;
+    unsigned pos;
+} g_audio_rs[256];
+bool g_prompt_live = false;                  // a prompt is being mixed in (it started with a reserve)
+long long g_prompt_since = 0;                // when the waiting prompt began to arrive
+long long g_music_at = -100000;              // when the last music packet came
+unsigned long long g_audio_in[256];          // bytes per channel since its stream started
+unsigned long long g_prompt_dry;             // prompt pieces under running music: one per prompt, more = it ran out
+enum { kRouteNone, kRouteMix, kRouteOut };
+int g_prompt_route = kRouteNone;             // the running prompt: into the music's path, or to the prompt output
+bool g_prompt_out = false;                   // the prompt output is there (aa_prompt_out started)
+long long g_prompt_at = -100000;             // when prompt sound last came
 volatile bool g_audio_stop = false;
 long long now_ms();
+
+const size_t kMediaLimit = 2 * 48000 * 2;    // samples: about 2 s, then the player is not taking the sound
+const size_t kPromptLimit = 5 * 48000 * 2;
+const size_t kPromptReserve = 7200 * 2;      // 150 ms before a prompt starts, against gaps inside a word
+
+bool prompt_channel(uint8_t channel)
+{
+    return channel == 8 || channel == 16;
+}
 
 void audio_state(uint8_t channel, bool started, uint32_t rate, uint32_t channels, void*)
 {
     g_audio_rate[channel] = started ? rate : 0;
     g_audio_channels[channel] = started ? channels : 0;
-    printf("AA_AUDIO channel %u %s rate=%u channels=%u (so far %llu bytes played, %llu dropped)\n", (unsigned)channel,
-           started ? "started" : "stopped", (unsigned)rate, (unsigned)channels, g_audio_bytes, g_audio_lost);
+    if (started) {
+        const AudioResample fresh = {0, 0, 0};
+        pthread_mutex_lock(&g_audio_m);
+        g_audio_rs[channel] = fresh;
+        pthread_mutex_unlock(&g_audio_m);
+    }
+    printf("AA_AUDIO channel %u %s rate=%u channels=%u, %llu bytes came on it (in all %llu bytes played, %llu dropped, "
+           "%llu prompt pieces under music)\n", (unsigned)channel, started ? "started" : "stopped", (unsigned)rate,
+           (unsigned)channels, g_audio_in[channel], g_audio_bytes, g_audio_lost, g_prompt_dry);
+    g_audio_in[channel] = 0;
+}
+
+// frames of 16-bit PCM (rate, 1 or 2 channels) -> 48 kHz stereo at the end of q, straight lines between the samples
+void audio_to_48k(std::deque<int16_t>& q, AudioResample& rs, const uint8_t* pcm, size_t n, uint32_t rate,
+                  uint32_t channels)
+{
+    const size_t frames = n / (2 * channels);
+    for (size_t f = 0; f < frames; ++f) {
+        const uint8_t* s = pcm + f * 2 * channels;
+        const int l = (int16_t)(s[0] | (s[1] << 8));
+        const int r = channels > 1 ? (int16_t)(s[2] | (s[3] << 8)) : l;
+        if (rate == 48000) {
+            q.push_back((int16_t)l);
+            q.push_back((int16_t)r);
+            continue;
+        }
+        while (rs.pos < 48000) {                 // the outputs between the last frame and this one
+            q.push_back((int16_t)(rs.l + (int)(((long long)(l - rs.l) * rs.pos) / 48000)));
+            q.push_back((int16_t)(rs.r + (int)(((long long)(r - rs.r) * rs.pos) / 48000)));
+            rs.pos += rate;                      // one output = rate / 48000 of an input frame
+        }
+        rs.pos -= 48000;
+        rs.l = l;
+        rs.r = r;
+    }
 }
 
 void audio_frame(uint8_t channel, const uint8_t* pcm, size_t n, uint64_t, void*)
 {
-    // channel 9 is the media sink; it also counts when no stream start was reported for it
-    const bool media = (g_audio_rate[channel] == 48000 && g_audio_channels[channel] == 2) ||
-                       (channel == 9 && !g_audio_rate[channel]);
-    if (!media || !n)
-        return;
-    // The session thread only queues the packet (car 2026-11-11: waiting for a full FIFO here held up the session, the
-    // phone throttled the video and the session ended right when the music started; a single non-blocking write lost
-    // most of every 8 KB packet, because the FIFO is smaller than that, and the sound was badly distorted).
-    pthread_mutex_lock(&g_audio_m);
-    if (g_audio_q.size() >= 48) { // about 2 s: the player is not taking the sound
-        g_audio_lost += g_audio_q.front().size();
-        g_audio_q.pop_front();
+    uint32_t rate = g_audio_rate[channel], channels = g_audio_channels[channel];
+    const bool prompt = prompt_channel(channel);
+    g_audio_in[channel] += n;
+    if (!rate && channel == 9) {                 // the media sink also counts when no stream start was reported for it
+        rate = 48000;
+        channels = 2;
     }
-    g_audio_q.push_back(std::vector<uint8_t>(pcm, pcm + (n & ~(size_t)3)));
+    if (!rate && prompt) {                       // what the phone uses for speech when nothing else was agreed
+        rate = 16000;
+        channels = 1;
+    }
+    const bool media = !prompt && rate == 48000 && channels == 2;
+    if ((!media && !prompt) || !n || rate < 8000 || rate > 48000 || channels < 1 || channels > 2)
+        return;
+    std::deque<int16_t>& q = prompt ? g_prompt_q : g_audio_q;
+    const size_t limit = prompt ? kPromptLimit : kMediaLimit;
+    pthread_mutex_lock(&g_audio_m);
+    if (prompt) {
+        const long long now = now_ms();
+        if (g_prompt_q.empty())
+            g_prompt_since = now;
+        if (now - g_prompt_at >= 500 && !g_prompt_live)
+            g_prompt_route = kRouteNone;         // a new prompt: its way is decided when it starts
+        g_prompt_at = now;
+    } else
+        g_music_at = now_ms();
+    audio_to_48k(q, g_audio_rs[channel], pcm, n, rate, channels);
+    if (q.size() > limit) {
+        const size_t cut = (q.size() - limit + 1) & ~(size_t)1;
+        g_audio_lost += cut * 2;
+        q.erase(q.begin(), q.begin() + cut);
+    }
     pthread_cond_signal(&g_audio_cv);
     pthread_mutex_unlock(&g_audio_m);
 }
 
-// own thread: sound queue -> FIFO of nbt_a2i_play, every packet completely
+// A waiting prompt starts once its reserve is there, and then gets its way: without running music to the prompt
+// output, if there is one. Call with g_audio_m held.
+void prompt_gate(long long now)
+{
+    if (!g_prompt_live && !g_prompt_q.empty() &&
+        (g_prompt_q.size() >= kPromptReserve || now - g_prompt_since >= 150)) {
+        g_prompt_live = true;
+        if (g_prompt_route == kRouteNone) {
+            g_prompt_route = g_prompt_out && now - g_music_at >= 250 ? kRouteOut : kRouteMix;
+            printf("AA_AUDIO prompt -> %s\n", g_prompt_route == kRouteOut ? "the car's prompt connection (no music running)"
+                                                                           : "the music's path");
+        }
+    }
+    if (g_prompt_q.empty()) {
+        if (g_prompt_live && g_prompt_route == kRouteMix && now - g_music_at < 250)
+            ++g_prompt_dry;
+        g_prompt_live = false;
+    }
+}
+
+// aa_prompt_out's thread (aa_prompt_out.hpp, Source)
+bool prompt_out_pending()
+{
+    pthread_mutex_lock(&g_audio_m);
+    const long long now = now_ms();
+    prompt_gate(now);
+    const bool pending = g_prompt_route == kRouteOut && (!g_prompt_q.empty() || now - g_prompt_at < 300);
+    pthread_mutex_unlock(&g_audio_m);
+    return pending;
+}
+
+void prompt_out_fill(int16_t* out, size_t frames, bool play)
+{
+    pthread_mutex_lock(&g_audio_m);
+    prompt_gate(now_ms());
+    for (size_t i = 0; i < frames; ++i) {
+        int16_t l = 0, r = 0;
+        if (play && g_prompt_live && g_prompt_route == kRouteOut && !g_prompt_q.empty()) {
+            l = g_prompt_q[0];
+            r = g_prompt_q[1];
+            g_prompt_q.pop_front();
+            g_prompt_q.pop_front();
+            g_audio_bytes += 4;
+        }
+        out[2 * i] = l;
+        out[2 * i + 1] = r;
+    }
+    pthread_mutex_unlock(&g_audio_m);
+}
+
+void prompt_out_failed()   // no b8 on this car: from now on every prompt goes into the music's path
+{
+    pthread_mutex_lock(&g_audio_m);
+    g_prompt_out = false;
+    if (g_prompt_route == kRouteOut)
+        g_prompt_route = kRouteMix;
+    pthread_cond_signal(&g_audio_cv);
+    pthread_mutex_unlock(&g_audio_m);
+}
+
+// Up to max_frames of the mix into out; 0 while there is nothing to play. Call with g_audio_m held.
+size_t audio_mix(int16_t* out, size_t max_frames, long long now)
+{
+    static double duck = 1.0;                    // the music's volume, 0.25 under a prompt
+    prompt_gate(now);
+    const bool mixing = g_prompt_live && g_prompt_route == kRouteMix;
+    size_t frames = g_audio_q.size() / 2;        // the music as it came
+    if (mixing && now - g_music_at >= 250 && g_prompt_q.size() / 2 > frames)
+        frames = g_prompt_q.size() / 2;          // no music running: the prompt as it came
+    if (frames > max_frames)
+        frames = max_frames;
+    for (size_t i = 0; i < frames; ++i) {
+        int l = 0, r = 0;
+        const bool p = mixing && !g_prompt_q.empty();
+        if (p && duck > 0.25)
+            duck -= 1.0 / 2400;                  // down in 40 ms
+        else if (!p && duck < 1.0)
+            duck += 1.0 / 24000;                 // back up in 0.4 s
+        if (!g_audio_q.empty()) {
+            l = (int)(g_audio_q[0] * duck);
+            r = (int)(g_audio_q[1] * duck);
+            g_audio_q.pop_front();
+            g_audio_q.pop_front();
+        }
+        if (p) {
+            l += g_prompt_q[0];
+            r += g_prompt_q[1];
+            g_prompt_q.pop_front();
+            g_prompt_q.pop_front();
+        }
+        out[2 * i] = (int16_t)(l > 32767 ? 32767 : l < -32768 ? -32768 : l);
+        out[2 * i + 1] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+    }
+    return frames;
+}
+
+// own thread: the mix -> FIFO of the sound program, every block completely
 void* audio_writer(void*)
 {
+    static int16_t block[2 * 2048];
     for (;;) {
         pthread_mutex_lock(&g_audio_m);
-        while (g_audio_q.empty() && !g_audio_stop)
-            pthread_cond_wait(&g_audio_cv, &g_audio_m);
-        if (g_audio_stop) {
-            pthread_mutex_unlock(&g_audio_m);
-            return 0;
+        size_t frames = 0;
+        while (!g_audio_stop && !(frames = audio_mix(block, 2048, now_ms()))) {
+            if (g_prompt_q.empty() || g_prompt_route == kRouteOut)
+                pthread_cond_wait(&g_audio_cv, &g_audio_m);
+            else {                               // a prompt is collecting its reserve
+                pthread_mutex_unlock(&g_audio_m);
+                usleep(20000);
+                pthread_mutex_lock(&g_audio_m);
+            }
         }
-        std::vector<uint8_t> item;
-        item.swap(g_audio_q.front());
-        g_audio_q.pop_front();
         pthread_mutex_unlock(&g_audio_m);
+        if (g_audio_stop)
+            return 0;
+        const uint8_t* item = (const uint8_t*)block;
+        const size_t size = frames * 4;
         if (g_audio_fd < 0) {
             const char* path = getenv("NBT_AA_AUDIO_FIFO");
             g_audio_fd = path ? open(path, O_WRONLY | O_NONBLOCK) : -1;
             if (g_audio_fd < 0) {
-                g_audio_lost += item.size();
+                g_audio_lost += size;
                 continue;
             }
         }
         size_t off = 0;
         const long long give_up = now_ms() + 1000;
-        while (off < item.size() && !g_audio_stop) {
-            ssize_t k = write(g_audio_fd, &item[off], item.size() - off);
+        while (off < size && !g_audio_stop) {
+            ssize_t k = write(g_audio_fd, item + off, size - off);
             if (k > 0) {
                 off += (size_t)k;
                 continue;
@@ -685,7 +880,7 @@ void* audio_writer(void*)
                 select(g_audio_fd + 1, 0, &set, 0, &t);
                 continue;
             }
-            // the player is gone or stuck: start again with the next packet (whole sample frames are kept by padding)
+            // the player is gone or stuck: start again with the next block (whole sample frames are kept by padding)
             if (off & 3) {
                 static const uint8_t zero[4] = {0, 0, 0, 0};
                 ssize_t r = write(g_audio_fd, zero, 4 - (off & 3));
@@ -698,7 +893,7 @@ void* audio_writer(void*)
             break;
         }
         g_audio_bytes += off;
-        g_audio_lost += item.size() - off;
+        g_audio_lost += size - off;
     }
 }
 
@@ -1129,6 +1324,16 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
                 session.setAudioFrameCallback(audio_frame, 0);
             }
         }
+        // the car's microphone to the phone while it asks for it (Google Assistant, voice search), aa_mic.hpp
+        nbt::mic::start(session);
+        // prompts without music over the car's prompt connection (aa_prompt_out.hpp)
+        if (getenv("NBT_AA_AUDIO_FIFO") && getenv("NBT_AA_PROMPT_OUT")) {
+            const nbt::promptout::Source source = {prompt_out_pending, prompt_out_fill, prompt_out_failed};
+            const bool on = nbt::promptout::start(getenv("NBT_AA_PROMPT_OUT"), source);
+            pthread_mutex_lock(&g_audio_m);
+            g_prompt_out = on;
+            pthread_mutex_unlock(&g_audio_m);
+        }
     }
     setenv("NBT_VID_RES", "1", 0); // 800x480 unless the service asks for 1280x720 (res720)
     printf("AA_VIDEO_CAPTURE_BEGIN max_seconds=%u max_bytes=8388608 max_frames=%u no_display=1 no_audio_playback=1\n",
@@ -1143,6 +1348,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     bool have_writer = false;
     if (c.live) {
         if (pthread_create(&writer, 0, live_writer, &c)) {
+            nbt::mic::stop();
             session.stop();
             close(pair[1]);
             close(c.data);
@@ -1158,6 +1364,7 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
             pthread_mutex_unlock(&c.queue.m);
             pthread_join(writer, 0);
         }
+        nbt::mic::stop();
         session.stop();
         close(pair[1]);
         close(c.data);
@@ -1284,6 +1491,8 @@ extern "C" int nbt_video_capture_run(nbt_capture_transfer transfer, void* contex
     if (bye_until)
         printf("AA_BYEBYE %s\n", session.isActive() ? "session still open: closing it" : "session ended cleanly");
     shutdown(c.socket, SHUT_RDWR);
+    nbt::promptout::stop();
+    nbt::mic::stop();   // before the session: the capture sends to it
     session.stop();
     if (c.live) {
         unlink("/fs/ram3/nbt-aa-native/nav.state");

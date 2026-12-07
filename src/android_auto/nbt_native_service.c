@@ -921,6 +921,20 @@ int main(int argc, char** argv)
         setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
         setenv("NBT_AA_AUDIO_FIFO", RUNTIME_DIR "/audio.fifo", 1);
         setenv("NBT_SDR_DROP", "2,4", 1);
+        /* Prompts and the car's microphone over USB (2026-11-29). Channel 8 stays a GUIDANCE sink: the NBT-AAD SDR
+         * builder otherwise retypes it to SYSTEM_AUDIO ("nav prompts over Bluetooth") and the phone speaks its
+         * navigation prompts and the Assistant's answers over its own Bluetooth sound, which is not heard during a
+         * session. oneplus_native mixes them into audio.fifo and gives the phone the car's microphone (aa_mic).
+         * The file voice.off in the runtime directory brings back the state before: no prompts, no microphone.
+         * A prompt without music goes over the car's prompt connection (2026-12-07, aa_prompt_out.hpp: input_stereo_3
+         * over b8, which nbt_knob builds); the file prompts.mix keeps every prompt in the music's path. */
+        unlink("/fs/ram3/nbt-aa-prompt");
+        if (access("voice.off", F_OK) != 0) {
+            setenv("NBT_GUIDANCE_BT", "0", 1);
+            if (access("prompts.mix", F_OK) != 0)
+                setenv("NBT_AA_PROMPT_OUT", "input_stereo_3", 0);
+        } else
+            setenv("NBT_MIC", "0", 1);
     }
 
     /* Decoder mode right after boot (valinet's car, 2026-11-18, DECODER.md in his fork): a picture shown before iDrive is
