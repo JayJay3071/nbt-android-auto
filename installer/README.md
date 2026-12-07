@@ -76,8 +76,9 @@ Display.
 
 **Deinstallieren** entfernt genau die beiden installierten Ordner. **Diagnose-Logs speichern** lädt die Protokolle als
 ZIP herunter, z. B. für Fehlermeldungen. Seit 2026.11.28 stehen darin auch die Software-Version und die Uhr des NBT
-(`versions.txt`). **NBT neu starten** schickt nach einer Rückfrage denselben Neustart wie der Knopf auf der Seite; das
-Paket muss dafür installiert sein.
+(`versions.txt`). **NBT neu starten** schickt nach einer Rückfrage denselben Neustart wie der Knopf auf der Seite,
+aber direkt vom Computer an das Gateway des Autos: Es geht auch, wenn nichts (mehr) auf dem NBT installiert ist,
+und braucht kein Passwort. Nach dem Deinstallieren fragt der Installer deshalb ebenfalls nach dem Neustart.
 
 ## Was auf das NBT geschrieben wird
 
