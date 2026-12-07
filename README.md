@@ -198,7 +198,8 @@ NbtAndroidAuto (HMI plugin) ── menu entry, status page, buttons, autostart v
 
 More: [docs/DECODER.md](docs/DECODER.md), [docs/CARPLAY.md](docs/CARPLAY.md),
 [docs/HW-VIDEO-PATH.md](docs/HW-VIDEO-PATH.md) (the stock player path of earlier versions),
-[docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md), [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md). Older experiments (PNG pipeline, WAL sprites, first hello-world plugin)
+[docs/CLUSTER-HUDTERMINAL.md](docs/CLUSTER-HUDTERMINAL.md), [docs/ANDROID-AUTO.md](docs/ANDROID-AUTO.md),
+[docs/NBT-LAZY-START.md](docs/NBT-LAZY-START.md) (opt-in, experimental). Older experiments (PNG pipeline, WAL sprites, first hello-world plugin)
 are kept in [docs/history/](docs/history/) for reference.
 
 ## Repository layout

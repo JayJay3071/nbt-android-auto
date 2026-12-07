@@ -83,6 +83,11 @@ void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); 
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
 // QNX spawn() into a new process group, no zombie, stdin/out/err /dev/null. Rate-limited to one start per 30 s.
 const char* const kBoot="/var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh";
+// opt-in (2026-12, see issue #51): with this file the plugin does not start the service on its own
+// at HMI start; opening the "Android Auto / CarPlay" entry (entryFocus) starts it, as before. Without the file: unchanged
+// 15 s autostart. Read once in create(), so it takes effect at the next start of the HMI.
+const char* const kLazyStart="/var/opt/hmi/data/rw/NbtAndroidAutoRT/lazy.start";
+bool lazyStart() { return access(kLazyStart,F_OK)==0; }
 long g_lastLaunch=0;
 long mono_s() { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (long)t.tv_sec; }
 void launchService() {
@@ -510,7 +515,9 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kSysGoState,kFocus,onSysGo);
     created=true;
     touch(kHidden);   // nothing is shown before the page is opened
-    {
+    if(lazyStart()){
+        plog("autostart skipped (lazy.start)");
+    }else{
         pthread_attr_t at; pthread_t th;
         pthread_attr_init(&at); pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
         pthread_create(&th,&at,autostartThread,0);
