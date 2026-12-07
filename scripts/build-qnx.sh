@@ -109,7 +109,7 @@ else
   done
   cd $W/src/carplay
   for c in nbt_carplay cp_util cp_acp cp_usb cp_lockdown cp_iap2 cp_ncm cp_net_lwip cp_bplist cp_crypto cp_airplay \
-           cp_screen cp_audio cp_mic cp_input lwip_port/sys_arch; do
+           cp_screen cp_audio cp_mic cp_echo cp_input lwip_port/sys_arch; do
     $CC -O2 -Wall -Wextra -Wc,-std=gnu99 $CPINC -c $c.c -o $W/carplay-obj/cp-`basename $c`.o || ok=0
   done
   if test $ok = 1 && $CC $W/carplay-obj/*.o $TLSLIBS -lusbdi -o $OUT/nbt_carplay; then

@@ -117,6 +117,7 @@ the keys come from nbt_knob's `input.fifo`, as for Android Auto. One run = one i
 | `cp_airplay.c`, `cp_bplist.c`, `cp_crypto.c` | AirPlay: /info (1280x480, knob, no touch), pair-setup (SRP, PIN 3939, Ed25519 with Monocypher), pair-verify (X25519), encrypted control connection, auth-setup (the chip), SETUP, event connection, timing, feedback |
 | `cp_screen.c` | Screen stream (type 110) decrypted, AVCC -> Annex B with an access unit delimiter after each frame. On a still screen the iPhone sends no frames, so after 3 s without one it is asked for a key frame (nbt_decoder hides its window after 5 s without a picture) |
 | `cp_audio.c`, `cp_mic.c` | LPCM streams -> 48 kHz stereo -> media `input_stereo_1`; prompts on it too or, while another source plays, `input_stereo_3` over b8 (as for Android Auto); microphone `/output_multich_0` -> the iPhone |
+| `cp_echo.c` | Echo gate for calls (since 2026.11.29, not car-tested): measures after how many milliseconds the speakers are heard by the microphone (loudness curves of both, once a second) and turns the microphone down while the other side is heard; the delay is kept in `carplay/echo-delay`. Off: `--echo off` in `carplay.args`. `--call-latency-ms N` (a test) reports N ms as the output latency of calls to the iPhone instead. Host test: `test_echo_host.c`. |
 | `cp_input.c` | Knob turns -> knob wheel, tilts -> knob x / y, push -> select, BACK -> back, media keys -> media HID, voice -> Siri. `NBT_KNOB_INVERT=1` turns the wheel around |
 
 ## Debugging

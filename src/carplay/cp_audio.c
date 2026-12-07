@@ -11,9 +11,12 @@
  * (input_stereo_3) over connection b8, which nbt_knob builds while /fs/ram3/nbt-aa-prompt exists and reports with
  * /fs/ram3/nbt-aa-prompt-ready. --audio-dump DIR: each stream also as a WAV file as it came (before conversion).
  */
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -131,7 +134,7 @@ struct stream {
     unsigned long long packets, bad, lost;   /* lost: gaps in the RTP sequence numbers (heard as short drop-outs) */
     unsigned seq;
     FILE* wav;
-    unsigned wav_bytes;
+    unsigned wav_bytes, wav_limit;   /* limit 0: none (--audio-dump) */
 };
 
 static struct stream g_s[3];   /* types 100, 101, 102 */
@@ -153,6 +156,50 @@ int audio_rate(unsigned long long format, int* channels)
     }
     *channels = 0;
     return 0;   /* AAC, Opus, ...: not taken */
+}
+
+static void wav_header(FILE* f, int rate, int channels, unsigned bytes);
+static long long g_call_stamp;   /* names the files of the running call; 0: no call */
+
+FILE* audio_call_dump(const char* kind, int rate, int channels)
+{
+    char path[300];
+    struct dirent* e;
+    DIR* d;
+    FILE* f;
+    int files = 0;
+    if (!g_opt.call_dump || !g_call_stamp)
+        return 0;
+    mkdir(g_opt.call_dump, 0700);
+    d = opendir(g_opt.call_dump);
+    while (d && (e = readdir(d)) != 0)
+        files += strstr(e->d_name, ".wav") != 0;
+    if (d)
+        closedir(d);
+    if (files >= 8) {
+        say("call dump: %s already holds %d files, nothing more is written", g_opt.call_dump, files);
+        return 0;
+    }
+    snprintf(path, sizeof(path), "%s/call-%lld-%s.wav", g_opt.call_dump, g_call_stamp, kind);
+    f = fopen(path, "wb");
+    if (f)
+        wav_header(f, rate, channels, 0);
+    say("call dump: %s%s", path, f ? "" : " could not be opened");
+    return f;
+}
+
+void audio_dump_write(FILE* f, const void* data, unsigned n, unsigned* written, unsigned limit)
+{
+    if (limit && *written + n > limit)
+        return;
+    fwrite(data, 1, n, f);
+    *written += n;
+}
+
+void audio_dump_close(FILE* f, int rate, int channels, unsigned bytes)
+{
+    wav_header(f, rate, channels, bytes);
+    fclose(f);
 }
 
 static void wav_header(FILE* f, int rate, int channels, unsigned bytes)
@@ -229,10 +276,8 @@ static void* stream_thread(void* arg)
             pcm[i] = pcm[i + 1];
             pcm[i + 1] = t;
         }
-        if (s->wav) {
-            fwrite(pcm, 1, m & ~1u, s->wav);
-            s->wav_bytes += m & ~1u;
-        }
+        if (s->wav)
+            audio_dump_write(s->wav, pcm, m & ~1u, &s->wav_bytes, s->wav_limit);
         frames = m / (2u * (unsigned)s->channels);
         pthread_mutex_lock(&g_m);
         for (i = 0; i < frames; ++i) {
@@ -268,6 +313,8 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         return -1;
     }
     s->queue = type == 100 && !strcmp(audio_type, "media") ? Q_MEDIA : Q_PROMPT;
+    if (type == 100)
+        echo_call(!strcmp(audio_type, "telephony"));
     memcpy(s->key, key, 32);
     s->data = net_udp(0, &s->data_port);
     s->control = net_udp(0, &s->control_port);
@@ -282,6 +329,10 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         s->wav = fopen(path, "wb");
         if (s->wav)
             wav_header(s->wav, s->rate, s->channels, 0);
+    } else if (type == 100) {
+        g_call_stamp = !strcmp(audio_type, "telephony") ? (long long)time(0) : 0;
+        s->wav = audio_call_dump("far", s->rate, s->channels);
+        s->wav_limit = (unsigned)(s->rate * s->channels * 2 * 60);
     }
     if (pthread_create(&s->thread, 0, stream_thread, s)) {
         net_close(s->data);
@@ -312,6 +363,10 @@ void audio_stream_close(int type)
             fclose(s->wav);
         }
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
+        if (s->type == 100) {
+            echo_call(0);
+            g_call_stamp = 0;
+        }
         pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
@@ -497,9 +552,20 @@ static int g_fifo = -1;
 static void fifo_pump(void)
 {
     static short b[2 * 960];
-    unsigned n;
+    unsigned n, prompt;
+    /* Who sets the pace (car 2026-11-30: a prompt or Siri over music stuttered about ten times a second): nothing
+     * here runs on a clock. Music and prompt come in packets of their own; writing "the longer of the two" wrote a
+     * piece of music without prompt, then a piece of prompt without music, twice the sound per second, which the
+     * sound program cut back. While the music runs (a packet in the last 250 ms) it alone decides how much is
+     * written and the prompt is laid over that; the prompt waits for 150 ms of reserve first (q_take). Without
+     * music the prompt is passed on as it comes, once its reserve is there. */
     pthread_mutex_lock(&g_m);
-    n = g_q[Q_MEDIA].count > g_q[Q_PROMPT].count ? g_q[Q_MEDIA].count : g_q[Q_PROMPT].count;
+    n = g_q[Q_MEDIA].count;
+    if (g_q[Q_PROMPT].waiting && g_q[Q_PROMPT].count && ms_now() - g_q[Q_PROMPT].last_in >= 100)
+        g_q[Q_PROMPT].waiting = 0;   /* a sound shorter than the reserve: nothing more is coming */
+    prompt = g_q[Q_PROMPT].waiting && g_q[Q_PROMPT].count < g_q[Q_PROMPT].reserve ? 0 : g_q[Q_PROMPT].count;
+    if (prompt > n && ms_now() - g_q[Q_MEDIA].last_in >= 250)
+        n = prompt;
     pthread_mutex_unlock(&g_m);
     if (!n) {
         sleep_ms(5);
@@ -508,6 +574,7 @@ static void fifo_pump(void)
     if (n > 960)
         n = 960;
     mix_main(b, n);
+    echo_out(b, n, ms_now());
     if (g_fifo < 0)
         g_fifo = open(g_fifo_path, O_WRONLY | O_NONBLOCK);   /* fails while nobody reads */
     if (g_fifo >= 0 && write(g_fifo, b, n * 4) < 0 && errno != EAGAIN) {
@@ -625,7 +692,7 @@ int audio_start(void)
     g_fifo_path = getenv("NBT_AA_AUDIO_FIFO");
     if (g_fifo_path) {   /* no reserve: the reader of the FIFO buffers; prompts are mixed in (g_elsewhere stays 0) */
         q_init(&g_q[Q_MEDIA], "media", RATE * 2, 0);
-        q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, 0);
+        q_init(&g_q[Q_PROMPT], "prompts", RATE * 3, RATE * 15 / 100);
         say("audio: main output into %s (the service's sound program)", g_fifo_path);
         g_audio_stop = 0;
         if (pthread_create(&g_main_thread, 0, main_thread, 0))

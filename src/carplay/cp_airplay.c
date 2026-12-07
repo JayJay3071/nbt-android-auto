@@ -444,7 +444,16 @@ static void latency(struct bp* list, int type, const char* audio_type)
     if (audio_type)
         bp_set(e, "audioType", bp_str(audio_type));
     bp_set(e, "inputLatencyMicros", bp_int(0));
-    bp_set(e, "outputLatencyMicros", bp_int(0));
+    /* --call-latency-ms (a test): how long a call's sound takes to the speakers here, for the iPhone's own echo
+     * handling */
+    {
+        long long ms = g_opt.call_latency_ms;
+        if (ms < 0)   /* auto: what cp_echo.c measured, less about 30 ms for the microphone's own way */
+            ms = echo_delay_ms() > 30 ? echo_delay_ms() - 30 : 0;
+        bp_set(e, "outputLatencyMicros", bp_int(audio_type && !strcmp(audio_type, "telephony") ? ms * 1000 : 0));
+        if (ms && audio_type && !strcmp(audio_type, "telephony"))
+            say("airplay: calls are reported with %lld ms output latency", ms);
+    }
 }
 
 static void format(struct bp* list, int type, const char* audio_type, unsigned long long out, unsigned long long in)

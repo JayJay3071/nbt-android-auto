@@ -38,8 +38,9 @@ static void* mic_thread(void* arg)
     const unsigned per_packet = g_frames > 0 ? (unsigned)g_frames : (unsigned)g_rate / 50;   /* 20 ms */
     short* pkt = (short*)malloc(per_packet * 2 * (unsigned)g_channels);
     unsigned char* wire = (unsigned char*)malloc(12 + per_packet * 2 * (unsigned)g_channels + 16 + 8);
-    unsigned n = 0, pos = 0, seq = 0, ts = 0;
+    unsigned n = 0, pos = 0, seq = 0, ts = 0, dumped = 0;
     unsigned long long counter = 0, sent = 0;
+    FILE* dump = 0;
     int prev = 0, s = -1, r;
     (void)arg;
     if (!pkt || !wire || in_ch < 1 || in_rate < 8000 || a2i_load(&a)) {
@@ -74,6 +75,7 @@ static void* mic_thread(void* arg)
         goto out;
     }
     flag_set(MIC_FLAG, 0);
+    dump = audio_call_dump("mic", (int)in_rate, (int)in_ch);   /* --call-dump: the microphone as the car delivers it */
     say("mic: %s %u Hz %u ch -> %d Hz %d ch, %u frames per packet, gain %d", endpoint, in_rate, in_ch, g_rate,
         g_channels, per_packet, gain);
     while (!g_closing && !g_stop) {
@@ -89,6 +91,8 @@ static void* mic_thread(void* arg)
             continue;
         sm = (const short*)buf;
         count = size / (2 * in_ch);
+        if (dump)
+            audio_dump_write(dump, buf, (unsigned)(count * 2 * in_ch), &dumped, in_rate * in_ch * 2 * 60);
         for (f = 0; f < count; ++f, sm += in_ch) {
             const int cur = in_ch > 1 ? (sm[0] + sm[1]) / 2 : sm[0];
             while (pos < (unsigned)g_rate) {   /* outputs between prev and cur */
@@ -104,6 +108,7 @@ static void* mic_thread(void* arg)
                     unsigned i;
                     const unsigned bytes = per_packet * 2 * (unsigned)g_channels;
                     unsigned char* body = (unsigned char*)pkt;
+                    echo_mic(pkt, per_packet, g_channels, g_rate, ms_now());   /* a call: no echo for the other side */
                     for (i = 0; i + 1 < bytes; i += 2) {   /* to big-endian */
                         const unsigned char t = body[i];
                         body[i] = body[i + 1];
@@ -132,6 +137,8 @@ static void* mic_thread(void* arg)
     }
     a.stop(h);
     a.close(&h);
+    if (dump)
+        audio_dump_close(dump, (int)in_rate, (int)in_ch, dumped);
     say("mic: closed after %llu packets", sent);
 out:
     flag_clear(MIC_FLAG);

@@ -165,6 +165,7 @@ int main(int argc, char** argv)
     g_opt.fifo = "/fs/ram3/nbt-aa-native/annexb.fifo";
     g_opt.input = "/fs/ram3/nbt-aa-native/input.fifo";
     g_opt.audio = g_opt.mic = 1;
+    g_opt.echo = 1;
     g_opt.media_out = getenv("NBT_AA_MEDIA_OUT") ? getenv("NBT_AA_MEDIA_OUT") : "input_stereo_1";
     g_opt.prompt_out = getenv("NBT_AA_PROMPT_OUT");
     g_opt.aux_source = getenv("NBT_AUX_SOURCE") ? (unsigned)strtoul(getenv("NBT_AUX_SOURCE"), 0, 16) : 0xf6;
@@ -208,6 +209,16 @@ int main(int argc, char** argv)
             g_opt.audio = g_opt.mic = 0;
         else if (!strcmp(a, "--no-mic"))
             g_opt.mic = 0;
+        else if (!strcmp(a, "--echo") && v) {
+            g_opt.echo = !strcmp(v, "off") ? 0 : !strcmp(v, "measure") ? 2 : 1;
+            ++i;
+        } else if (!strcmp(a, "--call-latency-ms") && v) {
+            g_opt.call_latency_ms = !strcmp(v, "auto") ? -1 : atoi(v) > 0 && atoi(v) <= 3000 ? atoi(v) : 0;
+            ++i;
+        } else if (!strcmp(a, "--call-dump") && v) {
+            g_opt.call_dump = v;
+            ++i;
+        }
         else if (!strcmp(a, "--knob-invert"))
             g_opt.knob_invert = 1;
         else
@@ -240,6 +251,7 @@ int main(int argc, char** argv)
     if (g_usb.have_int)
         pthread_create(&t, 0, ncm_notify, 0);
     cp_reached(STOP_USB);
+    echo_start();   /* before the iPhone asks for /info: --call-latency-ms auto */
     if (airplay_start(AIRPLAY_PORT))
         return 1;
     if (g_opt.audio)

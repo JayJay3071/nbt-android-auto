@@ -7,6 +7,7 @@
 #define NBT_CARPLAY_CP_H
 
 #include <stddef.h>
+#include <stdio.h>
 
 /* ---- cp_util.c: log, time, bytes, random, files ---- */
 
@@ -55,6 +56,10 @@ struct cp_options {
     const char* dump;                  /* H.264 copy */
     const char* audio_dump;            /* directory: one WAV per audio stream */
     int audio, mic;
+    int echo;                          /* cp_echo.c: 0 off, 1 the echo gate for calls, 2 measure only */
+    int call_latency_ms;               /* told to the iPhone as the output latency of calls (0 = as before, -1 = the
+                                          delay cp_echo.c measured in earlier calls) */
+    const char* call_dump;             /* directory: of each call the other side and the raw microphone, 60 s each */
     const char* media_out, *prompt_out;   /* A2I inputs: media, prompts (0 = none) */
     unsigned aux_source;               /* the car's main source of our media input (f6) */
     int knob_invert;
@@ -145,9 +150,22 @@ void audio_stream_close(int type);   /* -1: all */
 struct bp;
 void audio_feedback(struct bp* streams, unsigned long long ntp);
 int audio_rate(unsigned long long format, int* channels);
+/* --call-dump: a WAV file of the running call ("far" the other side as it came, "mic" the raw microphone), 0 when no
+ * call runs, no directory was given or it already holds 8 files. At most 60 s are written: audio_dump_write counts. */
+FILE* audio_call_dump(const char* kind, int rate, int channels);
+void audio_dump_write(FILE* f, const void* data, unsigned n, unsigned* written, unsigned limit);
+void audio_dump_close(FILE* f, int rate, int channels, unsigned bytes);
 void mic_start(const struct net_addr* to, const unsigned char key[32], int rate, int channels, int payload_type,
                int frames_per_packet);
 void mic_stop(void);
+
+/* ---- cp_echo.c: echo gate for calls ---- */
+
+void echo_start(void);                 /* reads the delay of the last calls from the state directory */
+void echo_call(int on);                /* the main stream is a call / is not */
+int echo_delay_ms(void);               /* speaker to microphone, as measured; -1 not known */
+void echo_out(const short* stereo, unsigned frames, long long now);   /* 48 kHz, on its way to the speakers */
+void echo_mic(short* pcm, unsigned frames, int channels, int rate, long long now);   /* turned down in place */
 
 /* ---- cp_input.c: nbt_knob's key lines ---- */
 
