@@ -143,6 +143,23 @@ The installer writes only two folders (`/var/opt/hmi/data/rw/NbtAndroidAutoRT/` 
 `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`), verifies every file byte by byte and can uninstall them again. It
 never stores your password. Details: [installer/README.md](installer/README.md).
 
+### Menu entry does not appear
+
+If the installer reports success and the head unit was restarted, but *Multimedia → Android Auto / CarPlay* is
+missing, the head unit did not load the plugin. The HMI only loads plugins like this one when the head unit is coded
+for it. Users found this fix (#24, #32, #37, #63, #83, #85, #91):
+
+1. Code `REMOTE_HMI` = `aktiv` in HU_NBT (E-Sys, or BimmerCode in expert mode), then restart the head unit.
+2. If the entry is still missing: add option **6NR** to the vehicle order (FA) and code HU_NBT again. On
+   `NBT_3D1407 ... Build 103` several users needed this even though `REMOTE_HMI` was already `aktiv`.
+
+Coding the head unit again later, for example after adding an option or with a tool that codes several modules at
+once, can set `REMOTE_HMI` back to its default, and the entry disappears again. Check it after every coding.
+
+Coding changes the head unit's configuration, at your own risk. Save the vehicle order and the head unit's coding
+before you change anything. One user warns that options the car does not have can make the head unit restart in a
+loop.
+
 **Unsigned binaries:** the Windows .exe is not code-signed yet, so Windows 11 *Smart App Control* may block it. Use the
 Python version in that case; please do not switch off Smart App Control for this. The macOS app is not notarized: open
 it with right-click → Open.
@@ -277,6 +294,10 @@ So sieht es im Auto aus: [Video auf Instagram](https://www.instagram.com/reel/Df
   [Forum-Thread](https://www.supramkv.com/threads/ssh-access-guide-supra-nbtevo-headunit.24190/).
 - **Installation:** Installer aus den [Releases](../../releases) laden und der Anleitung in
   [installer/README.md](installer/README.md) folgen.
+- **Menüeintrag fehlt nach der Installation:** Das HMI lädt das Plugin nur, wenn das NBT dafür codiert ist. In HU_NBT
+  `REMOTE_HMI` = `aktiv` codieren und neu starten; reicht das nicht, die Option 6NR in den FA aufnehmen und HU_NBT neu
+  codieren. Nach jedem späteren Codieren prüfen, ob `REMOTE_HMI` noch `aktiv` ist. Codieren auf eigene Gefahr, vorher
+  FA und Codierung sichern. Details: [Menu entry does not appear](#menu-entry-does-not-appear).
 - **Neu in 2026.11.26:** Das NBT startet beim Ende einer CarPlay-Sitzung nicht mehr neu (Fehler im Umgang mit dem
   USB-Treiber des NBT behoben). Die Reihenfolge von Bluetooth und USB ist egal: Ein nur per Bluetooth verbundenes
   Telefon spielt normal, der CarPlay-Ton kommt beim Einstecken von selbst. Kreisverkehre und Spuren von Apple Karten
