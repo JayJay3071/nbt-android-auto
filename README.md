@@ -160,6 +160,19 @@ Coding changes the head unit's configuration, at your own risk. Save the vehicle
 before you change anything. One user warns that options the car does not have can make the head unit restart in a
 loop.
 
+### The head unit restarts again and again
+
+On some head units a CarPlay session makes the head unit restart a few seconds after it starts (#82). With the iPhone
+plugged in while the head unit starts, this repeats about every 40 seconds. If your head unit keeps restarting after
+installing:
+
+1. Unplug the phone.
+2. Do not flash or code the head unit while it keeps restarting. A flash that is cut off by a restart can leave the
+   head unit unusable.
+3. If it keeps restarting without a phone: connect by SSH right after it starts and run
+   `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled`, or use *Uninstall* in the installer. With that file the
+   project does not start any more from the next start of the head unit.
+
 **Unsigned binaries:** the Windows .exe is not code-signed yet, so Windows 11 *Smart App Control* may block it. Use the
 Python version in that case; please do not switch off Smart App Control for this. The macOS app is not notarized: open
 it with right-click → Open.
@@ -298,6 +311,11 @@ So sieht es im Auto aus: [Video auf Instagram](https://www.instagram.com/reel/Df
   `REMOTE_HMI` = `aktiv` codieren und neu starten; reicht das nicht, die Option 6NR in den FA aufnehmen und HU_NBT neu
   codieren. Nach jedem späteren Codieren prüfen, ob `REMOTE_HMI` noch `aktiv` ist. Codieren auf eigene Gefahr, vorher
   FA und Codierung sichern. Details: [Menu entry does not appear](#menu-entry-does-not-appear).
+- **NBT startet immer wieder neu:** Auf manchen NBTs löst eine CarPlay-Sitzung einen Neustart aus, mit beim Start
+  eingestecktem iPhone etwa alle 40 Sekunden. Dann zuerst das Telefon abstecken und nicht flashen oder codieren,
+  solange es neu startet. Hilft das nicht: gleich nach dem Start per SSH
+  `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled` ausführen oder im Installer deinstallieren. Details:
+  [The head unit restarts again and again](#the-head-unit-restarts-again-and-again).
 - **Neu in 2026.11.26:** Das NBT startet beim Ende einer CarPlay-Sitzung nicht mehr neu (Fehler im Umgang mit dem
   USB-Treiber des NBT behoben). Die Reihenfolge von Bluetooth und USB ist egal: Ein nur per Bluetooth verbundenes
   Telefon spielt normal, der CarPlay-Ton kommt beim Einstecken von selbst. Kreisverkehre und Spuren von Apple Karten
