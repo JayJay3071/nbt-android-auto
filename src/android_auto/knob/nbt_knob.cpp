@@ -259,8 +259,20 @@ bool wheelAllowed(const char* what) {
 
 // the instrument cluster's lists (below, before main): the roller, its push and long push, the PHONE key go to them
 namespace kl {
-enum Ev { kTurn, kPush, kLong, kPhone };
+enum Ev { kTurn, kPush, kLong, kPhone, kSkip };
 void event(int ev, int arg);
+}
+
+// Radio panel skip keys (JayJay3071; car 2026-11-13: 15/0C fkt C07, one byte, 02 while the key is pressed, 00 released;
+// 01 taken as the other key, not seen in that trace; user 2026-12-08: the keys did nothing with the phone's source).
+// One press arrives once per HMI receiver and stays 02 while held: a key on the change to 02 / 01 only. 02 = next,
+// 01 = previous, to the phone as the roller's keys (kl, main thread). Every change is logged with its raw value.
+void onPanelSkip(const nbt::most::View& m, void*) {
+    static uint8_t last = 0;
+    if (m.len < 1 || m.data[0] == last) return;
+    last = m.data[0];
+    printf("[Panel] skip key %02x\n", last);
+    if (last == 2 || last == 1) kl::event(kl::kSkip, last == 2 ? 1 : -1);
 }
 
 long long g_listUntil = 0;      // roller for iDrive's phone list until then
@@ -2943,6 +2955,12 @@ void act(nbt::most::Client& most, const std::string& a) {
         show(most, "alternative position");
     }
 }
+// in a call with its list closed (5 s after it opened): the list again, for the roller's push and its turns
+bool callAgain(nbt::most::Client& most, const char* why) {
+    if (g_call.st != 4 && g_call.st != 5) return false;
+    if (telModeOn() && carPlaySession()) { callList(); show(most, why); }
+    return true;
+}
 // dir +1 a step down (0x7e: the focus one row down), -1 up. In a list (the track list too, user 2026-12-03) it moves
 // the focus. With none open (or "Call ended"): the track list with the focus on the arrow of that direction (up:
 // next, the top row; down: previous, the bottom one), no skip (user 2026-12-04: a turn is a glance at the title; a
@@ -2954,6 +2972,7 @@ void onTurn(nbt::most::Client& most, int dir) {
         extend();
         return;
     }
+    if (callAgain(most, "turn")) return;   // in a call: its list again (user 2026-12-08, as the car's own call list)
     if (callNow()) return;   // no track skips during the iPhone's call
     if (!wheelAllowed(dir > 0 ? "WHEEL_DOWN" : "WHEEL_UP")) return;
     if (trackList()) {
@@ -2970,14 +2989,16 @@ void onPush(nbt::most::Client& most) {
         act(most, a);
         return;
     }
-    if (g_call.st == 4 || g_call.st == 5) {   // in a call: its list again
-        if (telModeOn() && carPlaySession()) { callList(); show(most, "push"); }
-        return;
-    }
-    if (callNow() || g_cur.kind == kRing || g_cur.kind == kDial) return;
+    if (callAgain(most, "push") || callNow() || g_cur.kind == kRing || g_cur.kind == kDial) return;
     if (!wheelAllowed("WHEEL_PUSH")) return;
     if (trackList()) { mediaList(2); show(most, "push"); return; }
     mediaKey(g_wheelPush, "WHEEL_PUSH");
+}
+// the radio panel's skip keys (onPanelSkip): dir +1 next, -1 previous, at once, as on the car's own sources; not
+// during the iPhone's call, and only on the phone's source (on the others the key is the car's)
+void onSkip(int dir) {
+    if (callNow() || !sessionRunning() || !wheelAllowed(dir > 0 ? "PANEL_NEXT" : "PANEL_PREVIOUS")) return;
+    mediaKey(dir > 0 ? 87 : 88, dir > 0 ? "PANEL_NEXT" : "PANEL_PREVIOUS");
 }
 void onLong(nbt::most::Client& most) {
     if (g_cur.kind == kRecents || g_cur.kind == kFavs) { phoneList(g_cur.kind == kRecents); show(most, "long push"); return; }
@@ -3076,6 +3097,7 @@ void step(nbt::most::Client& most) {
         if (q[i].ev == kTurn) onTurn(most, q[i].arg);
         else if (q[i].ev == kPush) onPush(most);
         else if (q[i].ev == kLong) onLong(most);
+        else if (q[i].ev == kSkip) onSkip(q[i].arg);
         else if (q[i].ev == kPhone && phoneMode) onPhone(most);
     }
     if (g_cur.kind == kNone) return;
@@ -3161,6 +3183,7 @@ int main(int argc, char** argv) {
     if (!ccs.attach(most, nbt::car::readCcsConfig(), &onKnob, NULL)) return 3;
     g_wheelUp = wheelKey("NBT_WHEEL_UP", 87); g_wheelDown = wheelKey("NBT_WHEEL_DOWN", 88); g_wheelPush = wheelKey("NBT_WHEEL_PUSH", 85);
     if (!most.addRoute(0x15, 0x02, nbt::most::kAny, 0xC, &onWheel, NULL)) printf("[Knob] no room for the steering wheel route\n");
+    if (!trace && !most.addRoute(0x15, 0x0C, 0xC07, nbt::most::kAny, &onPanelSkip, NULL)) printf("[Knob] no room for the panel skip route\n");
     g_auxButton = wheelKey("NBT_AUX_FAVORITE", 0);
     g_aaButton = wheelKey("NBT_AA_FAVORITE", 1);        // now only on (show request) / 0 = off
     if (g_auxButton > 8 || trace) g_auxButton = 0;   // a --trace copy (tests, boot.sh trace) never presses anything
