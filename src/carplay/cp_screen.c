@@ -36,6 +36,9 @@ static unsigned long long g_frames;
 
 static long long g_fifo_retry;
 
+static long long g_last_frame;   /* arrival time of the last screen frame */
+static long long g_asked;        /* last forceKeyFrame request */
+
 static int fifo_write(const unsigned char* b, unsigned n)
 {
     if (g_dump)
@@ -144,6 +147,17 @@ static unsigned annexb(const unsigned char* in, unsigned n, unsigned char* out, 
     return o;
 }
 
+/* a still (or covered, e.g. by the reversing camera) screen: after 3 s without a frame the iPhone is asked for a
+ * key frame, so it starts sending again once the screen is visible again. Called from the read timeout too, so it
+ * also works when the iPhone stops sending entirely. */
+static void maybe_key_frame(void)
+{
+    if (ms_now() - g_last_frame >= 3000 && ms_now() - g_asked >= 3000) {
+        g_asked = ms_now();
+        airplay_key_frame();
+    }
+}
+
 static int read_all(int s, unsigned char* b, unsigned n)
 {
     while (n) {
@@ -151,6 +165,7 @@ static int read_all(int s, unsigned char* b, unsigned n)
         if (r == -2) {
             if (g_closing || g_stop)
                 return -1;
+            maybe_key_frame();
             continue;
         }
         if (r <= 0)
@@ -167,7 +182,9 @@ static void* screen_thread(void* arg)
     unsigned char *body = 0, *plain = 0, *out = 0;
     unsigned cap = 0;
     unsigned long long counter = 0, bytes = 0, last_frames = 0;
-    long long last = ms_now(), first = 0, last_frame = ms_now(), asked = 0;
+    long long last = ms_now(), first = 0;
+    g_last_frame = ms_now();
+    g_asked = 0;
     int heartbeats = 0;
     struct net_addr peer;
     int c = -1;
@@ -207,10 +224,8 @@ static void* screen_thread(void* arg)
         }
         if (size && read_all(c, body, size))
             break;
-        if (op != 0 && ms_now() - last_frame >= 3000 && ms_now() - asked >= 3000) {
-            asked = ms_now();   /* a still screen: a key frame keeps nbt_decoder's window */
-            airplay_key_frame();
-        }
+        if (op != 0)
+            maybe_key_frame();
         if (op == 1) {
             config(body, size);
             continue;
@@ -220,7 +235,7 @@ static void* screen_thread(void* arg)
                 say("screen: message type %u (%u bytes) ignored%s", op, size, op == 2 ? " (comes every second)" : "");
             continue;
         }
-        last_frame = ms_now();
+        g_last_frame = ms_now();
         {
             unsigned char nonce[12];
             const unsigned char* frame = body;
