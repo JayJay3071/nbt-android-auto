@@ -12,9 +12,8 @@ instrument cluster do the rest.
 > is his work: the picture path, CarPlay, the sound through the car, calls, the iDrive pages, the cluster lists and the
 > build. See [Credits](#credits). Thank you, Valentin!
 
-> **Status: community project.** Version 2026.12.08 was used in the developer's car (BMW F07, 2014) with CarPlay on
-> 7 and 8 December 2026. Android Auto has not been tested by this project on this version; Valentin tests it in his
-> car (BMW F30). Other cars, NBT software levels and phones have had little or no testing. Read the
+> **Status: community project.** Version 2026.12.08 was used in the developer's car (BMW F07, 2014) with CarPlay and
+> Android Auto on 7 and 8 December 2026; Valentin tests in his car (BMW F30). Other cars, NBT software levels and phones have had little or no testing. Read the
 > [disclaimer](#disclaimer) first.
 
 🎬 **Sneak peek:** [see it running in the car (Instagram video, an earlier version)](https://www.instagram.com/reel/DfkW1wYsB__/)
@@ -283,8 +282,8 @@ stammt von ihm; seine Commits stehen mit seinem Namen in der Historie. Danke, Va
   [The head unit restarts again and again](#the-head-unit-restarts-again-and-again).
 - **Erste CarPlay-Verbindung:** dauert 2 bis 3 Minuten. iPhone eingesteckt und entsperrt lassen, bis es fragt, ob dem
   Gerät vertraut werden soll. Danach dauert das Verbinden etwa 10 bis 20 Sekunden.
-- **Getestet:** Version 2026.12.08 am 7. und 8. Dezember 2026 im Auto des Entwicklers (F07, 2014) mit CarPlay.
-  Android Auto wurde von diesem Projekt mit dieser Version nicht getestet; Valentin testet es in seinem Auto (F30).
+- **Getestet:** Version 2026.12.08 am 7. und 8. Dezember 2026 im Auto des Entwicklers (F07, 2014) mit CarPlay und
+  Android Auto; Valentin testet in seinem Auto (F30).
 - **Nutzung auf eigene Gefahr**, keine Gewähr.
 - **Lizenz:** Das Repository steht wie Valentins Fork unter PolyForm Noncommercial 1.0.0, soweit nichts anderes
   angegeben ist; Valentins GPL-Teile (Decoder, CarPlay, Neustart und mehr) und die eigenen Dateien dieses Projekts

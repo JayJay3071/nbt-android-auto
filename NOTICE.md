@@ -301,5 +301,9 @@ Platform 6.5, which you have to obtain under its own license.
 
 ## Trademarks
 
+The release package contains one picture, `carplay.oem-icon.png`: the BMW logo, which CarPlay shows as the icon that
+leads back to the car's own menu. It is not part of this repository, and the licenses above do not cover it: the logo
+belongs to BMW AG. Without the file `nbt_carplay` takes the logo that is stored on the head unit itself.
+
 BMW and iDrive are trademarks of BMW AG. Android and Android Auto are trademarks of Google LLC. This project is not
 affiliated with or endorsed by them.

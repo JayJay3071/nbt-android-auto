@@ -10,9 +10,9 @@ Versions are named after the build date of the installer payload.
 is his work. On top of it come this project's parts listed below. The programs were built from this repository; those
 without changes of this project are identical to the ones of his release.
 
-Used in the developer's car (BMW F07, 2014) with CarPlay on 7 and 8 December 2026, installed there as a test package
-on top of his release. Not tested by this project: Android Auto on this version, the wireless paths, and the
-installer of this release on a car (it was run against a test folder in a QNX VM). `nbt_cluster` was built again for
+Used in the developer's car (BMW F07, 2014) with CarPlay and Android Auto on 7 and 8 December 2026, installed there
+as a test package on top of his release. Not tested by this project: the wireless paths, and the installer of this
+release on a car (it was run against a test folder in a QNX VM). `nbt_cluster` was built again for
 this release with the fork's newer DSI client code; that exact file has not run in a car yet.
 
 **Coming from 2026.11.28 or older: click *Uninstall* first, restart, then install.** The installer refuses to write
@@ -54,6 +54,8 @@ This project's parts in this version:
   stays off until *Install / Update* is clicked again. For head units that restart when a CarPlay session starts
   ([#82](https://github.com/JayJay3071/nbt-android-auto/issues/82)); see the README. The guard's logic was tested in
   the VM; it has not been triggered on a car (`scripts/nbt-aa-boot.sh`).
+- **CarPlay's car icon:** the package carries the picture CarPlay shows for the car (`carplay.oem-icon.png`, as in
+  the fork's release).
 - **Installer:** *Restart NBT* button, the head unit's versions and clock in the log, the guard's state in the log;
   it refuses to install on top of a package of 2026.11.28 or older.
 
