@@ -17,8 +17,18 @@
 // The iDrive navigation has priority: a HUDTerminal result that matches none of our own recent commands means the NBT
 // draws a route itself; then nothing is sent until 20 s after its last activity.
 // Reads /fs/ram3/nbt-aa-native/nav.state (written by the AA session from the phone's navigation status).
-// usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
+//
+// Older clusters (6WA) and the head-up display: the same terminal 82/00, but the NBT's "old IC" layout (its controller
+// class CIcHudComm_TF1_3; fields 1 frame, 2 street, 3 distance, 4 unit, 5/6 picture). Differences, car-verified
+// 2026-12-04 on an F45 (NBT 2020, terminal 82/00 shown in the head-up display):
+//   transmission type 0 instead of 4; text 210 [inst][00][UTF-16BE][00 00]; ImageGetSize C04 [inst] (2 bytes, the
+//   3-byte form gets ErrorAck 05) -> [inst][w u16][h u16]; field visibility with 204; palette 4 = white (2 = red);
+//   filled polygons. The picture field there is 126 x 77; the arrows below are scaled into the size the cluster reports.
+// The layout is detected at start (--layout auto): ImageGetSize of 0x1F answered -> 6WB, else of field 5 -> 6WA, no
+// answer -> 6WB as before. --layout 6wa|6wb forces one.
+// usage: nbt_cluster [--seconds N] [--layout auto|6wa|6wb]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
+#include <algorithm>
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -60,11 +70,30 @@ pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 volatile long long g_bmwUntil = 0;
 volatile unsigned g_bmwResults = 0;
 
+// ---- cluster layout -------------------------------------------------------------------------------------------------
+// field numbers (0 = this layout has no such field), transmission type, text form, palette, drawing style
+struct Layout {
+    const char* name;
+    uint32_t tx;
+    bool utf16;                                      // text 210: [inst][00][UTF-16BE][00 00] instead of [inst][01][ISO][00]
+    unsigned area, street, dist, unit, draw, other, lanes, lanesAlt, iconA, iconB, bar;
+    uint8_t white;
+    bool filled;                                     // arrows as filled polygons instead of outlines
+    unsigned itemBase;                               // first item number in the picture field
+};
+const Layout k6wb = { "6wb", 4, false, kArea, kStreet, kDist, kUnit, kDraw, kOther, kLanes, kLanesAlt, kIconA, kIconB, kBar,
+                      kColour, false, 0x80 };
+const Layout k6wa = { "6wa", 0, true, 0, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0x04, true, 0 };
+const Layout* g_lay = &k6wb;
+// picture transform: the arrow geometry below is made for the 6WB plane; on 6WA it is scaled into the reported size
+double g_sc = 1, g_ox = 0, g_oy = 0;
+
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
-void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
+void send(uint16_t fkt, const std::vector<uint8_t>& data, int tx = -1) {
     nbt::most::Msg m;
-    m.txType = tx; m.varTag = 1; m.varVal = 0;      // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
+    m.txType = tx < 0 ? g_lay->tx : (uint32_t)tx;   // HUDTerminal: transmission type 4 (6WB) / 0 (6WA), TXControl 0
+    m.varTag = 1; m.varVal = 0;
     m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
     m.data = data;
     pthread_mutex_lock(&g_mx);
@@ -78,7 +107,18 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
 // the last 8 s = the iDrive navigation draws.
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
+// layout detection: the answer to our own ImageGetSize
+volatile int g_sizeInst = -1, g_sizeAnswer = 0;      // 1 = size, 2 = error
+volatile unsigned g_sizeW = 0, g_sizeH = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
+    if (g_sizeInst >= 0 && cls != nbt::most::kTxStatus && m.fblock == kFb && m.src == kKombi && m.fkt == 0xC04) {
+        const bool mine = m.len >= 2 && (int)((m.data[0] << 8) | m.data[1]) == g_sizeInst;
+        if ((m.op == 0xC || m.op == 0xD) && mine && m.len >= 6) {     // [inst]([01])[w u16][h u16]
+            g_sizeW = (unsigned)((m.data[m.len - 4] << 8) | m.data[m.len - 3]);
+            g_sizeH = (unsigned)((m.data[m.len - 2] << 8) | m.data[m.len - 1]);
+            g_sizeAnswer = 1;
+        } else if (m.op == 0xF || m.op == 0x9) g_sizeAnswer = 2;
+    }
     if (g_benchInst && m.fblock == kFb && m.fkt == 0xC05) {
         if (cls == nbt::most::kTxStatus) printf("[bench] transmit status %u\n", (unsigned)m.varVal);
         else if (m.src == kKombi && m.len >= 2 && (unsigned)((m.data[0] << 8) | m.data[1]) == g_benchInst && g_benchOp < 0) {
@@ -118,12 +158,14 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     }
 }
 
-void visible(unsigned inst, bool on) { std::vector<uint8_t> b; put16(b, inst); b.push_back(on ? 1 : 0); send(0x204, b); }
-void clearInst(unsigned inst) { std::vector<uint8_t> b; put16(b, inst); send(0x220, b); }
-void colour(unsigned inst, uint8_t c) { std::vector<uint8_t> b; put16(b, inst); b.push_back(c); send(0x21B, b); }
-void lineWidth(unsigned inst, uint8_t w) { std::vector<uint8_t> b; put16(b, inst); b.push_back(w); send(0x219, b); }
+// inst 0 = the layout has no such field: nothing is sent
+void visible(unsigned inst, bool on) { if (!inst) return; std::vector<uint8_t> b; put16(b, inst); b.push_back(on ? 1 : 0); send(0x204, b); }
+void clearInst(unsigned inst) { if (!inst) return; std::vector<uint8_t> b; put16(b, inst); send(0x220, b); }
+void colour(unsigned inst, uint8_t c) { if (!inst) return; std::vector<uint8_t> b; put16(b, inst); b.push_back(c); send(0x21B, b); }
+void lineWidth(unsigned inst, uint8_t w) { if (!inst) return; std::vector<uint8_t> b; put16(b, inst); b.push_back(w); send(0x219, b); }
 void bar(int value) {
-    std::vector<uint8_t> b; put16(b, kBar);
+    if (!g_lay->bar) return;
+    std::vector<uint8_t> b; put16(b, g_lay->bar);
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
@@ -144,7 +186,14 @@ std::string toIso(const std::string& s) {
     return o;
 }
 void text(unsigned inst, const std::string& iso) {
-    std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01 = ISO-8859-15 (car-verified, umlauts ok)
+    if (!inst) return;
+    std::vector<uint8_t> b; put16(b, inst);
+    if (g_lay->utf16) {                                // 6WA: 00 = UTF-16BE, two zero bytes at the end
+        b.push_back(0);
+        for (size_t i = 0; i < iso.size(); ++i) put16(b, (uint8_t)iso[i] == 0xA4 ? 0x20AC : (uint8_t)iso[i]);
+        b.push_back(0); b.push_back(0); send(0x210, b); return;
+    }
+    b.push_back(1);                                    // 01 = ISO-8859-15 (car-verified, umlauts ok)
     for (size_t i = 0; i < iso.size(); ++i) b.push_back((uint8_t)iso[i]);
     b.push_back(0); send(0x210, b);
 }
@@ -155,7 +204,10 @@ unsigned g_item = 0x80;
 unsigned g_inst = kDraw;                             // instance the polygons go to
 void polyline(const std::vector<Pt>& p, int type) {
     std::vector<uint8_t> b; put16(b, g_inst); put16(b, g_item++); b.push_back((uint8_t)type); b.push_back((uint8_t)p.size());
-    for (size_t i = 0; i < p.size(); ++i) { put16(b, p[i].x); put16(b, p[i].y); }
+    for (size_t i = 0; i < p.size(); ++i) {
+        if (g_sc == 1 && g_ox == 0 && g_oy == 0) { put16(b, p[i].x); put16(b, p[i].y); continue; }
+        put16(b, (int)floor(g_ox + p[i].x * g_sc + 0.5)); put16(b, (int)floor(g_oy + p[i].y * g_sc + 0.5));
+    }
     send(0x21D, b);
 }
 const double kPi = 3.14159265358979;
@@ -198,28 +250,59 @@ void arrowOutline(const std::vector<V>& path, double half = kHalf, double headLe
     polyline(o, type);
 }V at(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o.x + sin(a) * len, o.y - cos(a) * len }; return p; }
 double g_dy = 0;                                     // big arrow moved up while a lane row is shown
-const double kLift = 32;                             // everything raised (car 2026-11-08: still too low)
-double Y(double y) { return y - g_dy - kLift; }
+double g_lift = 32;                                  // everything raised (car 2026-11-08: still too low); 6WA: 0
+double Y(double y) { return y - g_dy - g_lift; }
 // the plane is drawn in perspective: vertical distances look about half as long as horizontal ones, so vertical
 // components are stretched (car 2026-11-08: arrows looked squashed, the upper part vanished behind the horizon)
-const double kStretch = 1.5;
+double kStretch = 1.5;                               // 6WA: 1 (flat field)
 V atS(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o.x + sin(a) * len, o.y - cos(a) * len * kStretch }; return p; }
+// the big arrow: outline on 6WB, filled on 6WA
+void bigArrow(const std::vector<V>& p) { arrowOutline(p, kHalf, 28, 25, g_lay->filled ? 3 : 2); }
+// filled helpers for the 6WA layout
+void shaft(double x, double y0, double y1, double half) {
+    std::vector<Pt> q; q.push_back(P(x - half, y0)); q.push_back(P(x + half, y0)); q.push_back(P(x + half, y1)); q.push_back(P(x - half, y1));
+    polyline(q, 3);
+}
+void discFill(V c, double r) {
+    std::vector<Pt> q;
+    for (int i = 0; i < 24; ++i) { V p = atS(c, i * 15.0, r); q.push_back(P(p.x, p.y)); }
+    polyline(q, 3);
+}
 void turnArrow(double angDeg) {
     std::vector<V> p; p.push_back(V{116, Y(172)});
-    if (angDeg == 0) { p.push_back(V{116, Y(78)}); arrowOutline(p); return; }
+    if (angDeg == 0) { p.push_back(V{116, Y(78)}); bigArrow(p); return; }
     V knee = { 116, Y(128) };
     p.push_back(knee);
     p.push_back(atS(knee, angDeg, 46));
-    arrowOutline(p);
+    bigArrow(p);
 }
 void uTurn(bool left) {
     int s = left ? -1 : 1;
     std::vector<V> p; p.push_back(V{116.0 - s * 22, Y(172)}); p.push_back(V{116.0 - s * 22, Y(96)});
     p.push_back(V{116.0 + s * 22, Y(96)}); p.push_back(V{116.0 + s * 22, Y(132)});
-    arrowOutline(p);
+    bigArrow(p);
 }
 void roundabout(double exitDeg, const std::string& others = "") {
     V c = { 116, Y(116) };
+    if (g_lay->filled) {                               // ring = white disc, its middle in colour 0 (empty); entry, exit arm
+        discFill(c, 24 + kHalf / 2);
+        colour(g_inst, 0); discFill(c, 24 - kHalf / 2);
+        colour(g_inst, g_lay->white);
+        shaft(116, Y(172), Y(116) + 24 * kStretch + kHalf / 2, kHalf);
+        for (size_t i = 0; i < others.size();) {        // the other exits: short filled stubs
+            const double d = 180.0 - atof(others.c_str() + i);
+            V a = atS(c, d, 24 + kHalf / 2), b = atS(c, d, 36), n = norm(V{b.y - a.y, a.x - b.x});
+            std::vector<Pt> q; q.push_back(P(a.x + n.x * 3, a.y + n.y * 3)); q.push_back(P(b.x + n.x * 3, b.y + n.y * 3));
+            q.push_back(P(b.x - n.x * 3, b.y - n.y * 3)); q.push_back(P(a.x - n.x * 3, a.y - n.y * 3));
+            polyline(q, 3);
+            const size_t e = others.find(',', i);
+            if (e == std::string::npos) break;
+            i = e + 1;
+        }
+        std::vector<V> ex; ex.push_back(atS(c, exitDeg, 24)); ex.push_back(atS(c, exitDeg, 44));
+        bigArrow(ex);
+        return;
+    }
     std::vector<Pt> ring;
     for (int i = 0; i <= 16; ++i) { V p = atS(c, i * 22.5, 24); ring.push_back(P(p.x, p.y)); }
     polyline(ring, 2);
@@ -239,7 +322,8 @@ void roundabout(double exitDeg, const std::string& others = "") {
     std::vector<V> ex; ex.push_back(atS(c, exitDeg, 24)); ex.push_back(atS(c, exitDeg, 44));
     arrowOutline(ex);
 }void destination() {
-    std::vector<Pt> pole; pole.push_back(P(104, Y(172))); pole.push_back(P(104, Y(90))); polyline(pole, 2);
+    if (g_lay->filled) shaft(104, Y(172), Y(90), 2);
+    else { std::vector<Pt> pole; pole.push_back(P(104, Y(172))); pole.push_back(P(104, Y(90))); polyline(pole, 2); }
     std::vector<Pt> flag; flag.push_back(P(104, Y(90))); flag.push_back(P(150, Y(102))); flag.push_back(P(104, Y(116)));
     flag.push_back(P(104, Y(90)));
     polyline(flag, 3);
@@ -689,12 +773,53 @@ void mapDemo(long seconds, unsigned a) {
 }
 }
 
+namespace {
+// one ImageGetSize: 1 = size came, 2 = error, 0 = no answer (read only)
+int askSize(unsigned inst, bool threeBytes, int tx) {
+    g_sizeAnswer = 0; g_sizeW = g_sizeH = 0; g_sizeInst = (int)inst;
+    std::vector<uint8_t> b; put16(b, inst); if (threeBytes) b.push_back(1);
+    send(0xC04, b, tx);
+    const long long t0 = nowMs();
+    while (!g_sizeAnswer && nowMs() - t0 < 1500 && !g_stop) usleep(20000);
+    const int r = g_sizeAnswer;
+    g_sizeInst = -1;
+    return r;
+}
+// 6WB first (its picture plane 0x1F, 3-byte request, tx 4), then the old-IC picture field 5 (2 bytes, tx 0). A few
+// rounds: right after a cold start the cluster may not answer yet. Nothing answers -> 6WB, as before.
+void pickLayout(const std::string& want) {
+    unsigned w = 0, h = 0;
+    if (want == "6wb") { g_lay = &k6wb; printf("[cluster] layout 6wb (forced)\n"); return; }
+    if (want == "auto") {
+        for (int round = 0; round < 3 && !g_stop; ++round) {
+            if (askSize(kDraw, true, 4) == 1 && g_sizeW && g_sizeH) {
+                printf("[cluster] layout 6wb: field 1F is %ux%u\n", g_sizeW, g_sizeH); g_lay = &k6wb; return;
+            }
+            usleep(200000);
+            if (askSize(5, false, 0) == 1 && g_sizeW && g_sizeH) { w = g_sizeW; h = g_sizeH; break; }
+            sleep(2);
+        }
+        if (!w) { printf("[cluster] layout: no size answer, 6wb\n"); g_lay = &k6wb; return; }
+    } else if (askSize(5, false, 0) == 1 && g_sizeW && g_sizeH) { w = g_sizeW; h = g_sizeH; }
+    if (!w || !h) { w = 126; h = 77; }                  // forced 6wa without an answer: the size seen in the car
+    g_lay = &k6wa;
+    // without lift and stretch the big-arrow drawings span about x 36..196, y 40..176: fit and centre
+    g_lift = 0; kStretch = 1;
+    g_sc = std::min((w - 4) / 160.0, (h - 4) / 136.0);
+    g_ox = w / 2.0 - 116 * g_sc; g_oy = h / 2.0 - 108 * g_sc;
+    printf("[cluster] layout 6wa: picture field 5 is %ux%u, scale %.2f\n", w, h, g_sc);
+}
+}
+
 int main(int argc, char** argv) {
     long seconds = 0;
+    std::string layout = "auto";
     bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--layout") && i + 1 < argc && (!strcmp(argv[i + 1], "auto") || !strcmp(argv[i + 1], "6wa") ||
+                 !strcmp(argv[i + 1], "6wb"))) layout = argv[++i];
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
         else if (!strcmp(argv[i], "--bench")) doBench = true;
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
@@ -704,7 +829,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--seconds N] [--layout auto|6wa|6wb] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
@@ -752,6 +877,8 @@ int main(int argc, char** argv) {
         printf("[bmp] done\n"); fflush(stdout); _exit(0);
     }
 
+    pickLayout(layout);
+    const Layout& L = *g_lay;
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
@@ -775,10 +902,10 @@ int main(int argc, char** argv) {
         const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
         if (want && !shown) {
             printf("[cluster] show (AA navigation active)\n");
-            visible(kOther, false); clearInst(kDraw);
-            visible(kLanesAlt, false); clearInst(kLanes);
-            visible(kArea, true); visible(kDraw, true); visible(kLanes, true);
-            visible(kStreet, true); visible(kDist, true); visible(kUnit, true);
+            visible(L.other, false); clearInst(L.draw);
+            visible(L.lanesAlt, false); clearInst(L.lanes);
+            visible(L.area, true); visible(L.draw, true); visible(L.lanes, true);
+            visible(L.street, true); visible(L.dist, true); visible(L.unit, true);
             shown = true; drawn = -1000; lastBar = -1; barShown = false; drawnLanes = "\x01";
             shownStreet = shownDist = shownUnit = "\x01"; shownShield.clear();
         }
@@ -787,14 +914,15 @@ int main(int argc, char** argv) {
             const long long ang = n.hasAngle ? n.angle : -999;
             if (big != drawn || ang != drawnAngle || n.lanes != drawnLanes || n.exits != drawnExits) {
                 printf("[cluster] big arrow: type %d (%lld m), next: type %d '%s'\n", big, n.dist, n.type2, n.road2.c_str());
-                clearInst(kDraw); g_item = 0x80;
-                colour(kDraw, kColour); lineWidth(kDraw, kLine);
+                clearInst(L.draw);
+                g_inst = L.draw; g_item = L.itemBase;
+                colour(L.draw, L.white); lineWidth(L.draw, L.filled ? 0 : kLine);
                 std::vector<Lane> lanes = parseLanes(n.lanes);
                 g_dy = 0;                                 // lanes have their own strip now
                 drawManeuver(big, n.hasAngle, n.angle, n.exits);
                 if (n.lanes != drawnLanes) {
-                    if (!lanes.empty()) { printf("[cluster] lanes %s\n", n.lanes.c_str()); drawLanes(lanes); }
-                    else clearInst(kLanes);
+                    if (!lanes.empty() && L.lanes) { printf("[cluster] lanes %s\n", n.lanes.c_str()); drawLanes(lanes); }
+                    else clearInst(L.lanes);
                 }
                 drawn = big; drawnAngle = ang; drawnLanes = n.lanes; drawnExits = n.exits;
             }
@@ -811,39 +939,39 @@ int main(int argc, char** argv) {
             // speed limit: Android Auto sends none; only the demo has one so far (sign drawn into the same picture)
             char key[32]; snprintf(key, sizeof(key), "%s|%d", sh.c_str(), n.speedLimit);
             if (key != shownShield) {
-                if (!sh.empty() || n.speedLimit > 0) {
+                if (L.iconA && (!sh.empty() || n.speedLimit > 0)) {
                     std::vector<uint8_t> rle = rle32(topLine(sh, n.speedLimit));
                     printf("[cluster] top-line picture %s (%u bytes)\n", key, (unsigned)rle.size());
-                    addBitmap(kIconA, rle); addBitmap(kIconB, rle);
-                    visible(kIconA, true); visible(kIconB, true);
-                } else { visible(kIconA, false); visible(kIconB, false); }
+                    addBitmap(L.iconA, rle); addBitmap(L.iconB, rle);
+                    visible(L.iconA, true); visible(L.iconB, true);
+                } else { visible(L.iconA, false); visible(L.iconB, false); }
                 shownShield = key;
             }
             if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-            if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
-            if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
-            if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
+            if (street != shownStreet) { text(L.street, street); shownStreet = street; }
+            if (dist != shownDist) { text(L.dist, dist); shownDist = dist; }
+            if (unit != shownUnit) { text(L.unit, unit); shownUnit = unit; }
             // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
             if (n.dist >= 0 && n.dist < kNear) {
                 const int v = (int)(n.dist * 255 / kNear);
                 if (lastBar < 0 || abs(v - lastBar) >= 4) { bar(v); lastBar = v; }
-                if (!barShown) { visible(kBar, true); barShown = true; }
-            } else if (barShown) { visible(kBar, false); barShown = false; lastBar = -1; }
+                if (!barShown) { visible(L.bar, true); barShown = true; }
+            } else if (barShown) { visible(L.bar, false); barShown = false; lastBar = -1; }
         }
         if (!want && shown) {
             if (!bmw) {
                 printf("[cluster] hide\n");
-                clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
-                visible(kIconA, false); visible(kIconB, false); clearInst(kLanes); visible(kLanes, false);
-                visible(kBar, false); visible(kArea, false);
+                clearInst(L.draw); text(L.street, ""); text(L.dist, ""); text(L.unit, "");
+                visible(L.iconA, false); visible(L.iconB, false); clearInst(L.lanes); visible(L.lanes, false);
+                visible(L.bar, false); visible(L.area, false);
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
         }
         usleep(250000);
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
-        clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, ""); visible(kIconA, false); visible(kIconB, false);
-        clearInst(kLanes); visible(kLanes, false); visible(kBar, false); visible(kArea, false);
+        clearInst(L.draw); text(L.street, ""); text(L.dist, ""); text(L.unit, ""); visible(L.iconA, false); visible(L.iconB, false);
+        clearInst(L.lanes); visible(L.lanes, false); visible(L.bar, false); visible(L.area, false);
         usleep(300000);
     }
     printf("[cluster] end\n");
