@@ -39,6 +39,10 @@ FILES = [
     (REPO / 'scripts' / 'nbt-aa-restart.sh', 'rt/restart.sh', RT + '/restart.sh', '700'),
     (REPO / 'scripts' / 'nbt-gpu-watch.sh', 'rt/gpu-watch.sh', RT + '/gpu-watch.sh', '700'),
     (REPO / 'scripts' / 'nbt-a2i-shim.sh', 'rt/a2i-shim.sh', RT + '/a2i-shim.sh', '700'),
+    # Valentin Radu's permission for binary releases: its conditions want the full text in every binary release, so it
+    # is part of the payload (and of what is written to the car); the installer shows it under "Credits / licenses"
+    (REPO / 'PERMISSION-valinet-binary-releases.txt', 'rt/PERMISSION-valinet-binary-releases.txt',
+     RT + '/PERMISSION-valinet-binary-releases.txt', '644'),
     (ENTRY / 'NbtAndroidAuto' / 'libNbtAndroidAuto.so', 'plugin/libNbtAndroidAuto.so', PLUGIN + '/libNbtAndroidAuto.so', '755'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto.xml', 'plugin/NbtAndroidAuto.xml', PLUGIN + '/NbtAndroidAuto.xml', '644'),
     (ENTRY / 'NbtAndroidAuto' / 'NbtAndroidAuto_ALL_Texts.zip', 'plugin/NbtAndroidAuto_ALL_Texts.zip',
@@ -60,8 +64,8 @@ def built_files(built, pem_dir):
             source = pem_dir / leaf
         elif name.startswith('plugin/') and leaf != 'libNbtAndroidAuto.so':
             source = resources / leaf
-        elif leaf.endswith('.sh'):
-            pass  # boot.sh, restart.sh, gpu-watch.sh: straight from scripts/
+        elif leaf.endswith('.sh') or leaf.endswith('.txt'):
+            pass  # boot.sh, restart.sh, gpu-watch.sh: straight from scripts/; the permission text from the repository
         else:
             source = programs / leaf
         result.append((source, name, target, mode))

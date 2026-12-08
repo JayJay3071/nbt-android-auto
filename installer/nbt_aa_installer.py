@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """NBT Android Auto installer.
 
-Writes the Android Auto / CarPlay package (service + iDrive "Android Auto / CarPlay" entry under Multimedia) to a BMW
-NBT head unit over SSH. The user only enters the head unit's IP address and the root password (and, if the search does
+Writes the CarPlay / Android Auto package (service + iDrive entry "CarPlay / Android Auto" under ConnectedDrive) to a
+BMW NBT head unit over SSH. The user only enters the head unit's IP address and the root password (and, if the search does
 not find it, the address of the car's gateway); nothing is stored on the computer.
 
 What it changes on the head unit (and nothing else):
-  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, iap.sh (sound as
-                                                "iPod over Bluetooth"), mfl.map (skip keys), vid.dpi, decoder.hw
-                                                (hardware decoding, first install only), gateway (the car's gateway
-                                                address for "Restart NBT", if found), logs/, journal/, snapshots/
-                                                (written by the "restart" button), carplay/ (iPhone pairing)
+  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, gateway
+                                                (the car's gateway address for "Restart system", if found), the
+                                                settings files of the iDrive page, logs/, snapshots/,
+                                                carplay/ (iPhone pairing)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
 running HMI never sees a half-written file. Uninstall removes exactly these two directories.
@@ -117,27 +116,17 @@ T = {
     'intro': ('Laptop per Ethernet (ENET) mit dem Auto verbinden, Zuendung an, IP und root-Passwort eingeben.',
               'Connect the laptop to the car via Ethernet (ENET), ignition on, enter IP and root password.'),
     'confirm_uninstall': ('Android Auto wirklich vom NBT entfernen?', 'Really remove Android Auto from the NBT?'),
+    'old_package': ('Auf dem NBT liegt ein Paket von 2026.11.28 oder aelter (%s). Dieses Paket hat andere Dateien und '
+                    'einen anderen Menueplatz: bitte zuerst "Deinstallieren", das NBT neu starten und dann noch einmal '
+                    '"Installieren / Aktualisieren". Es wurde nichts geschrieben.',
+                    'The head unit has a package of 2026.11.28 or older (%s). This package has other files and another '
+                    'menu place: please click "Uninstall" first, restart the NBT and then click "Install / Update" '
+                    'again. Nothing was written.'),
     'done_install': ('Fertig. Jetzt das NBT neu starten (Knopf "NBT neu starten"). Danach im iDrive: %s.',
                      'Done. Now restart the NBT ("Restart NBT" button). Then in iDrive: %s.'),
     'done_uninstall': ('Entfernt. Nach dem naechsten Neustart des NBT ist der Menuepunkt weg.',
                        'Removed. The menu entry is gone after the next restart of the NBT.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
-    'sound_hint': ('Ton: Android Auto erscheint unter Multimedia als Apple-Geraet "Android Auto" (Titel, Cover, Skip). '
-                   'Dafuer das Telefon per USB anstecken und danach per Bluetooth verbinden. War Bluetooth schon vorher '
-                   'verbunden: Bluetooth am Telefon einmal aus- und wieder einschalten.',
-                   'Sound: Android Auto shows up under Multimedia as Apple device "Android Auto" (title, cover, skip). '
-                   'Plug the phone in by USB, then connect it by Bluetooth. If Bluetooth was connected before: switch '
-                   'Bluetooth on the phone off and on once.'),
-    'carplay_hint': ('CarPlay: iPhone per USB anstecken ("Vertrauen" bestaetigen). Fuer den Ton das iPhone zusaetzlich per '
-                     'Bluetooth koppeln und im Auto nur "Audio" aktivieren (Telefon 1 / Telefon 2 aus); der Ton laeuft '
-                     'dann ueber denselben Apple-Eintrag "Android Auto".',
-                     'CarPlay: plug the iPhone in by USB (confirm "Trust"). For sound, also pair the iPhone by Bluetooth '
-                     'and enable only "Audio" for it in the car (Telephone 1 / Telephone 2 off); the sound then plays '
-                     'through the same Apple entry "Android Auto".'),
-    'decoder_hint': ('Bild: 1280 Pixel breit ueber den Hardware-Decoder des Autos. Umschalten auf Software: Knopf '
-                     '"Decoder" auf der Seite, gilt nach einem NBT-Neustart.',
-                     'Picture: 1280 pixels wide through the hardware decoder of the car. Switch to software: "Decoder" '
-                     'button on the page, applies after an NBT restart.'),
     'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "NBT neu starten"): %s',
                       'Found and stored the gateway of the car (for "Restart NBT"): %s'),
     'gateway_missing': ('Gateway des Autos nicht gefunden: "NBT neu starten" auf der Seite geht erst, wenn seine '
@@ -169,9 +158,10 @@ def tr(key):
 # Who wrote what. Valentin Radu's permission for binary releases wants his notice, the full text of the permission and
 # the link to the source wherever the software shows such information: at the start and under "Credits".
 SOURCE_URL = 'https://github.com/JayJay3071/nbt-android-auto'
-CREDITS = ('Sharp picture and hardware decoding (nbt_decoder), CarPlay (nbt_carplay) and the head unit reset '
-           '(nbt_reset): Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>, '
-           'https://github.com/valinet/nbt-android-auto\n'
+CREDITS = ('Since 2026.12.08 this package is built on Valentin Radu\'s fork, https://github.com/valinet/nbt-android-auto: '
+           'the picture (nbt_decoder), CarPlay (nbt_carplay), the sound through the car, calls, the instrument '
+           'cluster\'s lists, the iDrive pages and the head unit reset (nbt_reset) are his work. '
+           'Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n'
            'Android Auto core and controller code: NBT-AAD, Copyright (c) 2026 nanaisu, '
            'https://github.com/Sq00ky/Supra-iDrive6-Android-Auto\n'
            'Source of everything, licenses: ' + SOURCE_URL)
@@ -431,7 +421,11 @@ def install(nbt, log, root='', gateway=''):
     preflight(nbt, log, root)
     versions(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
-    had_decoder = nbt.run("test -f '%s/nbt_decoder'" % (root + RT_DIR), check=False)[0] == 0
+    # The package up to 2026.11.28 (sound as a Bluetooth music device: iap.sh) has other programs, settings files and
+    # another menu place. This one has only been installed on a head unit without it, so it does not go on top of it.
+    if nbt.run("test -f '%s/iap.sh'" % (root + RT_DIR), check=False)[0] == 0:
+        _, old, _ = nbt.run("cat '%s/VERSION'" % (root + RT_DIR), check=False)
+        raise InstallError(tr('old_package') % (old.decode('ascii', 'replace').strip() or '?'))
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
     for entry in files:
@@ -447,22 +441,6 @@ def install(nbt, log, root='', gateway=''):
     if len(guard) == 2 and guard[1].isdigit() and int(guard[1]) > 0:
         log(tr('guard_was') % ' '.join(guard))
     nbt.run("rm -f '%s/boot.guard'" % (root + RT_DIR))
-    # A package without iap.sh is not this project's own sound path (a test package built on valinet's release): its
-    # sound, decoder choice and Bluetooth set-up are its own, so none of the hints and defaults below apply to it.
-    own = any(e['target'].endswith('/iap.sh') for e in files)
-    if own:
-        # Android Auto sound as "iPod over Bluetooth": on with every install / update (off: touch iap.off on the NBT)
-        nbt.run("rm -f '%s/iap.off'" % (root + RT_DIR))
-        log(tr('sound_hint'))
-    if own and any(e['target'].endswith('/nbt_decoder') for e in files):
-        if not had_decoder:
-            # The first install of the 1280-wide picture path decodes with the car's own H.264 decoder (fluid on the
-            # developer's car; the CPU path loads the head unit fully). Later installs keep what the "Decoder" button
-            # on the page chose. nbt_decoder falls back to the CPU by itself if the car refuses the decoder.
-            nbt.run("touch '%s/decoder.hw'" % (root + RT_DIR))
-        log(tr('decoder_hint'))
-    if own and any(e['target'].endswith('/nbt_carplay') for e in files):
-        log(tr('carplay_hint'))
     if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
         # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
         gateway_file = RT_DIR + '/gateway'
@@ -491,7 +469,7 @@ def menu_place(files):
             if found:
                 menu = {'OnlineServices': 'ConnectedDrive'}.get(found.group(1), found.group(1))
                 return '%s -> %s' % (menu, found.group(2))
-    return 'Multimedia -> Android Auto / CarPlay'
+    return 'ConnectedDrive -> CarPlay / Android Auto'
 
 
 def uninstall(nbt, log, root=''):
