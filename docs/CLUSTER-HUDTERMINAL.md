@@ -222,3 +222,19 @@ tx 1. Der Entfernungsbalken erscheint erst unter 1 km.
   - `--demo` zeigt feste Testdaten.
   - `--frames` zeichnet Testrahmen in 0x21, 0x23 und 0x1D.
   - `--bmp VARIANTE INST STRASSE` dient zum Testen der C04/C05-Varianten.
+
+## Älteres Kombi (6WA) und Head-up-Display: Layout „Old IC“ (Auto 2026-12-04)
+- Gleiches Terminal 82/00 an 0x0101, aber das Layout, das der Controller für ältere Kombis nutzt
+  (`CIcHudComm_TF1_3`; Namen im Binary: `TopFrame`, `1./2.GuidingIcon`, `1./2.DecreasingArrow`, `1./2.LaneGuidance`, …).
+  Felder: **1** Rahmen, **2** Straße, **3** Entfernung, **4** Einheit, **5/6** Bild (zwei Puffer).
+- Geprüft an F45, F49 und F52; beim F45 (NBT 2020) erscheint 82/00 im **Head-up-Display** (Kombi zeigt dort nichts):
+  - Übertragungstyp **0** (Typ 4 geht ebenfalls).
+  - `C04` ImageGetSize nur mit **2 Byte** `[inst]` → `[inst][w u16][h u16]`; die 3-Byte-Form `[inst][01]` → ErrorAck 05.
+    Größen: 1 = 250×94, 2 = 250×27, 3 = 68×25, 4 = 33×24, 5/6 = 126×77, 9/10 = 184×17.
+  - Text `210 [inst][00][UTF-16BE][00 00]`.
+  - Sichtbarkeit pro Feld mit `204 [inst][0|1]`; `20E` schaltet das Bild im HUD nicht um.
+  - Farben: 0/1 leer, 2 rot, 3 dunkelrot, 4 weiß. Gefüllte Polygone (`21D` Typ 03) mit Linienbreite 0.
+  - Bitmaps (`C05`) werden dort nicht gezeigt.
+- `nbt_cluster --layout auto` (Standard): Antwort auf ImageGetSize von 0x1F → 6WB, sonst von Feld 5 → dieses Layout,
+  keine Antwort → 6WB wie bisher. `--layout 6wa|6wb` erzwingt eines. Im 6WA-Layout werden die großen Pfeile gefüllt
+  in Feld 5 gezeichnet und auf die gemeldete Größe skaliert. Spurzeile, Entfernungsbalken und Schild-Bitmaps gibt es dort nicht.
