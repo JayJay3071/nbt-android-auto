@@ -14,13 +14,10 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 ## Where help is needed
 
-1. **Android Auto audio on more cars.** Media sound through the car speakers and the "iPod over Bluetooth" mode work in
-   the developer's car (see CHANGELOG, unreleased). Open: navigation prompts, connecting without the Bluetooth
-   reconnect, tests on other cars. Background: [docs/AA-AUDIO-PLAN.md](docs/AA-AUDIO-PLAN.md) and the handoffs of
-   2026-11-12 and 2026-11-24 in `docs/history/`.
-2. **Build automation.** `scripts/build_all.py` builds everything in the VM (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md));
-   a GitHub Actions job that at least builds the installer from a release payload would still help.
-3. **Other cars and NBT software levels**, and possibly NBT Evo (different DSI library).
+1. **Other cars, NBT software levels and phones.** The package has run in two cars (F07, F30). Every report helps,
+   also "works".
+2. **Android Auto on this version**: the assistant, calls and the microphone through the car, tested with more phones.
+3. **NBT Evo** (different DSI library) is not supported; someone with such a car would have to start that.
 4. **Latency**: the Cinemo HTTP buffer adds controller delay. Hardware decoding (`-wd 1`) was tried and made it worse
    (larger io-nme queue), see the comment in `src/android_auto/nbt_decode_runner.c`.
 5. **Signed release builds** (Windows code signing, macOS notarization).
@@ -30,8 +27,8 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 - Get an overview first: [src/README.md](src/README.md) shows which source file becomes which program on the head unit.
 
-- To build anything for the head unit you need **QNX 6.5.0** in a VM. You can download it from QNX; the setup (video
-  walkthrough and a BIOS date tip) is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setting-up-qnx-650).
+- To build anything for the head unit you need the **QNX SDP 6.5.0** toolchain for Windows. You can download it from
+  QNX; the setup is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#the-local-folder).
 
 - Read the safety rules in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#safety-rules-learned-the-hard-way). Some
   experiments restart the head unit; a few rules keep the car usable.
@@ -45,10 +42,12 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
   plugin), Python 3 for tools, PowerShell 5.1 compatible scripts. Shell scripts for the car use plain `sh` with LF line
   endings.
 - By contributing you agree that your contribution is licensed like the file it changes ([NOTICE.md](NOTICE.md)
-  lists which is which): GPL-3.0-only with the project's additional permission for the project's own code and for new
-  files, GPL-3.0-only for Valentin Radu's parts (`nbt_decoder`, `src/carplay/`, `nbt_reset`), and the PolyForm
-  Noncommercial License 1.0.0 for the NBT-AAD-based files. You also agree that the project may include your
-  contribution in its noncommercial binary releases.
+  lists which is which): the PolyForm Noncommercial License 1.0.0 by default, GPL-3.0-only for the GPL parts
+  (`nbt_decoder`, `src/carplay/`, `nbt_reset`, the installer and the other files listed there). You also agree that
+  the project may include your contribution in its noncommercial binary releases.
+- Most of the programs are developed in Valentin Radu's fork
+  ([valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto)), which this repository follows. A change
+  to them is best offered there as well, so both stay the same.
 
 ## Never commit
 
@@ -57,4 +56,4 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 - Logs or screenshots that show your VIN, phone numbers, contacts or locations. Check diagnostic ZIPs before you attach
   them publicly.
 
-`.local/` and `build/` are ignored by git for exactly these files.
+`local/` and `build/` are ignored by git for exactly these files.

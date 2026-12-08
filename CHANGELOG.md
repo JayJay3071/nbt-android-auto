@@ -2,6 +2,72 @@
 
 Versions are named after the build date of the installer payload.
 
+## 2026.12.08 (pre-release)
+
+**New base: Valentin Radu's fork.** From this version on the package is built from the tree of
+[valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto) (commit `fbab094` of 2026-12-04, his release
+2026.12.04.13), merged into this repository with his commits and their authorship. Almost everything in this version
+is his work. On top of it come this project's parts listed below. The programs were built from this repository; those
+without changes of this project are identical to the ones of his release.
+
+Used in the developer's car (BMW F07, 2014) with CarPlay on 7 and 8 December 2026, installed there as a test package
+on top of his release. Not tested by this project: Android Auto on this version, the wireless paths, and the
+installer of this release on a car (it was run against a test folder in a QNX VM). `nbt_cluster` was built again for
+this release with the fork's newer DSI client code; that exact file has not run in a car yet.
+
+**Coming from 2026.11.28 or older: click *Uninstall* first, restart, then install.** The installer refuses to write
+on top of the earlier package and says so.
+
+From Valentin's fork (his descriptions: [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md), [docs/CARPLAY.md](docs/CARPLAY.md),
+[docs/DECODER.md](docs/DECODER.md), [docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md)):
+
+- **Sound over USB as the car's own audio source**, for CarPlay and Android Auto, without Bluetooth. Playback on the
+  phone switches the car to it; another source pauses the phone. Navigation prompts and the voice assistant's answers
+  play over the radio or any other source, which carries on afterwards.
+- **CarPlay calls through the car** without the iPhone being paired by Bluetooth, with the car's microphones. The
+  PHONE key shows recent calls and favourites in the instrument cluster, a call shows there with *Hang up*.
+  "Maintain Bluetooth" in the page's settings keeps calls on Bluetooth as before.
+- **Siri and Google Assistant** with a long press of the steering wheel's voice button, through the car's microphones.
+- **Steering wheel:** the roller shows the track in the instrument cluster and skips, a push pauses.
+- **Menu entry and pages:** the entry is now *ConnectedDrive → CarPlay / Android Auto*. The page shows the picture or
+  the connection status; OPTION has start at boot, picture mode (full screen 1280×480 or 800×480 next to iDrive's
+  split screen), decoder (CPU or the car's hardware decoder), the widget's size, *Restart service* and
+  *Restart system*.
+- **Trip computer widget** over the picture; long NAV switches its pages or hides it.
+- **Wireless CarPlay** through a bridge board on the USB port ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)) and
+  **wireless Android Auto** through an adapter ([docs/WIRELESS.md](docs/WIRELESS.md)).
+- **Parking assistant:** the phone's screen steps aside for park distance control and comes back when it closes.
+- Everything is built on a PC with the QNX toolchain: `python scripts/build_all.py`
+  ([docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
+
+This project's parts in this version:
+
+- **CarPlay navigation in the instrument cluster:** Apple Maps' arrow, distance and street, with roundabout exits and
+  lanes, as in 2026.11.26 (`src/carplay/cp_iap2.c`, `nbt_cluster`).
+- **Radio panel skip keys:** the two skip keys on the radio panel skip to the next or previous track of the phone,
+  while its source plays (`nbt_knob`; car-tested).
+- **Calls: the call screen comes back.** While a CarPlay call runs, a turn or push of the steering wheel roller shows
+  the instrument cluster's call screen with *Hang up* again, after the cluster had gone back to its normal view
+  (`nbt_knob`; car-tested).
+- **Restart guard:** after three starts of the head unit in a row that each ended within three minutes of the
+  service's start, the next start goes without the service; twice without a good start in between, and the service
+  stays off until *Install / Update* is clicked again. For head units that restart when a CarPlay session starts
+  ([#82](https://github.com/JayJay3071/nbt-android-auto/issues/82)); see the README. The guard's logic was tested in
+  the VM; it has not been triggered on a car (`scripts/nbt-aa-boot.sh`).
+- **Installer:** *Restart NBT* button, the head unit's versions and clock in the log, the guard's state in the log;
+  it refuses to install on top of a package of 2026.11.28 or older.
+
+Gone compared with 2026.11.28:
+
+- The sound as a Bluetooth music device ("Android Auto" under *Multimedia* with title and cover) and its Bluetooth
+  setup. The track shows in the instrument cluster instead. The sources of that path stay in the repository, unbuilt
+  ([src/README.md](src/README.md#kept-in-source-not-built)).
+
+**Licenses:** the repository is licensed like the fork again: PolyForm Noncommercial License 1.0.0 by default, GNU GPL
+version 3 for Valentin Radu's GPL parts and for this project's own files. In 2026.11.26 to 2026.11.28 this project's
+code was GPL-3.0-only throughout; those versions keep their license. Releases stay under the PolyForm Noncommercial
+License. See [NOTICE.md](NOTICE.md).
+
 ## 2026.11.28 (pre-release)
 
 Only the installer changed; the programs for the head unit are the ones of 2026.11.26, unchanged. The two additions

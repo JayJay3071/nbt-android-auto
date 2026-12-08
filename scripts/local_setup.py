@@ -6,7 +6,7 @@
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
   hmi-libs/libCoreFramework.A.so
   pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload
-  password.txt                   the car's SSH password (first line, usually ts&SK412), for --install
+  password.txt                   the car's SSH password (first line), for --install
 
 Fetched by the build itself: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries (build_all.py), and on Windows MinGit
 (Git for Windows' portable build, for every git call of the build), pinned and SHA-256 checked, into

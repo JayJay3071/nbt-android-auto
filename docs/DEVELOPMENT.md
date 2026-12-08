@@ -92,9 +92,10 @@ tar -xf local\jayjay.zip -C local\pem --strip-components=3 NBT-AndroidAuto-Pytho
 
 ### `password.txt`: the car's SSH password
 
-For `--install`, which installs on the car without asking. The first line is the root password, usually `ts&SK412`:
+For `--install`, which installs on the car without asking. The first line of the file is the root password
+(see "Getting SSH access" in the [README](../README.md#getting-ssh-access)):
 ```
-echo ts^&SK412>local\password.txt
+echo YOUR-PASSWORD>local\password.txt
 ```
 
 ### Fetched by the build itself
@@ -231,14 +232,13 @@ What `build_all.py` puts together and `scripts/build_qnx.py` compiles:
 | `fifo_http`, `accessory_window` | C, no optimisation (as shipped) |
 | `nbt_knob`, `nbt_hwvideo`, `nbt_cluster` | C++ `-O1`, with the MOST/DSI client from `knob/ref/` |
 | `libNbtAndroidAuto.so` | C++ shared library without exceptions/RTTI, linked against the two HMI libraries |
-| `nbt_a2i_play`, `nbt_aa_wms` (`-lm`), `nbt_ipod_tap`, `nbt_aa_ipod` | C, `-O2` (sound and iPod mode) |
-| `nbt_bt_inject` | C, no optimisation (as built for the car) |
-| `nbt_decoder` (GPLv3) | `decoder/nbt_decoder.c` + FFmpeg `n2.8.22` (H.264 decoder only): the tag is cloned into `.local/` once, its assembly is built on your PC with yasm 1.3.0, the C files in the VM (`scripts/ffmpeg_qnx.py`, `scripts/build-ffmpeg-qnx.sh`). The FFmpeg libraries are kept in the VM for later runs. Without FFmpeg or yasm it is skipped |
-| `nbt_carplay` (GPLv3) | `src/carplay/` + lwIP 2.2.1 and Monocypher 4.0.2 (cloned into `.local/` once by `scripts/carplay_deps.py`) + Mbed TLS with `scripts/mbedtls_empty_name.py`, `-lusbdi`. Without those sources it is skipped |
-| `nbt_reset` (GPLv3) | `idrive/reboot/nbt_reset.c`, `-lsocket` |
 
-**Verified on 2026-11-24** against the programs in the developer's car: all 14 programs that are on the car are
-byte-identical (`oneplus_native` apart from the symbol table), except `nbt_hwvideo` (see below).
+**Verified on 2026-12-08** (release 2026.12.08 of JayJay3071/nbt-android-auto, built from the merged tree with the
+commands of `build_all.py` run by the QNX 6.5 toolchain inside a QNX VM) against the fork's release 2026.12.04.13:
+`native_service`, `decode_runner`, `fifo_http`, `accessory_window`, `nbt_hwvideo`, `nbt_hmi_peek` and `nbt_reset` are
+byte-identical; `libNbtAndroidAuto.so`, `libnbt_a2i_shim.so` and `oneplus_native` have identical code and data
+sections; `nbt_decoder` differs only in the build paths it contains. `nbt_knob`, `nbt_cluster` and `nbt_carplay`
+differ because that release adds to them (see the CHANGELOG).
 
 **Verified on 2026-11-11** against installer 2026.11.10.2: `native_service`, `decode_runner`, `fifo_http`,
 `accessory_window`, `nbt_knob`, `nbt_cluster` and `libNbtAndroidAuto.so` are byte-identical, `oneplus_native` is
@@ -276,9 +276,6 @@ Pin the NBT host key in `local/nbt_known_hosts` first. The NBT shell lacks many 
 
 ### Safety rules (learned the hard way)
 
-- **NEVER run `/sbin/shutdown` on the head unit**, including through scripts or automation. It causes a boot lock that
-  can only be cleared by disconnecting the vehicle battery. A diagnostic reset must go through the vehicle's ZGW
-  (central gateway); see the [NBT reset guide](../src/idrive/reboot/README.md).
 - **Never stop or restart stock processes** such as `io-nme` or `HmiMain3D`. Stop only your own processes, with SIGTERM.
 - **Do not revive the WAL sprite overlay** (`experiments/wal-overlay/`): unpaced sprite uploads deadlocked the
   `WalServer` and crashed the NVIDIA driver, which restarted the head unit. Paced ones too: the trip computer box as a
@@ -287,6 +284,9 @@ Pin the NBT host key in `local/nbt_known_hosts` first. The NBT shell lacks many 
 - **No standalone EGL experiments** on the car; one crashed it. Never copy VM-only libraries to the car.
 - Write files as `.tmp`, compare, then rename. Do not blindly repeat a command whose result is unknown.
 - Test new things in RAM (`/fs/ram3/...`) first; it is gone after a restart.
+- **NEVER run `/sbin/shutdown` on the head unit**, including through scripts or automation. It causes a boot lock that
+  can only be cleared by disconnecting the vehicle battery. A diagnostic reset must go through the vehicle's ZGW
+  (central gateway); see the [NBT reset guide](../src/idrive/reboot/README.md).
 - For an ordinary hang (not the `/sbin/shutdown` boot lock), hold the power button for about 30 s to restart iDrive.
 
 ## Open topics

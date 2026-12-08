@@ -11,7 +11,7 @@ Set this once per `cmd` window; every car command below starts with `%CAR%`:
 set CAR=ssh -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa -oMACs=+hmac-sha1 -oPreferredAuthentications=password,keyboard-interactive -oPubkeyAuthentication=no -oIdentitiesOnly=yes root@169.254.199.99
 ```
 
-The default root password is `ts&SK412`. SSH has to be enabled once first: see
+For the root password see "Getting SSH access" in the [README](../README.md#getting-ssh-access). SSH has to be enabled once first: see
 [Getting SSH access](../README.md#getting-ssh-access) or the free serial method in
 [SSH-ACCESS-SERIAL.md](SSH-ACCESS-SERIAL.md).
 

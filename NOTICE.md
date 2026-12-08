@@ -2,41 +2,44 @@
 
 ## This project
 
-Copyright (C) 2026 JayJay3071 and the NBT Android Auto contributors
+Copyright (c) 2026 Valentin Radu, JayJay3071 and the NBT Android Auto contributors
 
-The code written for this project is licensed under the GNU General Public License version 3 (see
-[LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt), `SPDX-License-Identifier: GPL-3.0-only`), with the additional permission
-below. That is every file of this repository that is not named in one of the sections [NBT-AAD](#nbt-aad),
-[GPLv3 parts by Valentin Radu](#gplv3-parts-by-valentin-radu) or as third-party software further down; for a few of
-them part of the code is Valentin Radu's, see [Files with parts from valinet's fork](#files-with-parts-from-valinets-fork).
-Until version 2026.11.24 the whole project was under the PolyForm Noncommercial License 1.0.0; the versions published
-then keep it.
+Since version 2026.12.08 this repository is built on valinet's fork of it
+(<https://github.com/valinet/nbt-android-auto>, commit `fbab094` of 2026-12-04), and it is licensed as that fork is:
+under the PolyForm Noncommercial License 1.0.0 (see
+[LICENSE-PolyForm-Noncommercial-1.0.0.md](LICENSE-PolyForm-Noncommercial-1.0.0.md),
+`SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0`), except the files listed under
+[GPLv3 parts by Valentin Radu](#gplv3-parts-by-valentin-radu) and [GPLv3 files of this project](#gplv3-files-of-this-project),
+which are licensed under the GNU General Public License version 3. A file that carries an
+`SPDX-License-Identifier` line is under the license named there.
 
-    This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
-    License as published by the Free Software Foundation, version 3.
+Most of the files under the PolyForm Noncommercial License were written or reworked by Valentin Radu in his fork
+(the service, the sound path, `nbt_knob` with the instrument cluster's lists, the iDrive pages, the build scripts);
+they also contain code of this project's earlier versions and, where listed under [NBT-AAD](#nbt-aad), of NBT-AAD.
+Changes this project made to them since (the restart guard in `scripts/nbt-aa-boot.sh`, the radio panel's skip keys
+and the call list on a roller turn in `src/android_auto/knob/nbt_knob.cpp`) are under the license of the file.
 
-    This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
-    warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
-    details.
+Required Notice: Copyright (c) 2026 the NBT Android Auto contributors
 
-Additional permission under GNU GPL version 3 section 7: If you modify this program, or any covered work, by linking
-or combining it with (a) NBT-AAD (<https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>) or the files of this
-repository that are under the PolyForm Noncommercial License 1.0.0, or (b) the libraries of the BMW NBT head unit (its
-operating system, its HMI framework and its multimedia and window libraries, and the libraries they use), containing
-parts covered by the terms of their own licenses, the licensors of this program grant you additional permission to
-convey the resulting work. Corresponding Source for a non-source form of such a combination shall not include the
-source code for the parts of the head unit's libraries. The parts under the PolyForm Noncommercial License keep that
-license, so a work that contains them may only be used and conveyed for noncommercial purposes.
+Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
+
+Required Notice: Copyright (c) 2026 JayJay3071 and the NBT Android Auto contributors
+
+Earlier versions: until 2026.11.24 the whole project was under the PolyForm Noncommercial License 1.0.0. In the
+versions 2026.11.26 to 2026.11.28 this project's own code was under GPL-3.0-only, with Valentin Radu's agreement of
+2026-11-25 for the parts of his fork those versions contained
+(<https://github.com/JayJay3071/nbt-android-auto/issues/8#issuecomment-7148918117>). The published versions keep the
+license they were published under.
 
 ## Binary releases
 
 The installer and the payload of a release contain programs built from all parts of this repository. They are
 distributed under the PolyForm Noncommercial License 1.0.0 (see
 [LICENSE-PolyForm-Noncommercial-1.0.0.md](LICENSE-PolyForm-Noncommercial-1.0.0.md)): free for private and other
-noncommercial use, no commercial use. The NBT-AAD parts require that; this project's own code is included by its
-copyright holder; Valentin Radu's programs are included under his permission, granted on 2026-11-24
-(<https://github.com/JayJay3071/nbt-android-auto/issues/8#issuecomment-7147670516>), reproduced here in full and unmodified, and also kept as
-[PERMISSION-valinet-binary-releases.txt](PERMISSION-valinet-binary-releases.txt):
+noncommercial use, no commercial use. The NBT-AAD parts and the fork's files require that; this project's own code is
+included by its copyright holder; Valentin Radu's GPL programs are included under his permission, granted on
+2026-11-24 (<https://github.com/JayJay3071/nbt-android-auto/issues/8#issuecomment-7147670516>), reproduced here in full
+and unmodified, and also kept as [PERMISSION-valinet-binary-releases.txt](PERMISSION-valinet-binary-releases.txt):
 
 ```
 Additional Permission for Binary Releases
@@ -74,8 +77,14 @@ Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
 Covered files: everything file labeled GPL-3.0-only in the repository.
 ```
 
+`nbt_carplay` is linked against FAAD2 (GNU GPL version 2 or later, see [libopus and FAAD2](#libopus-and-faad2)); that
+binary is conveyed under the GNU General Public License version 3, with the additional permission for the head
+unit's libraries given under [GPLv3 parts by Valentin Radu](#gplv3-parts-by-valentin-radu). It contains no NBT-AAD
+code.
+
 The source of every release is this repository, <https://github.com/JayJay3071/nbt-android-auto>, at the tag of the
-release; `scripts/build_all.py` builds the programs from it.
+release; `scripts/build_all.py` builds the programs from it and fetches the libraries named below in the versions
+given there.
 
 Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
 
@@ -99,67 +108,78 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
-These files come from valinet's fork (<https://github.com/valinet/nbt-android-auto>), Copyright (c) 2026 Valentin Radu,
-where they are under the PolyForm Noncommercial License 1.0.0 as well:
-
-- `src/android_auto/aa_mic.cpp`, `src/android_auto/aa_mic.hpp` (the car's microphone for Android Auto), unchanged;
-  contained in the `oneplus_native` binary
-- `src/android_auto/aa_prompt_out.cpp`, `src/android_auto/aa_prompt_out.hpp` (prompts into the car's prompt
-  connection), based on his `aa_media_out.cpp` with only the prompt output kept; contained in `oneplus_native`
-- `src/android_auto/knob/prompt_conn.hpp` (build and removal of that connection), taken from his `nbt_knob.cpp`;
-  contained in the `nbt_knob` binary
-
-Required Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>
-
 The license text is in [LICENSE-PolyForm-Noncommercial-1.0.0.md](LICENSE-PolyForm-Noncommercial-1.0.0.md) and also
 kept next to the code in [src/android_auto/LICENSE.NBT-AAD.md](src/android_auto/LICENSE.NBT-AAD.md).
 
-## Files with parts from valinet's fork
-
-These files of this project contain parts taken from their versions in valinet's fork
-(<https://github.com/valinet/nbt-android-auto>): decoder mode and CarPlay mode of the service, the page with its
-buttons and its pool of focus events, the start and build steps for his programs. He had published those parts under
-the PolyForm Noncommercial License 1.0.0 and agreed on 2026-11-25 that they are licensed under GPL-3.0-only here
-(<https://github.com/JayJay3071/nbt-android-auto/issues/8#issuecomment-7148918117>). The files are under GPL-3.0-only like the rest of this project's own code; they were under the PolyForm
-Noncommercial License 1.0.0 in version 2026.11.24.2:
-
-- `src/android_auto/nbt_native_service.c`
-- `src/idrive/aa_entry_plugin.cpp`, `src/idrive/NbtAndroidAuto.xml`, `src/idrive/make_aa_entry_resources.py`,
-  `src/idrive/reboot/README.md`
-- `scripts/nbt-aa-boot.sh`, `scripts/build-qnx.sh`, `scripts/build_all.py`
-
-Copyright (C) 2026 JayJay3071 and Valentin Radu
-
 ## GPLv3 parts by Valentin Radu
 
-Three programs come from valinet's fork of this project (<https://github.com/valinet/nbt-android-auto>),
-Copyright (C) 2026 Valentin Radu <valentin.radu@valinet.ro>. They are licensed under the GNU General Public License
-version 3 (see [LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt), `SPDX-License-Identifier: GPL-3.0-only`), with the two
-additional permissions of their author: the one for the head unit's libraries at the end of this section, and the one
-for this project's binary releases under [Binary releases](#binary-releases). Their complete source is in this
-repository, and `scripts/build_all.py` builds the binaries of a release from it.
+These files are licensed under the GNU General Public License version 3 (see
+[LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt), `SPDX-License-Identifier: GPL-3.0-only`), with the additional
+permission below, and for this project's binary releases with the one under [Binary releases](#binary-releases).
+They contain no code from NBT-AAD:
 
-- `nbt_decoder` (the 1280-wide picture, with decoding by the car's own H.264 decoder):
-  `src/android_auto/decoder/nbt_decoder.c`, `src/android_auto/decoder/nbt_hwdec.h`,
-  `src/android_auto/decoder/ffmpeg/objects.txt` and `sources.txt`, and the FFmpeg build scripts
-  `scripts/ffmpeg_qnx.py` and `scripts/build-ffmpeg-qnx.sh`
-- `nbt_carplay` (wired CarPlay): everything in `src/carplay/`, `docs/CARPLAY.md`, `scripts/carplay_deps.py` and
-  `scripts/mbedtls_empty_name.py`
-- `nbt_reset` (restart of the head unit): `src/idrive/reboot/nbt_reset.c`
+- the decoder `nbt_decoder`: `src/android_auto/decoder/nbt_decoder.c`, `src/android_auto/decoder/ffmpeg/objects.txt`
+  and `src/android_auto/decoder/ffmpeg/sources.txt`, and the FFmpeg build scripts `scripts/ffmpeg_qnx.py` and
+  `scripts/build_qnx.py`
+- its hardware decoding path: `src/android_auto/decoder/nbt_hwdec.h`
+- its trip computer box: the icons in `src/android_auto/decoder/nbt_panel_font.h` (the glyph bitmaps rendered from
+  DejaVu Sans stay under the DejaVu / Bitstream Vera font license, see [DejaVu fonts](#dejavu-fonts)) and their
+  generator `scripts/gen_panel_font.py`
+- `src/idrive/reboot/nbt_reset.c`
+- `scripts/nbt-gpu-watch.sh` (records iDrive's graphics hang)
+- the CarPlay work: everything in `src/carplay/` (`nbt_carplay`, its parts and host tests, `lwip_port/`, the probe),
+  `docs/CARPLAY.md`, `scripts/mbedtls_empty_name.py`, `scripts/carplay_deps.py`, `scripts/carplay_test.py`,
+  `scripts/carplay_wireless_test.py`
+- the wireless CarPlay bridge board: everything in `radxa/`, `docs/WIRELESS-BRIDGE.md`
+- `docs/DECODER.md`, `docs/FORK-CHANGES.md`, `docs/WORKFLOW.md`, `docs/SSH-ACCESS-SERIAL.md`, `docs/WIRELESS.md`
+- `src/android_auto/knob/kombi_list.hpp` with its host test `test_kombi_list_host.cpp` (the instrument cluster's list
+  messages), `src/idrive/nbt_hmi_peek.c`, `scripts/nbt-a2i-shim.sh`, and every other file that carries
+  `SPDX-License-Identifier: GPL-3.0-only` with his copyright line
+- `scripts/build-ffmpeg-qnx.sh` (the FFmpeg build for a QNX VM, as used until 2026-11-29)
 
-Changes made in this project (2026-11-24, by JayJay3071, under the same license, GPL-3.0-only):
-`nbt_decoder.c`: placeholder stream (`--dummy`), the marker file `decoder.picture`, the trip computer box
-(`--panel`, `nbt_panel_font.h`) removed; `src/carplay/`: 16-bit NCM format for iOS 27 (`cp_usb.c`), the sound into
-this project's sound FIFO (`cp_audio.c`), titles, cover and route guidance from iAP2 (`cp_iap2.c`). The list is also
-in [docs/CARPLAY.md](docs/CARPLAY.md) and [docs/DECODER.md](docs/DECODER.md).
+Changes made in this project, by JayJay3071, under the same license (GPL-3.0-only): in `src/carplay/cp_iap2.c` the
+route guidance for the instrument cluster (iAP2 messages 5201, 5202 and 5204 into `nav.state`: manoeuvres, roundabout
+exits, lanes), marked there; in `src/carplay/cp_usb.c` no time-limited USB transfers and in
+`src/carplay/cp_lockdown.c` the pairing keys made once (both of 2026-11-26, taken into the fork by its author).
 
 The other files in `src/android_auto/decoder/ffmpeg/` (`config.h`, `config.asm`, `avconfig.h`, `ffversion.h`) are
 generated by FFmpeg's configure and stay under FFmpeg's license (LGPL 2.1 or later); `vdpau/vdpau.h` and
-`vdpau/vdpau_x11.h` stay under libvdpau's MIT license (see [FFmpeg](#ffmpeg)). What `nbt_decoder` and `nbt_carplay`
-are linked against is listed under [FFmpeg](#ffmpeg), [lwIP and Monocypher](#lwip-and-monocypher) and
-[Mbed TLS](#mbed-tls).
+`vdpau/vdpau_x11.h` stay under libvdpau's MIT license (see [FFmpeg](#ffmpeg)).
 
-    Copyright (C) 2026 Valentin Radu
+Copyright (C) 2026 Valentin Radu
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, version 3.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+Additional permission under GNU GPL version 3 section 7: If you modify this program, or any covered work, by linking
+or combining it with the libraries of the BMW NBT head unit (its operating system and its NVIDIA multimedia and
+window libraries, such as `libnmsdk.so`, `libKD.so` and `libwal_nvidia.so`, and the libraries they use), containing
+parts covered by the terms of their own licenses, the licensors of this program grant you additional permission to
+convey the resulting work. Corresponding Source for a non-source form of such a combination shall not include the
+source code for the parts of those libraries.
+
+## GPLv3 files of this project
+
+These files are this project's own (Copyright (C) 2026 JayJay3071 and the NBT Android Auto contributors) and are not
+part of valinet's fork in this form. They are licensed under the GNU General Public License version 3 (see
+[LICENSE-GPL-3.0.txt](LICENSE-GPL-3.0.txt), `SPDX-License-Identifier: GPL-3.0-only`), with the additional permission
+below:
+
+- the installer `installer/nbt_aa_installer.py` (this project's version: restart through the gateway, versions in
+  the log, restart guard)
+- `src/android_auto/knob/nbt_cluster.cpp` (the navigation in the instrument cluster, with roundabouts and lanes)
+- the sound path of the versions 2026.11.24.2 to 2026.11.28 (the phone as a Bluetooth music device with title and
+  cover), kept in source but not built or installed any more: `src/android_auto/nbt_a2i_play.c`, `nbt_aa_wms.c`,
+  `nbt_ipod_tap.c`, `nbt_aa_ipod.c`, `nbt_bt_inject.c`, `h264_sps_timing.hpp`, `test_fifo_http.c`,
+  `scripts/nbt-aa-iap.sh`, `scripts/nbt-aa-bt-inject.sh`, `config/mfl.map`, the car test scripts `scripts/car-*.sh`,
+  the PowerShell helpers `scripts/Install-NbtDecoderBeta.ps1`, `Restore-NbtAaInstall.ps1`,
+  `Start-NbtBtInjectTest.ps1`, `Start-NbtBtIpodTest.ps1` and `Update-NbtAaPackage.ps1`, and
+  `experiments/ipod-usb-trials/`
+- `docs/history/HANDOFF-2026-11-12-AUDIO-STABILITY.md`, `docs/history/HANDOFF-2026-11-24-IPOD-OVER-BLUETOOTH.md` and
+  the pictures in `docs/images/`
 
     This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
     License as published by the Free Software Foundation, version 3.
@@ -169,11 +189,13 @@ are linked against is listed under [FFmpeg](#ffmpeg), [lwIP and Monocypher](#lwi
     details.
 
 Additional permission under GNU GPL version 3 section 7: If you modify this program, or any covered work, by linking
-or combining it with the libraries of the BMW NBT head unit (its operating system and its NVIDIA multimedia and
-window libraries, such as `libnmsdk.so`, `libKD.so` and `libwal_nvidia.so`, and the libraries they use), containing
+or combining it with (a) NBT-AAD (<https://github.com/Sq00ky/Supra-iDrive6-Android-Auto>) or the files of this
+repository that are under the PolyForm Noncommercial License 1.0.0, or (b) the libraries of the BMW NBT head unit (its
+operating system, its HMI framework and its multimedia and window libraries, and the libraries they use), containing
 parts covered by the terms of their own licenses, the licensors of this program grant you additional permission to
 convey the resulting work. Corresponding Source for a non-source form of such a combination shall not include the
-source code for the parts of those libraries.
+source code for the parts of the head unit's libraries. The parts under the PolyForm Noncommercial License keep that
+license, so a work that contains them may only be used and conveyed for noncommercial purposes.
 
 ## Mbed TLS
 
@@ -188,7 +210,7 @@ download the release archive.
 H.264 decoder and no GPL or non-free parts, licensed under the GNU Lesser General Public License 2.1 or later
 (<https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html>). FFmpeg is not included in this repository; the build
 scripts download that tag, and [scripts/ffmpeg_qnx.py](scripts/ffmpeg_qnx.py),
-[scripts/build-ffmpeg-qnx.sh](scripts/build-ffmpeg-qnx.sh) and `src/android_auto/decoder/ffmpeg/` (configuration,
+[scripts/build_qnx.py](scripts/build_qnx.py) and `src/android_auto/decoder/ffmpeg/` (configuration,
 list of files with their SHA-256) rebuild the same libraries, so `nbt_decoder` can be relinked against a modified
 FFmpeg. The assembly is built with yasm 1.3.0 (BSD), which is not part of the binaries.
 
@@ -222,11 +244,48 @@ Scotoni. All rights reserved. Redistribution and use in source and binary forms,
 permitted provided that the source code and binary redistributions retain this notice and its disclaimer (THE SOFTWARE
 IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND).
 
+## libopus and FAAD2
+
+`nbt_carplay` (wireless CarPlay's audio) is also statically linked against libopus 1.5.2 (<https://opus-codec.org>,
+GitHub `xiph/opus`, tag `v1.5.2`) and FAAD2 2.11.2 (<https://github.com/knik0/faad2>, tag `2.11.2`). Neither is
+included in this repository; the build scripts fetch those tags (`scripts/carplay_deps.py`).
+
+libopus: Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
+Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon. Redistribution and use in source and binary forms,
+with or without modification, are permitted provided that the following conditions are met: - Redistributions of
+source code must retain the above copyright notice, this list of conditions and the following disclaimer. -
+Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials provided with the distribution. - Neither the name of Internet
+Society, IETF or IETF Trust, nor the names of specific contributors, may be used to endorse or promote products
+derived from this software without specific prior written permission. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT
+HOLDERS AND CONTRIBUTORS ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+FAAD2: Copyright (C) 2003-2005 M. Bakker, Nero AG, http://www.nero.com, and contributors; GNU General Public License,
+version 2 or (at your option) any later version, used here under version 3 with the rest of `nbt_carplay`.
+
 ## xcertplay
 
 The CarPlay protocol knowledge in `src/carplay/` (USB, iAP2, AirPlay messages, keys, HID descriptors, audio format
 bits) follows xcertplay (<https://github.com/shilapi/xcertplay>, GPL-3.0), which was read as the reference; no Kotlin
 code is included.
+
+## DejaVu fonts
+
+`src/android_auto/decoder/nbt_panel_font.h` holds glyph bitmaps rendered from DejaVu Sans
+(<https://dejavu-fonts.github.io/>). Fonts are (c) Bitstream (see below); DejaVu changes are in public domain.
+Bitstream Vera Fonts Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark of
+Bitstream, Inc. Permission is hereby granted, free of charge, to any person obtaining a copy of the fonts accompanying
+this license ("Fonts") and associated documentation files, to reproduce and distribute the Font Software, including
+without limitation the rights to use, copy, merge, publish, distribute, and/or sell copies of the Font Software, and
+to permit persons to whom the Font Software is furnished to do so, subject to the conditions of the Bitstream Vera
+Fonts license (<https://dejavu-fonts.github.io/License.html>), whose copyright and trademark notices are reproduced
+here.
 
 ## Installer
 
