@@ -11,10 +11,13 @@
 #   RES_7Z_PASSWORD        its password
 #
 # Only push and manual runs: no pull_request trigger, so code from other people's pull requests never gets the secrets.
+#
+# JayJay3071/nbt-android-auto (2026-12-08): manual runs only here. This repository has neither of the two secrets (its
+# releases are built on the developer's PC), so a run on each push would fail, and with the secrets it would publish
+# a release at every push to main. In valinet's fork, where this workflow comes from, it runs on each push.
 name: build
 
 on:
-  push:
   workflow_dispatch:
 
 concurrency:
