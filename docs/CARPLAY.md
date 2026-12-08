@@ -292,6 +292,8 @@ encrypted control, auth-setup, SETUP, screen frames, audio packets, event connec
 `src/carplay/test_callplan_host.c` runs the call plan through the iPhone's call sequences (72 checks).
 `src/carplay/test_bplist_host.c` checks the binary property lists alone (strings with emoji both ways, a count larger
 than the data, references that expand without end); the build line is in its header.
+`src/carplay/test_input_host.c` checks the knob reports made from the key lines (a tilt: the end of the axis, rest
+80 ms later, nothing on the release; turns, push and BACK as before); the build line is in its header.
 
 ## Notes
 
