@@ -8,6 +8,8 @@
 struct usb;
 struct stream;
 
+/* the two RSA-2048 host keys, if the state directory does not have them yet. Does not pair and does not touch USB. */
+int pair_prepare(void);
 /* multiplexor, pairing if needed ("Trust"), TLS session, com.apple.carkit.service (TLS): the stream for iAP2 */
 int carkit_connect(struct usb* u, struct stream** out);
 void carkit_close(void);

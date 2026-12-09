@@ -82,6 +82,10 @@ GERMAN = {
     68: 'CarPlay Einstellungen.',
     69: 'Android Auto Einstellungen.',
     79: 'CarPlay / Android Auto Einstellungen.',
+    80: 'iPhone vorbereiten',
+    81: 'Telefon abziehen. Etwa eine Minute.',
+    82: 'iPhone-Schluessel bereit',
+    83: 'Erstelle Schluessel',
 }
 ENGLISH = {
     1: 'CarPlay / Android Auto',
@@ -151,6 +155,10 @@ ENGLISH = {
     68: 'CarPlay Settings.',
     69: 'Android Auto Settings.',
     79: 'CarPlay / Android Auto Settings.',
+    80: 'Prepare iPhone',
+    81: 'Unplug the phone. About a minute.',
+    82: 'iPhone keys ready',
+    83: 'Making iPhone keys',
 }
 # The status lines once more for the full-screen page (state 13, iDrive's TerminalUI type; user 2026-12-04): there an
 # element of iDrive's covers the line's start, so these copies start with HOLD_PAD spaces. Ids HOLD_FIRST.. in the

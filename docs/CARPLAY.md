@@ -13,8 +13,13 @@ Through a bridge board (`nbt_carplay --wireless`): [WIRELESS-BRIDGE.md](WIRELESS
 ## Use
 
 With `nbt_carplay` installed (the installer ships it) and decoder mode on (the default), plugging in an iPhone starts
-CarPlay. The first time, the iPhone asks "Trust this computer?"; after that it connects by itself, also after a reboot
-of the car. Unplugging it ends the session; plugging it in again starts a new one.
+CarPlay. The first time takes 2 to 3 minutes and the iPhone asks "Trust this computer?"; after that it connects by
+itself in about 10 to 20 seconds, also after a reboot of the car. Until the car's Apple chip has authenticated the
+phone, the port only supplies 500 mA, and the 1 A charge is offered only after that. On a first connection turn the
+personal hotspot off until the trust question, or the iPhone can drop off USB before it. Prepare iPhone in Advanced
+makes the two pairing keys once the phone is unplugged; the button then reads "iPhone keys ready" and stays disabled.
+A later iPhone still asks "Trust" once, and that connection no longer waits while the keys are made. Unplugging the
+phone ends the session; plugging it in again starts a new one.
 
 | File in `/var/opt/hmi/data/rw/NbtAndroidAutoRT` | Effect |
 |---|---|
@@ -295,7 +300,12 @@ than the data, references that expand without end); the build line is in its hea
 
 ## Notes
 
-- The pairing keys (two RSA-2048) take about 35 s to make on the car; they are made once and kept.
+- The pairing keys (two RSA-2048) take about 35 s to make on the car. Advanced > Prepare iPhone asks for them;
+  `native_service` runs `nbt_carplay --prepare-keys` once the phone is unplugged, and skips that when both key files
+  are already stored. The button then reads "iPhone keys ready" and is disabled. They are kept across a power loss.
+  The plugged-in wait of a first connection is then the trust question. The 1 A charge (`PowerSourceUpdate`) is sent only after
+  authentication succeeds (`0xAA05`); until then the iPhone is a plain USB device at 500 mA. A failed authentication
+  never sends it. Wireless CarPlay sends no power update.
 - The iPhone 15 Pro Max offers 4 USB configurations normally and 6 after the vendor request; 5 and 6 are the CarPlay
   ones.
 - No AAC is offered to the iPhone (audio type 102 is left out): the sound comes as LPCM.

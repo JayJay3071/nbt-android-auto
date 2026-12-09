@@ -266,7 +266,8 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;   /* g_cur and event sen
  * streams from an older session is refused (403), its TEARDOWN ignored, as in the GPL fork of this code ("Modified by
  * OrpheeGT"). Before, an older session's SETUP or end closed the current one's screen and sound. */
 static struct session* g_cur;
-static int g_sessions;
+static int g_sessions;   /* how many connections have started (wireless waits for the first) */
+static int g_live;       /* connections whose thread has not exited; at most two */
 static const struct iap2_carplay* g_wireless;              /* wireless: the iAP2 tunnel's CarPlay parameters */
 
 /* ---- encrypted frames: {u16 LE length, ciphertext, 16-byte tag}, AAD = the length, nonce = counter ---- */
@@ -1070,7 +1071,11 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         s->have_shared = 1;
         s->encrypt_next = 1;   /* after this answer */
         pthread_mutex_lock(&g_m);
-        g_cur = s;             /* the current session from now on (see g_cur) */
+        if (g_cur && g_cur != s && !g_cur->closing) {   /* one current connection: the previous one ends */
+            g_cur->closing = 1;
+            net_shutdown(g_cur->s);
+        }
+        g_cur = s;
         pthread_mutex_unlock(&g_m);
         tlv_byte(out, &at, T_STATE, 4);
         say("airplay: pair-verify done: iPhone %s, control connection encrypted from now on", id);
@@ -1955,8 +1960,8 @@ static int send_answer(struct session* s, const struct request* q, struct respon
 static void session_end(struct session* s)
 {
     int current;
-    s->closing = 1;
     pthread_mutex_lock(&g_m);
+    s->closing = 1;
     current = g_cur == s;
     if (current)
         g_cur = 0;
@@ -1991,9 +1996,9 @@ static void* session_thread(void* arg)
     char peer[80];
     say("airplay: connection from %s", net_text(&s->peer, peer, sizeof(peer)));
     pthread_mutex_lock(&g_m);
-    ++g_sessions;   /* g_cur: at pair-verify */
+    ++g_sessions;
     pthread_mutex_unlock(&g_m);
-    while (!g_stop) {
+    while (!g_stop && !s->closing) {
         struct request q;
         int used;
         const int r = net_recv(s->s, s->encrypted ? raw + rn : plain + pn,
@@ -2037,6 +2042,9 @@ static void* session_thread(void* arg)
     /* the secrets (SRP, K, the shared secret, the control / event / microphone keys) are wiped before the memory goes
      * back (2026-12-03, as the GPL fork of this code did); the buffers after them are not */
     mbedtls_platform_zeroize(s, offsetof(struct session, raw));
+    pthread_mutex_lock(&g_m);
+    --g_live;
+    pthread_mutex_unlock(&g_m);
     free(s);
     say("airplay: session over");
     return 0;
@@ -2059,8 +2067,20 @@ static void* listen_thread(void* arg)
             continue;
         }
         cp_reached(STOP_NET);   /* the network works: the iPhone reached us */
+        pthread_mutex_lock(&g_m);
+        if (g_live >= 2) {   /* the current one and one being replaced: a third would sit until unplug */
+            pthread_mutex_unlock(&g_m);
+            say("airplay: two connections already, this one dropped");
+            net_close(c);
+            continue;
+        }
+        ++g_live;
+        pthread_mutex_unlock(&g_m);
         s = (struct session*)calloc(1, sizeof(*s));
         if (!s) {
+            pthread_mutex_lock(&g_m);
+            --g_live;
+            pthread_mutex_unlock(&g_m);
             net_close(c);
             continue;
         }
@@ -2068,6 +2088,9 @@ static void* listen_thread(void* arg)
         s->peer = peer;
         s->ev_listen = s->ev_s = s->ntp_s = s->keepalive_s = -1;
         if (pthread_create(&t, 0, session_thread, s)) {
+            pthread_mutex_lock(&g_m);
+            --g_live;
+            pthread_mutex_unlock(&g_m);
             net_close(c);
             free(s);
             continue;

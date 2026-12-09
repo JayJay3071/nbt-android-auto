@@ -51,6 +51,9 @@
       <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
            of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
       <raAction id="741"/>
+      <!-- "Prepare iPhone" (Advanced): with the phone unplugged, nbt_carplay makes the two host keys -->
+      <hmiAction id="742" target="45"/>
+      <raAction id="743"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens the main page 13 (page 10 until 2026-12-04) as if the driver had chosen the
@@ -96,6 +99,8 @@
       <!-- OPTION panel: "CarPlay Settings" / "Android Auto Settings" by the phone, "Settings" without one (plugin) -->
       <textIdModel id="758" textId="50" preinst="false"/>
       <textIdModel id="82" textId="56" preinst="false"/>
+      <textIdModel id="770" textId="80" preinst="false"/>
+      <textIdModel id="771" textId="81" preinst="false"/>
       <textIdModel id="83" textId="22" preinst="false"/>
       <textIdModel id="85" textId="24" preinst="false"/>
       <raBoolModel id="789"/>
@@ -683,6 +688,7 @@
           <checkbox id="836" action="733" model="786" text="Restore audio source"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
           <checkbox id="835" action="725" model="789" text="Debug interaction"/>
+          <button id="850" action="742" model="770" text="Prepare iPhone"/>
           <button id="86" action="80" model="82" text="Reboot"/>
         </components>
       </hmiState>
@@ -692,6 +698,13 @@
           <label id="841" model="754" text="Reset all values?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="842" action="731" model="755" text="Yes"/>
           <button id="843" action="732" model="756" text="No"/>
+        </components>
+      </hmiState>
+      <hmiState id="45" parentId="42" textModel="770" text="Prepare iPhone">
+        <components>
+          <label id="851" model="771" text="Unplug the phone. About a minute."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="852" action="743" model="755" text="Yes"/>
+          <button id="853" action="734" model="756" text="No"/>
         </components>
       </hmiState>
       <hmiState id="33" parentId="42" textModel="82" text="Reboot">

@@ -192,12 +192,17 @@ int net_peer(int s, struct net_addr* out)
     return 0;
 }
 
+void net_shutdown(int s)
+{
+    if (s >= 0)
+        lwip_shutdown(s, SHUT_RDWR);
+}
+
 void net_close(int s)
 {
-    if (s < 0)
-        return;
-    lwip_shutdown(s, SHUT_RDWR);
-    lwip_close(s);
+    net_shutdown(s);
+    if (s >= 0)
+        lwip_close(s);
 }
 
 const char* net_text(const struct net_addr* a, char* buf, unsigned size)
