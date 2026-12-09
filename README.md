@@ -51,7 +51,12 @@ instrument cluster do the rest.
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
 - The first CarPlay connection of an iPhone takes 2 to 3 minutes: leave it plugged in and unlocked until it asks
-  whether to trust the device. After that, connecting takes about 10 to 20 seconds.
+  whether to trust the device. After that, connecting takes about 10 to 20 seconds. Until the car's Apple chip has
+  authenticated the phone, the USB port only gives it 500 mA (the 1 A charge is offered after that). Turn the
+  personal hotspot off and do not run other heavy power use until it asks whether to trust the device, or the
+  iPhone can drop off USB before that question. Prepare iPhone in Advanced makes the two pairing keys once the
+  phone is unplugged. The button then reads "iPhone keys ready" and stays disabled, including after a power loss.
+  A new iPhone still asks whether to trust the device once; that connection no longer waits while the keys are made.
 - The page with title and cover under *Multimedia* of the versions 2026.11.24.2 to 2026.11.28 (sound as a Bluetooth
   music device) is gone: the sound no longer needs Bluetooth, and the track shows in the instrument cluster instead.
   The Bluetooth setup those versions needed (only "Audio" ticked for the iPhone) is not needed any more.

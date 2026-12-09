@@ -362,7 +362,7 @@ static int carkit_read(void* ctx, unsigned char* b, unsigned n, unsigned ms)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: nbt_carplay [--wireless] [--stop-after usb|iap2|net|airplay|video [--seconds N]] [--pcap FILE] "
+    fprintf(stderr, "usage: nbt_carplay [--wireless] [--prepare-keys] [--stop-after usb|iap2|net|airplay|video [--seconds N]] [--pcap FILE] "
                     "[--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--fps N] [--knob-invert] "
                     "[--state DIR] [--fifo PATH|none] [--input PATH]\n");
     return 2;
@@ -375,7 +375,7 @@ int main(int argc, char** argv)
     struct stream* carkit;
     char mac[20];
     pthread_t t;
-    int i, r;
+    int i, r = 1;
     setvbuf(stdout, 0, _IOLBF, 0);
     g_opt.width = 1280;
     g_opt.height = 480;
@@ -438,6 +438,8 @@ int main(int argc, char** argv)
             g_opt.knob_invert = 1;
         else if (!strcmp(a, "--wireless"))
             g_opt.wireless = 1;
+        else if (!strcmp(a, "--prepare-keys"))
+            g_opt.prepare_keys = 1;
         else
             return usage();
     }
@@ -447,6 +449,15 @@ int main(int argc, char** argv)
     }
     if (g_opt.fps < 15 || g_opt.fps > 60 || g_opt.seconds < 0)
         return usage();
+    if (g_opt.prepare_keys) {   /* no phone, no USB: the session later only signs the iPhone's certificate */
+        if (cp_random_init()) {
+            say("nbt_carplay: no random numbers");
+            return 1;
+        }
+        r = pair_prepare();
+        say("nbt_carplay: pairing keys %s", r ? "not made" : "ready");
+        return r ? 1 : 0;
+    }
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
     signal(SIGPIPE, SIG_IGN);
@@ -470,12 +481,12 @@ int main(int argc, char** argv)
     if (g_opt.pcap)
         ncm_pcap(g_opt.pcap);
     if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&t, 0, ncm_rx, 0))
-        return 1;
+        goto stop;   /* NCM threads may be inside the USB stack: usb_close aborts them */
     if (g_usb.have_int)
         pthread_create(&t, 0, ncm_notify, 0);
     cp_reached(STOP_USB);
     if (airplay_start(AIRPLAY_PORT))
-        return 1;
+        goto stop;
     if (g_opt.audio)
         audio_start();
     if (g_opt.audio)
@@ -490,7 +501,6 @@ int main(int argc, char** argv)
     cp.public_key = airplay_public_hex();
     cp.source_version = SOURCE_VERSION;
     cp.ncm_interface = g_usb.ncm_ctrl;
-    r = -1;
     if (g_opt.wireless) {
         r = g_stop ? 1 : wireless(&cp);
         g_stop = 1;
@@ -500,6 +510,7 @@ int main(int argc, char** argv)
         io.ctx = carkit;
         r = iap2_run(&io, &cp, IAP2_WIRED);
     }
+stop:
     g_stop = 1;
     carkit_close();
     tel_stop();

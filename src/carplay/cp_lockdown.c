@@ -592,6 +592,20 @@ static int stored_key(mbedtls_pk_context* k, const char* name, char* pem, unsign
     return 0;
 }
 
+/* Before a phone is claimed: the keys do not depend on it. pair-done is not written, so this is not a pairing. */
+int pair_prepare(void)
+{
+    mbedtls_pk_context root, host;
+    int r;
+    mbedtls_pk_init(&root);
+    mbedtls_pk_init(&host);
+    r = stored_key(&root, "pair-root-key.pem", g_pair.root_key, sizeof(g_pair.root_key)) ||
+        stored_key(&host, "pair-host-key.pem", g_pair.host_key, sizeof(g_pair.host_key));
+    mbedtls_pk_free(&root);
+    mbedtls_pk_free(&host);
+    return r ? -1 : 0;
+}
+
 static int pair_make(const char* device_pem)
 {
     mbedtls_pk_context root, host, device;

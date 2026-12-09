@@ -139,7 +139,9 @@ unsigned holdText(unsigned text) {
 //       picture to the front and opens the phone's navigation, nbt_knob at each press; the text follows the phone
 //       connected, model 760), [ ] BMW to favourite 8 (bmw-to-fav8: the car's icon in CarPlay / Android Auto presses
 //       favourite 8 instead of MENU, nbt_knob at each press), [ ] Debug interaction (decoder.debuginteraction: nbt_decoder keeps the picture hidden,
-//       so iDrive's behaviour on our pages can be watched; 2026-11-28), Reboot (pages 33 / 34)
+//       so iDrive's behaviour on our pages can be watched; 2026-11-28), Prepare iPhone (page 45: with the phone unplugged,
+//       native_service makes the two host keys; the button is "iPhone keys ready" and disabled once both files are
+//       there), Reboot (pages 33 / 34)
 //     Reset values -> page 44: Yes / No; Yes removes every flag below, then both go back to page 40 (BACK)
 // Checkboxes are raActions (PluginApp::addHandler(action, delegate)): the plugin flips the flag file and sets the
 // raBoolModel. Flags are read live by their users (native_service before every connection, nbt_knob on every BACK,
@@ -189,7 +191,11 @@ const Box kBoxes[]={{702,790,kFlagGate,false},{711,792,kFlagSplit,false},{712,79
                     {736,788,kFlagRounded,true},{737,780,kFlagBtOn,true},{738,781,kFlagTelCp,true},
                     {739,782,kFlagFavFirst,true},{740,783,kFlagNavPhone,true},{741,784,kFlagBmwFav8,true}};
 const int kBoxCount=sizeof(kBoxes)/sizeof(kBoxes[0]);
-const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734;
+const unsigned kListenAction=703, kListenModel=791, kResetYes=731, kResetNo=732, kRebootNo=734, kPrepareYes=743;
+const unsigned kPrepareButton=850, kPrepareTextModel=770;
+const char* const kPrepareKeys="/fs/ram3/nbt-aa-prepare-keys";
+const char* const kPairRoot="carplay/pair-root-key.pem";
+const char* const kPairHost="carplay/pair-host-key.pem";
 const unsigned kEvHoldAlt=54;                        // focus event to hold state 13 (fallback when 52 is ignored)
 // The real reason iDrive "ignored" 52 / 54 (car 2026-11-18, HmiMain3D CFocusEvent::perform @0x88fd70b): every focus
 // event object counts its performs and refuses from the 12th on ("FocusEvent counter > 10"; never reset, only apps with
@@ -203,7 +209,8 @@ enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplu
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
        kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63,
-       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66, kTxtHintCarPlay=68, kTxtHintAndroid=69, kTxtHintAny=79 };
+       kTxtNavAny=64, kTxtNavCarPlay=65, kTxtNavAndroid=66, kTxtHintCarPlay=68, kTxtHintAndroid=69, kTxtHintAny=79,
+       kTxtPrepare=80, kTxtKeysReady=82, kTxtKeysMaking=83 };
 // By the phone that is connected (user 2026-11-28): the page titles (model 759, TargetPoll) and the "Listen to ..."
 // checkbox (model 757, showModels). Not the entry button (model 3, stays "CarPlay / Android Auto"): with the entry
 // button's model changed at run time, iDrive ignored every focus event of ours after a boot until the app had been
@@ -212,6 +219,16 @@ const unsigned kTitleModel=759, kListenTextModel=757;
 const unsigned kNavTextModel=760;   // "NAV to CarPlay" / "NAV to Android Auto" / both (Advanced, user 2026-12-03)
 const unsigned kOptionSettingsModel=758;   // the OPTION panel's button: "CarPlay Settings" / "Android Auto Settings"
 void touch(const char* path) { int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0644); if(fd>=0)close(fd); }
+// 2 both host keys are stored, 1 Prepare iPhone was asked and they are not stored yet, 0 neither
+int keysState() {
+    char path[160]; struct stat st;
+    pkgPath(kPairRoot,path,sizeof(path));
+    const int root=stat(path,&st)==0&&st.st_size>64;
+    pkgPath(kPairHost,path,sizeof(path));
+    const int host=stat(path,&st)==0&&st.st_size>64;
+    if(root&&host)return 2;
+    return access(kPrepareKeys,F_OK)==0?1:0;
+}
 // --- automatic start of the Android Auto service (boot.sh of the persistent package), like the NBT-AAD reference:
 // QNX spawn() into a new process group, no zombie, stdin/out/err /dev/null. Rate-limited to one start per 30 s.
 const char* const kBoot="/var/opt/hmi/data/rw/NbtAndroidAutoRT/boot.sh";
@@ -571,7 +588,7 @@ public:
     bmw::PluginApp* app;
     bool stopping, polling, running;
     unsigned focusMask, visibleMask, menuMask;   // menuMask: our menu pages with the focus (1 menu, 2 settings, 4 advanced, 8 reset)
-    unsigned shownText, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled;
+    unsigned shownText, shownListenText, shownTitle, shownNavText; int shownBox[kBoxCount], shownListen, shownListenEnabled, shownKeys;
     long window; unsigned holds, ignoredHolds; long lastSideHold, lastAutoHold; long long lastSideHoldMs, lastHoldMs, lastFocusMs, lastBoxMs;
     Checker checker;
     Verifier verifier;
@@ -581,7 +598,7 @@ public:
     HoldSlot slots[kHoldCount];
     Entry():back(2,"back to the settings page (BACK), there"),
             backAdvanced(4,"back to the advanced page (BACK), there"),app(0),stopping(false),polling(false),running(false),focusMask(0),visibleMask(0),menuMask(0),
-            shownText(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false) {
+            shownText(0),shownListenText(0),shownTitle(0),shownNavText(0),shownListen(-1),shownListenEnabled(-1),shownKeys(-1),window(0),holds(0),ignoredHolds(0),lastSideHold(0),lastAutoHold(0),lastSideHoldMs(-100000),lastHoldMs(-100000),lastFocusMs(0),lastBoxMs(-100000),showUntilMs(0),showRetryAtMs(0),evIdx(kEvPoolCount-1),evUses(kEvPoolUses),evIgnoredSeen(0),opened(false) {
         checker.e=this; verifier.e=this; target.e=this; keyWatch.e=this; back.e=this; backAdvanced.e=this;
         for(unsigned i=0;i<kHoldCount;++i){slots[i].e=this;slots[i].idx=i;}
         for(int i=0;i<kBoxCount;++i){shownBox[i]=-1;boxSlots[i].e=this;boxSlots[i].i=i;}
@@ -635,7 +652,7 @@ public:
     }
     // the menu pages' models: each only when it changed
     void showModels(bool force) {
-        if(force){shownListenText=shownNavText=0;shownListen=shownListenEnabled=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
+        if(force){shownListenText=shownNavText=0;shownListen=shownListenEnabled=shownKeys=-1;for(int i=0;i<kBoxCount;++i)shownBox[i]=-1;}
         const unsigned lt=g_phoneKind==2?kTxtListenCarPlay:g_phoneKind==1?kTxtListenAndroid:kTxtListenAny;
         if(lt!=shownListenText){bmw::TextID tl(lt);app->updateModel(kListenTextModel,tl);shownListenText=lt;}
         const unsigned nt=g_phoneKind==2?kTxtNavCarPlay:g_phoneKind==1?kTxtNavAndroid:kTxtNavAny;
@@ -652,6 +669,15 @@ public:
             static bmw::Parcel* no=new bmw::Parcel(false);
             app->setProperty(kListenButton,kPropEnabled,en?*yes:*no);
             shownListenEnabled=en;
+        }
+        const int ks=keysState();
+        if(ks!=shownKeys){
+            const unsigned tid=ks==2?kTxtKeysReady:ks==1?kTxtKeysMaking:kTxtPrepare;
+            bmw::TextID tk(tid);app->updateModel(kPrepareTextModel,tk);
+            static bmw::Parcel* yes=new bmw::Parcel(true);
+            static bmw::Parcel* no=new bmw::Parcel(false);
+            app->setProperty(kPrepareButton,kPropEnabled,ks==0?*yes:*no);
+            shownKeys=ks;
         }
     }
     // the hold state's view at its focus: full screen, with or without a session (user 2026-12-04: the page without a
@@ -755,6 +781,19 @@ public:
     static bool rebootNo(void* self,const bmw::Parcel&) {
         Entry* e=static_cast<Entry*>(self);
         plog("reboot: no",0);
+        e->backAdvanced.go(300);
+        return true;
+    }
+    // "Prepare iPhone": Yes asks native_service to make the two host keys once the phone is unplugged.
+    // Already stored: the button on Advanced is disabled, and Yes does not ask again.
+    static bool prepareYes(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        if(keysState()==0){
+            touch(kPrepareKeys);
+            plog("prepare iPhone: asked, once the phone is unplugged",0);
+        } else
+            plog("prepare iPhone: keys already stored",0);
+        e->showModels(false);
         e->backAdvanced.go(300);
         return true;
     }
@@ -1275,6 +1314,8 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kResetNo,onNo);
     bmw::ActionDelegate onRebootNo={&entry,&Entry::rebootNo};
     app->addHandler(kRebootNo,onRebootNo);
+    bmw::ActionDelegate onPrepareYes={&entry,&Entry::prepareYes};
+    app->addHandler(kPrepareYes,onPrepareYes);
     for(unsigned i=0;i<kHoldCount;++i){
         bmw::ActionDelegate onHold={&entry.slots[i],&Entry::holdFocus};
         bmw::ActionDelegate onHoldVisible={&entry.slots[i],&Entry::holdVisibility};

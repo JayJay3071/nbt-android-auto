@@ -60,6 +60,7 @@ struct cp_options {
     unsigned aux_source;               /* the car's main source of our media input (f6) */
     int knob_invert;
     int wireless;                      /* --wireless: the iPhone over the bridge board (docs/WIRELESS-BRIDGE.md) */
+    int prepare_keys;                  /* --prepare-keys: write the two host keys if missing, then exit */
     int pause_hidden;                  /* NBT_AA_BG_FOCUS=1: no frames to the decoder while the page is not on screen */
     char device_id[18], bt_id[18];     /* AirPlay deviceID and bluetoothIDs (wireless: the board's Wi-Fi / BT) */
     int right_hand_drive;              /* /info rightHandDrive: NBT_DRIVE_SIDE=right (native_service, the car's side) */
@@ -93,6 +94,7 @@ int net_udp(unsigned short port, unsigned short* bound);
 int net_recvfrom(int s, void* b, int n, int timeout_ms, struct net_addr* from);
 int net_sendto(int s, const void* b, int n, const struct net_addr* to);
 int net_peer(int s, struct net_addr* a);
+void net_shutdown(int s);   /* wake a blocked read; the owner still closes */
 void net_close(int s);
 const char* net_text(const struct net_addr* a, char* buf, unsigned size);
 

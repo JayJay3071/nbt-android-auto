@@ -167,12 +167,17 @@ int net_peer(int s, struct net_addr* out)
     return 0;
 }
 
+void net_shutdown(int s)
+{
+    if (s >= 0)
+        shutdown(s, SHUT_RDWR);
+}
+
 void net_close(int s)
 {
-    if (s < 0)
-        return;
-    shutdown(s, SHUT_RDWR);
-    close(s);
+    net_shutdown(s);
+    if (s >= 0)
+        close(s);
 }
 
 const char* net_text(const struct net_addr* a, char* buf, unsigned size)
