@@ -1,12 +1,13 @@
-"""The private files of the build in local/ (not committed), all required:
+"""The private files of the build in local/ (not committed); which ones a run needs depends on its steps:
 
   QNX650/                        the QNX SDP 6.5.0 toolchain, unless it is installed in C:\\QNX650 (or NBT_QNX650)
   qnxconfig/                     its license (license/ in it), unless it is installed in C:\\Program Files (x86)\\QNX
                                  Software Systems (or QNX_CONFIGURATION)
   hmi-libs/libAppFramework.A.so  from the NBT's HMI library folder
   hmi-libs/libCoreFramework.A.so
-  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity for the payload
-  password.txt                   the car's SSH password (first line), for --install
+  pem/cert.pem, pem/key.pem, pem/ca.pem   Android Auto TLS identity, only to make the installer payload
+  password.txt                   the car's SSH password (first line), only for --install
+(Compiling needs the toolchain, its license and the two HMI libraries; build_all.py --no-payload needs nothing else.)
 
 Fetched by the build itself: NBT-AAD, Mbed TLS, FFmpeg, the CarPlay libraries (build_all.py), and on Windows MinGit
 (Git for Windows' portable build, for every git call of the build), pinned and SHA-256 checked, into
@@ -80,9 +81,11 @@ def marks():
     return tuple("\033[%sm%s\033[0m" % (code, symbol) for code, symbol in zip(("32", "31"), symbols))
 
 
-def checklist():
-    """Check every file the build needs, all of them required; print the list only when one is missing. Returns True
-    when all are there."""
+def checklist(need_pem=True, need_password=True):
+    """Check the files the requested steps need; print the list only when one is missing. Returns True when all are
+    there. Compiling needs the toolchain, its license and the two HMI libraries (the plugin is always built); the
+    Android Auto PEM files are only needed to make the installer payload (need_pem) and the car's password only to
+    install on the car (need_password), so a compile-only run needs no car credentials."""
     windows = os.name == "nt"
     sdp, configuration = build_qnx.find_sdp(), build_qnx.find_configuration()
     items = [
@@ -96,11 +99,15 @@ def checklist():
          % build_qnx.CONFIGURATION_VARIABLE),
         ((HMI_LIBS / "libAppFramework.A.so").is_file(), "local/hmi-libs/libAppFramework.A.so"),
         ((HMI_LIBS / "libCoreFramework.A.so").is_file(), "local/hmi-libs/libCoreFramework.A.so"),
-        ((AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto identity)"),
-        ((AA_PEM / "key.pem").is_file(), "local/pem/key.pem"),
-        ((AA_PEM / "ca.pem").is_file(), "local/pem/ca.pem"),
-        (PASSWORD.is_file(), "local/password.txt  (the car's SSH password)"),
     ]
+    if need_pem:
+        items += [
+            ((AA_PEM / "cert.pem").is_file(), "local/pem/cert.pem  (Android Auto identity, for the payload)"),
+            ((AA_PEM / "key.pem").is_file(), "local/pem/key.pem"),
+            ((AA_PEM / "ca.pem").is_file(), "local/pem/ca.pem"),
+        ]
+    if need_password:
+        items.append((PASSWORD.is_file(), "local/password.txt  (the car's SSH password, for --install)"))
     if not windows:
         items.append((shutil.which("git") is not None, "git on PATH"))
     if all(there for there, _ in items):
