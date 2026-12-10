@@ -89,6 +89,7 @@ int net_accept(int s, struct net_addr* peer, int timeout_ms);       /* socket, -
 int net_recv(int s, void* b, int n, int timeout_ms);                /* bytes, 0 closed, -1 error, -2 timeout */
 int net_recv_all(int s, void* b, int n, int timeout_ms);            /* 0, -1 */
 int net_send(int s, const void* b, int n);                          /* 0, -1 */
+void net_set_send_timeout(int s, int ms);   /* net_send gives up (-1) after this long without progress; 0 = wait for ever */
 int net_udp(unsigned short port, unsigned short* bound);
 int net_recvfrom(int s, void* b, int n, int timeout_ms, struct net_addr* from);
 int net_sendto(int s, const void* b, int n, const struct net_addr* to);

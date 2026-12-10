@@ -148,6 +148,14 @@ int net_send(int s, const void* b, int n)
     return 0;
 }
 
+void net_set_send_timeout(int s, int ms)
+{
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    lwip_setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
 int net_udp(unsigned short port, unsigned short* bound)
 {
     const int s = lwip_socket(AF_INET6, SOCK_DGRAM, 0);
