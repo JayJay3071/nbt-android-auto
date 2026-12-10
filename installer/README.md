@@ -73,8 +73,14 @@ Fehlt der Eintrag nach dem Neustart, ist das NBT nicht dafür codiert (`REMOTE_H
 - **Dienst neu starten** (Seite, OPTION) startet nur den Dienst neu, nicht das NBT.
 - **System neu starten** (Seite, OPTION) startet nach einer Rückfrage das ganze NBT neu. Dafür braucht die Seite die
   Adresse des Gateways im Auto. Im Installer gibt es dafür das Feld **Gateway** mit dem Knopf **Suchen**: Der Knopf
-  sucht das Gateway im Auto und trägt die gefundene Adresse ein. Bleibt das Feld leer, sucht der Installer beim
-  Installieren selbst oder behält die gespeicherte Adresse. Findet er nichts, steht das im Protokollfenster, und die
+  sucht das Gateway im Auto und trägt die gefundene Adresse ein. Bleibt das Feld leer und ist noch keine
+  Adresse gespeichert, sucht der Installer beim Installieren selbst, zeigt die gefundene Adresse und speichert sie nur
+  nach einem ausdrücklichen „Ja“ (Fenster: Ja/Nein-Frage, vorbelegt mit Nein; Terminal: „[yes/no]“, ohne Antwort gilt
+  Nein); ohne „Ja“ bleibt es bei der Meldung im Protokollfenster. Eine gespeicherte Adresse bleibt unverändert. Eine
+  im Feld stehende Adresse (getippt oder mit dem Knopf Suchen eingetragen; sie ist sichtbar) oder `--gateway` gilt als
+  ausdrückliche Bestätigung. Schlägt das Schreiben oder
+  Prüfen der Datei `gateway` fehl, wird ihr vorheriger Inhalt wiederhergestellt (eine Datei, die es nicht gab, wird
+  wieder entfernt) und die Installation meldet einen Fehler. Findet er nichts, steht das im Protokollfenster, und die
   Seite meldet „Gateway not reachable“. Dann die IP-Adresse des Gateways (zeigen z. B. ISTA oder E-Sys an) von Hand
   ins Feld schreiben und noch einmal installieren. Eine eingetragene Adresse ersetzt die im Auto gespeicherte.
 - **Schutz vor Neustart-Schleifen:** Startet das NBT dreimal in Folge innerhalb von drei Minuten nach dem Start des
@@ -125,7 +131,9 @@ python3 nbt_aa_installer.py --cli install    # Terminal
 ```
 
 Der Ordner `payload/` muss neben dem Skript liegen. Weitere Befehle ohne Fenster: `--cli uninstall`, `--cli logs`,
-`--cli restart` (NBT neu starten), `--cli credits`; `--gateway <ip>` setzt die Adresse des Gateways.
+`--cli restart` (NBT neu starten), `--cli credits`;
+`--gateway <ip>` setzt die Adresse des Gateways (und gilt als ausdrückliche Bestätigung, sie zu speichern).
+„NBT neu starten“ vom Computer nutzt eine gefundene Adresse nur für diesen einen Neustart und speichert nichts.
 
 ## Für Entwickler
 
