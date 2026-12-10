@@ -267,6 +267,7 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;   /* g_cur and event sen
  * OrpheeGT"). Before, an older session's SETUP or end closed the current one's screen and sound. */
 static struct session* g_cur;
 static int g_sessions;
+static int g_open;
 static const struct iap2_carplay* g_wireless;              /* wireless: the iAP2 tunnel's CarPlay parameters */
 
 /* ---- encrypted frames: {u16 LE length, ciphertext, 16-byte tag}, AAD = the length, nonce = counter ---- */
@@ -860,23 +861,35 @@ static struct bp* info_plist(void)
      * Apple's AirPlay constants, xcertplay only uses 1) */
     bp_set(disp, "features", bp_int(0x02));
     bp_set(disp, "primaryInputDevice", bp_int(3));
+    /* the initial UI and map appearance: automatic (0), so the iPhone follows setNightMode (see airplay_night_poll);
+     * the keys ChairPlay (GPL-3.0, upstream docs/TANG21_APPEARANCE.md: car-tested there, CarPlay followed the head
+     * unit's light / dark only once these were declared) sends, written here again */
+    bp_set(disp, "uiAppearanceMode", bp_int(0));
+    bp_set(disp, "uiAppearanceSetting", bp_int(0));
+    bp_set(disp, "mapAppearanceMode", bp_int(0));
+    bp_set(disp, "mapAppearanceSetting", bp_int(0));
     list = bp_set(disp, "viewAreas", bp_array());
     area = bp_add(list, bp_dict());
-    bp_set(area, "viewAreaIndex", bp_int(0));
-    bp_set(area, "widthPixels", bp_int(g_opt.width));
-    bp_set(area, "heightPixels", bp_int(g_opt.height));
-    bp_set(area, "originXPixels", bp_int(0));
-    bp_set(area, "originYPixels", bp_int(0));
-    bp_set(area, "viewAreaTransitionControl", bp_int(0));
-    bp_set(area, "viewAreaStatusBarEdge", bp_int(0));
-    bp_set(area, "viewAreaSupportsFocusTransfer", bp_bool(0));
-    if (g_opt.rounded) {   /* rounded corners: the full-screen safe area, as before */
-        safe = bp_set(area, "safeArea", bp_dict());
-        bp_set(safe, "widthPixels", bp_int(g_opt.width));
-        bp_set(safe, "heightPixels", bp_int(g_opt.height));
-        bp_set(safe, "originXPixels", bp_int(0));
-        bp_set(safe, "originYPixels", bp_int(0));
-        bp_set(safe, "drawUIOutsideSafeArea", bp_bool(1));
+    {
+        const int vh = g_opt.view_height > 0 && g_opt.view_height <= g_opt.height ? g_opt.view_height : g_opt.height;
+        bp_set(area, "viewAreaIndex", bp_int(0));
+        bp_set(area, "widthPixels", bp_int(g_opt.width));
+        bp_set(area, "heightPixels", bp_int(vh));
+        bp_set(area, "originXPixels", bp_int(0));
+        bp_set(area, "originYPixels", bp_int(0));
+        bp_set(area, "viewAreaTransitionControl", bp_int(0));
+        bp_set(area, "viewAreaStatusBarEdge", bp_int(0));
+        bp_set(area, "viewAreaSupportsFocusTransfer", bp_bool(0));
+        if (g_opt.rounded) {   /* rounded corners: safe area over the visible view area */
+            safe = bp_set(area, "safeArea", bp_dict());
+            bp_set(safe, "widthPixels", bp_int(g_opt.width));
+            bp_set(safe, "heightPixels", bp_int(vh));
+            bp_set(safe, "originXPixels", bp_int(0));
+            bp_set(safe, "originYPixels", bp_int(0));
+            /* drawUIOutsideSafeArea=0 when the view area is shorter than the stream canvas (1280x480 inside 1280x720)
+             * so all four corners round cleanly to black without wallpaper bleeding behind the dock */
+            bp_set(safe, "drawUIOutsideSafeArea", bp_bool(vh == g_opt.height ? 1 : 0));
+        }
     }
     bp_set(disp, "initialViewArea", bp_int(0));
     bp_set(disp, "adjacentViewAreas", bp_array());
@@ -925,8 +938,17 @@ static void pair_setup(struct session* s, const struct request* q, struct respon
         }
         s->srp_ready = 1;
         say("airplay: pair-setup M1 -> M2 (SRP in %lld ms)", ms_now() - t0);
+        cp_step(STEP_AIRPLAY_PAIR, g_opt.wireless ? "CarPlay: AirPlay pairing" : "CarPlay: securing the connection");
         tlv_byte(out, &at, T_STATE, 2);
-        tlv_put(out, &at, T_KEY, s->srp.B, sizeof(s->srp.B));
+        {
+            const unsigned char* bp = s->srp.B;
+            unsigned bn = (unsigned)sizeof(s->srp.B);
+            while (bn > 1 && !*bp) {
+                ++bp;
+                --bn;
+            }
+            tlv_put(out, &at, T_KEY, bp, bn);
+        }
         tlv_put(out, &at, T_SALT, s->srp.salt, sizeof(s->srp.salt));
     } else if (st[0] == 3) {   /* M3 -> M4: the proofs */
         unsigned char M2[64];
@@ -934,7 +956,7 @@ static void pair_setup(struct session* s, const struct request* q, struct respon
         const int pn = tlv_get(q->body, q->body_n, T_PROOF, proof, sizeof(proof));
         if (!s->srp_ready || an <= 0 || pn != 64 ||
             srp_verify(&s->srp, A, (unsigned)an, proof, (unsigned)pn, s->K, M2)) {
-            say("airplay: pair-setup M3: wrong proof");
+            say("airplay: pair-setup M3: wrong proof (A %d bytes)", an);
             tlv_error(a, 4);
             return;
         }
@@ -1033,6 +1055,7 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         tlv_put(out, &at, T_KEY, s->eph_public, 32);
         tlv_put(out, &at, T_DATA, data, sn + 16);
         say("airplay: pair-verify M1 -> M2");
+        cp_step(STEP_AIRPLAY_PAIR, g_opt.wireless ? "CarPlay: AirPlay pairing" : "CarPlay: securing the connection");
     } else if (st[0] == 3) {   /* M3 -> M4: the iPhone proves it is the paired one; control keys */
         char id[64];
         int idn;
@@ -1292,16 +1315,81 @@ void airplay_key_frame(void)
     send_simple("forceKeyFrame", 0);
 }
 
-/* the iPhone is asked to show one of its CarPlay apps: requestUI with the app's URL ("mobilephone:" for Phone; none:
- * CarPlay's home). The name and its "url" parameter are those of Apple's CarPlay accessory interface as remembered,
- * not in this repository or the knowledge base shared with us (there only the iPhone's requestUI to the car, when the
- * driver chooses the car's icon): CAR-INPUT(tel-key-url). 2026-12-03, not car-tested. */
+/* the iPhone is asked to show one of its CarPlay apps by its URL ("mobilephone:" for Phone, "maps:" for Maps; none:
+ * CarPlay's home). What is known (2026-12-06): requestUI is one of the commands the iPhone accepts from the head unit
+ * (iOS 27's carEndpoint_processEventCreatingResponse, github.com/luka-dev/mib2q-carplay-rgi, docs/cluster-and-rgi/
+ * THIRD_PARTY_NAV_APPS.md), but nothing public gives its parameters; showUI {uuid, url} is documented there and in
+ * ChairPlay (GPL-3.0, upstream AirPlaySession.showClusterUrl), though only seen for the cluster display. So: requestUI
+ * {url} (as since 2026-12-03), or, with the package file carplay.ui-command saying showUI, showUI {uuid: the main
+ * display's, url}: one car test decides (CAR-INPUT(tel-key-url)). Not car-tested. */
 void airplay_request_ui(const char* url)
 {
     struct bp* p = bp_dict();
+    char how[16] = {0};
+    const int show = file_read("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.ui-command", how, sizeof(how) - 1) > 0 &&
+                     !strncmp(how, "showUI", 6);
+    if (show)
+        bp_set(p, "uuid", bp_str(MAIN_UUID));
     if (url && *url)
         bp_set(p, "url", bp_str(url));
-    send_simple("requestUI", p);
+    send_simple(show ? "showUI" : "requestUI", p);
+    say("airplay: %s %s", show ? "showUI" : "requestUI", url && *url ? url : "(CarPlay's home)");
+}
+
+/* Night mode (user 2026-12-06: "Color scheme" in Advanced, color-scheme in the package: "day" / "night"; none =
+ * Automatic, by the headlights as for Android Auto: the HMI plugin writes CDS controls.headlights to
+ * /fs/ram3/nbt-aa-headlights as '{"headlights":N}', 0 = day). The iPhone is told with the command setNightMode
+ * {params: {nightMode: bool}} on the event connection, once it is up and whenever the value changes (checked once a
+ * second, airplay_night_poll from nbt_carplay's watch thread), as ChairPlay (GPL-3.0, upstream AirPlaySession
+ * setNightMode: a pending value sent when the event channel is ready) does; /info declares the automatic UI and map
+ * appearance it needs (the display's uiAppearance* / mapAppearance* keys). Not car-tested here. */
+#define COLOR_SCHEME_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/color-scheme"
+#define HEADLIGHTS_FILE "/fs/ram3/nbt-aa-headlights"
+static int g_night_told = -1;   /* what the iPhone was told on this event connection; -1 nothing yet */
+
+/* 1 night, 0 day, -1 unknown (Automatic without the headlights' value: the iPhone keeps its own) */
+static int night_wanted(const char** why)
+{
+    char b[96];
+    int n = file_read(COLOR_SCHEME_FILE, b, sizeof(b) - 1);
+    const char* p;
+    if (n > 0) {
+        b[n] = 0;
+        if (!strncmp(b, "night", 5)) { *why = "Color scheme: Night"; return 1; }
+        if (!strncmp(b, "day", 3)) { *why = "Color scheme: Day"; return 0; }
+    }
+    n = file_read(HEADLIGHTS_FILE, b, sizeof(b) - 1);
+    if (n <= 0)
+        return -1;
+    b[n] = 0;
+    p = strstr(b, "\"headlights\":");
+    if (!p || p[13] < '0' || p[13] > '9')
+        return -1;
+    *why = "Automatic, the headlights";
+    return atoi(p + 13) != 0;
+}
+
+void airplay_night_poll(void)
+{
+    static long long next;
+    const char* why = "";
+    struct bp* p;
+    int n;
+    if (ms_now() < next)
+        return;
+    next = ms_now() + 1000;
+    if (!airplay_connected()) {
+        g_night_told = -1;   /* a new event connection is told again */
+        return;
+    }
+    n = night_wanted(&why);
+    if (n < 0 || n == g_night_told)
+        return;
+    p = bp_dict();
+    bp_set(p, "nightMode", bp_bool(n));
+    send_simple("setNightMode", p);
+    g_night_told = n;
+    say("airplay: night mode %s (%s)", n ? "on" : "off", why);
 }
 
 int airplay_connected(void)
@@ -1318,6 +1406,15 @@ int airplay_sessions(void)
     int r;
     pthread_mutex_lock(&g_m);
     r = g_sessions;
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
+int airplay_open(void)
+{
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = g_open;
     pthread_mutex_unlock(&g_m);
     return r;
 }
@@ -1725,6 +1822,8 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
                 bp_set(e, "dataPort", bp_int(port));
             }
             say("airplay: screen stream on port %u", port);
+            if (g_opt.wireless)   /* wired: RECORD and its stage came first (cp.h) */
+                cp_step(STEP_SCREEN, "CarPlay: setting up the screen");
         } else if (type >= 100 && type <= 102) {
             unsigned short dp = 0, cport = 0;
             const char* audio_type = bp_text(st, "audioType");
@@ -1827,6 +1926,7 @@ static void handle_command(struct session* s, const struct bp* body)
     log_plist("command", body);
     if (!strcmp(type, "modesChanged") && params) {
         const struct bp* states = bp_get(params, "appStates");
+        const struct bp* resources = bp_get(params, "resources");
         unsigned i;
         if (states && states->type == BP_ARRAY)
             for (i = 0; i < states->n; ++i)
@@ -1837,6 +1937,11 @@ static void handle_command(struct session* s, const struct bp* body)
                     else
                         flag_clear("/fs/ram3/nbt-aa-voice");
                 }
+        if (resources && resources->type == BP_ARRAY)
+            for (i = 0; i < resources->n; ++i)
+                if (bp_num_or(resources->items[i], "resourceID", -1) == 2 &&
+                    bp_num_or(resources->items[i], "entity", -1) == 1)
+                    audio_main_audio_active();
     } else if (!strcmp(type, "disableBluetooth") && params) {
         /* the iPhone's own Bluetooth address: nbt_knob turns the NBT's Bluetooth audio off for it while the file
          * exists (native_service removes it when the session ends), so after a call the music stays with CarPlay */
@@ -1883,6 +1988,7 @@ static void handle(struct session* s, const struct request* q, struct response* 
     }
     if (!strcmp(q->method, "RECORD")) {
         say("airplay: RECORD");
+        cp_step(STEP_PICTURE, "CarPlay: waiting for the picture");
         return;
     }
     if (!strcmp(q->method, "TEARDOWN")) {
@@ -1905,7 +2011,8 @@ static void handle(struct session* s, const struct request* q, struct response* 
     }
     if (strstr(q->path, "/info")) {
         struct bp* info = info_plist();
-        say("airplay: /info (%ux%u, %u fps, %s-hand drive)", g_opt.width, g_opt.height, g_opt.fps,
+        say("airplay: /info (%ux%u, view %ux%u, %u fps, %s-hand drive)", g_opt.width, g_opt.height, g_opt.width,
+            g_opt.view_height > 0 && g_opt.view_height <= g_opt.height ? g_opt.view_height : g_opt.height, g_opt.fps,
             g_opt.right_hand_drive ? "right" : "left");
         plist_answer(a, info);
         return;
@@ -1957,6 +2064,8 @@ static void session_end(struct session* s)
     int current;
     s->closing = 1;
     pthread_mutex_lock(&g_m);
+    if (g_open > 0)
+        --g_open;
     current = g_cur == s;
     if (current)
         g_cur = 0;
@@ -1992,6 +2101,7 @@ static void* session_thread(void* arg)
     say("airplay: connection from %s", net_text(&s->peer, peer, sizeof(peer)));
     pthread_mutex_lock(&g_m);
     ++g_sessions;   /* g_cur: at pair-verify */
+    ++g_open;
     pthread_mutex_unlock(&g_m);
     while (!g_stop) {
         struct request q;
@@ -2059,6 +2169,8 @@ static void* listen_thread(void* arg)
             continue;
         }
         cp_reached(STOP_NET);   /* the network works: the iPhone reached us */
+        if (g_opt.wireless)   /* wired: 0.1 s before the next stage (cp.h) */
+            cp_step(STEP_NETWORK, "CarPlay: iPhone connected");
         s = (struct session*)calloc(1, sizeof(*s));
         if (!s) {
             net_close(c);

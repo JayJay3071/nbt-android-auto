@@ -73,6 +73,30 @@ def tool(name):
     return found
 
 
+# the only functions the plugin's loader may take from outside (all in libc.so.3, which iDrive itself runs on)
+LOADER_IMPORTS = {"access", "close", "dlopen", "dlsym", "open", "pathmgr_symlink", "pathmgr_unlink", "read", "rename",
+                  "unlink", "write"}
+
+
+def loader_command(qcc, output):
+    """qcc arguments for src/idrive/aa_loader.c (run in src/idrive)."""
+    return [qcc, "-V4.4.2,gcc_ntox86", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-nostdlib", "aa_loader.c",
+            "-o", output]
+
+
+def check_loader(path):
+    """The loader must name no library (no NEEDED entry) and import only LOADER_IMPORTS."""
+    dynamic = subprocess.run([tool("ntox86-readelf"), "-d", str(path)], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, check=True).stdout.decode()
+    if "(NEEDED)" in dynamic:
+        raise SystemExit("%s names a library:\n%s" % (path, dynamic))
+    symbols = subprocess.run([tool("ntox86-nm"), "-D", str(path)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             check=True).stdout.decode().split("\n")
+    imports = {line.split()[-1] for line in symbols if line.split()[:1] == ["U"]}
+    if imports - LOADER_IMPORTS:
+        raise SystemExit("%s imports more than LOADER_IMPORTS: %s" % (path, ", ".join(sorted(imports - LOADER_IMPORTS))))
+
+
 def toolchain_ok():
     return has_qcc(find_sdp())
 
@@ -440,12 +464,16 @@ def compile_all(b, work, out, hmi_libs):
         except SystemExit as error:
             b.say("SKIPPED: FFmpeg build failed (%s)" % error)
 
-    b.section("HMI plugin libNbtAndroidAuto.so")
+    b.section("HMI plugin: the real plugin libNbtAndroidAutoMain.so (in a slot) and its loader libNbtAndroidAuto.so")
     b.must([b.qcc, "-V4.4.2,gcc_ntox86_cpp-ne", "-O2", "-Wall", "-Wextra", "-shared", "-fPIC", "-fno-exceptions",
-            "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAuto.so"),
+            "-fno-rtti", "-Wl,-z,defs", "aa_entry_plugin.cpp", "-o", o("libNbtAndroidAutoMain.so"),
             "-L" + hmi_libs.as_posix(), "-lAppFramework.A", "-lCoreFramework.A"], w / "src/idrive")
+    # the loader (src/idrive/aa_loader.c): no library at all, no start files; its few functions come from the libc
+    # iDrive runs on
+    b.must(loader_command(b.qcc, o("libNbtAndroidAuto.so")), w / "src/idrive")
+    check_loader(out / "libNbtAndroidAuto.so")
 
-    b.section("nbt_reset (Restart system: UDS 11 01 through the car's gateway)")
+    b.section("nbt_reset (Reboot: UDS 11 01 to the head unit's own diagnostic server)")
     b.must(b.cc("-O2", "-Wall", "-Wextra", "nbt_reset.c", "-lsocket", "-o", o("nbt_reset")), w / "src/idrive/reboot")
 
     b.section("nbt_carplay_probe (test: CarPlay first steps, docs/CARPLAY.md)")

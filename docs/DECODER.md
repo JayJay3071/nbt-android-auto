@@ -64,7 +64,7 @@ Inside `nbt_decoder`:
   into access units (a new one starts with AUD, SPS, PPS, SEI or types 14-18 after a slice, or with a slice whose
   `first_mb_in_slice` is 0), decodes them with FFmpeg (one thread, low delay), converts I420 to NV12 and puts the
   picture into a three-picture mailbox; a picture not yet taken is replaced by the newer one. It also runs the window
-  policy at least every 100 ms.
+  policy at least every 20 ms.
 - **Display thread:** takes the newest picture and, while the window is shown, uploads it (`VideoFrame`) and presents
   it (`VideoRenderFrame`). With nothing new for 50 ms (`decoder.repeat`) it hands the car the last picture again: the car
   fades the window out when no picture comes for a short while. On still screens the phone sends few pictures
@@ -73,11 +73,22 @@ Inside `nbt_decoder`:
 - **Window policy:** shown while the Android Auto page is in front (no `/fs/ram3/nbt-aa-hidden`), the session runs
   (`/fs/ram3/nbt-aa-state` says `state=running` and is at most 5 s old; a stop counts after 1.5 s), the session has
   sent its first picture and pictures keep coming (`decoder.stale`). Hiding waits 400 ms so short page changes do not
-  blink; position, size, z-order and visibility are set again every 2 s.
+  blink, except for BMW's camera: with reverse just engaged (`/fs/ram3/nbt-aa-gear` turns 2, for 1 s) or the parking
+  assistant on (`/fs/ram3/nbt-aa-pdc` is 1) the picture goes at once (see below). Position, size, z-order and
+  visibility are set again every 2 s.
 - `SIGTERM` hides the window, closes the car stream (`VideoStreamDestroy`, `VideoBufferDestroy`, `VideoClose`; also
   when hardware decoding is given up) and ends the program with `_exit()`; returning through `NvKdLaunch` crashed in
   the libraries' cleanup. Without the close the stream stayed in the window server after the process ended, as it
   looks: the next `nbt_decoder` (service restart) showed garbage and the head unit went down (car 2026-11-24).
+
+**Reverse and the head unit reset.** The window server composes the screen at the pace of our stream. When the
+stream goes silent it draws nothing for about 0.25 s and then says "missed frame mode on". If the camera's stream
+starts before that, the server can stop at `WalServerInterface_NVIDIA.cpp(1526)` "buffer[curr].m_bufLock" (window 1024)
+when the camera closes, and the head unit resets. With the 0.4 s wait above this happened when the camera came
+quickly, usually from the second reverse of a boot on (the first is slower: BMW's video app registers with the server
+first). So the picture goes as soon as reverse is engaged, which leaves about half a second of silence before the
+camera's stream. In the system log, "missed frame mode on" should come before the camera's "NEW STREAM" at every
+reverse.
 
 `nbt_decoder --bench FILE` decodes a recorded stream as fast as possible and prints the rate, without the display.
 
@@ -138,6 +149,13 @@ its parameters (offset 0x0c) without any copy on the CPU. With `--hw`:
   destination is the whole 1280x720 buffer instead (the rows scaled up 1.5x, then down again by the window); `--hw-scale`
   (in `decoder.args`) asks for that from the start, to compare. Car 2026-11-23: the 1280x480 buffers are accepted
   (`video: stream 1280x720 (buffers 1280x480)`), 1,471 pictures in 45 s, 0 errors.
+- **In-place resolution switching (CarPlay 1280x480 <-> Android Auto 1280x720):** when a new session's coded size differs
+  from the already-open hardware stream, `nbt_decoder` pauses the display thread, releases held frame references, aborts
+  the subpicture, saves `CVideo + 0x15c` (the 8-bit KD frame sequence counter), calls `VideoConfigure` again on the
+  existing `g_car.stream` (`CNvVideoKDWM::OnVideoConfigure` runs `CVideo::Destroy()` to replace the `NVVADecoder`,
+  20 NV24 surfaces, mixer and subpicture without touching the `kdCreateStreamNV` stream or the 1280x480 output buffers),
+  restores `CVideo + 0x15c`, replaces the 1-layer mixer, re-applies `SetVideoSource`/`SetVideoDestination`, and reopens
+  the subpicture overlay. No head-unit reboot is needed.
 - If the car refuses the decoder at the start, the CPU path takes over in the same run. If decoding never works
   (10 pictures) or keeps failing (100 in a row), `nbt_decoder` writes `decoder.hwfail` (in `/fs/ram3/nbt-aa-native`)
   and ends; the session ends with it, and `native_service` starts it again without `--hw`: the CPU decodes until
@@ -324,3 +342,29 @@ the stock popup names the audio.
 - Corners and outline as the trip box's: radius 16, a 1 px outline a quarter of the way from the panel to white.
 - Palette (16 entries for both): 0 transparent, 1..9 the box (its background to its text colour), 10..15 the popup's
   colours. The subpicture is taken out of the picture (`SubPictureAbort`) when neither is shown.
+
+## Graphics driver crash (2026-12-07)
+
+Car 2026-12-07 09:35 (version of 2026-12-04, wireless CarPlay, our page on screen, hardware decoding): the head unit
+restarted. From the head unit's own crash files in `/var/dump` (`sloginfo_devg-NVRmlite.txt`, `devg-NVRmlite.core`,
+`ch_dump-<HmiMain3D's pid>-0`, `wd_err_x86_<pid>.log`):
+- 09:34:07 CarPlay's first session ended (its audio stream closed; why is not known: its log was in RAM), 09:34:11 a
+  second one started, its picture back at 09:34:17. nbt_decoder ran on (it stays across sessions): its window was
+  hidden while no picture came and shown again with the first new one; nothing goes to the car's stream while the window
+  is hidden (no repeats), so the stream sat idle for about 22 s.
+- Until the crash the window manager counted 41-72 frames a second; nothing unusual in the log.
+- 09:35:06 `NVRM: FBIRD_TIMEOUT pending!` and `NVRM: bp @ ../kernel/fifo/nv50/fifonv50.c:3531`, then
+  `devg-NVRmlite` (the NVIDIA resource manager) ended with SIGSEGV at address 0; every graphics call failed after it
+  (`NVRMAPI: QNX devctl() failed: 6`) and the watchdog restarted the unit (its report names Connectivity, which only
+  stalled with the rest).
+- The core (QNX `ntox86-gdb` / `objdump`, the car's `/opt/sys/bin/zipped/devg-NVRmlite`): the PFIFO interrupt handler
+  (`fifoServiceHal_NV50`) found bit `0x200000` in the interrupt status (`0x2100`), logged it as FBIRD_TIMEOUT (the
+  command reader's read from memory timed out) and called the driver's breakpoint (`nvDbgBreakPoint`, `nvapi.c`).
+  Without the driver setting `RMContinueOnBreakpoints` that calls a "break into the debugger" method whose pointer is
+  empty in this build: the jump to 0. So the crash is the driver stopping on purpose; the event is the timeout.
+- Not shown by anything kept: which client's work timed out. The core holds only a few pages (`dumper -m`); the channel
+  dump was taken after the driver had gone (all zero).
+- The head unit's file archive (`/var/dump/fileArchive.log`) dates its first `devg-NVRmlite.core` to 2023-11-27, before
+  this project.
+- Persistent logging (Advanced > Logging, docs/FORK-CHANGES.md "Logs") keeps nbt_carplay's and nbt_decoder's logs next
+  time.

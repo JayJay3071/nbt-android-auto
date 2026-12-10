@@ -33,6 +33,32 @@ void say(const char* fmt, ...)
     pthread_mutex_unlock(&g_log);
 }
 
+void cp_step(int rank, const char* fmt, ...)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* the iAP2, AirPlay and screen threads */
+    static int last;
+    char text[160];
+    FILE* f;
+    va_list ap;
+    pthread_mutex_lock(&lock);
+    if (rank < last) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    last = rank;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    say("step: %s", text);
+    f = fopen("/fs/ram3/nbt-aa-step.tmp", "w");
+    if (f) {
+        fprintf(f, "%s\n", text);
+        fclose(f);
+        rename("/fs/ram3/nbt-aa-step.tmp", "/fs/ram3/nbt-aa-step");
+    }
+    pthread_mutex_unlock(&lock);
+}
+
 void hexdump(const char* what, const void* p, unsigned n)
 {
     const unsigned char* b = (const unsigned char*)p;

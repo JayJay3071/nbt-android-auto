@@ -28,8 +28,9 @@
  *   --stop-after   end N seconds (default 15) after that step worked: usb = configuration and pipes, iap2 =
  *                  CarPlayStartSession sent, net = the iPhone connected to us over NCM, airplay = pairing and the
  *                  screen stream set up, video = 60 frames written
- * Environment (native_service): NBT_AA_MEDIA_OUT (default input_stereo_1), NBT_AA_PROMPT_OUT (prompts while another
- * source plays, e.g. input_stereo_3), NBT_AUX_SOURCE (our main source, default f6), NBT_KNOB_INVERT=1,
+ * Environment (native_service): NBT_AA_MEDIA_OUT (default input_multich_0, f3's input; input_stereo_1 for f6 until
+ * 2026-12-06), NBT_AA_PROMPT_OUT (prompts while another source plays, e.g. input_stereo_3), NBT_AUX_SOURCE (our main
+ * source, default f3), NBT_KNOB_INVERT=1,
  * NBT_AA_BG_FOCUS=1 (no frames to nbt_decoder while the page is not on screen, cp_screen.c), NBT_DRIVE_SIDE=right
  * (right-hand drive: the dock on the right, /info rightHandDrive; native_service decides it).
  * Exit status: 0 after a session, 1 when it could not start, 2 wrong arguments.
@@ -74,13 +75,15 @@ static void* watch(void* arg)
         }
         if (usb_gone())
             g_stop = 1;
+        airplay_night_poll();
+        audio_gain_poll();
         if (g_opt.wireless && g_relay_up && airplay_active() && screen_last_message() &&
             ms_now() - screen_last_message() > 10000) {   /* over Wi-Fi a vanished iPhone closes nothing */
             say("nbt_carplay: nothing from the iPhone for 10 s (out of range?): session over");
             g_stop = 1;
         }
-        if (g_opt.wireless && g_relay_up) {   /* the session is over 5 s after the AirPlay session ended */
-            if (airplay_active()) {
+        if (g_opt.wireless && g_relay_up) {   /* the session is over 5 s after all AirPlay connections ended */
+            if (airplay_open() || airplay_active()) {
                 seen = 1;
                 idle_since = 0;
             } else if (seen && !idle_since)
@@ -90,7 +93,7 @@ static void* watch(void* arg)
                 g_stop = 1;
             }
         }
-        sleep_ms(200);
+        sleep_ms(50);
     }
     return 0;
 }
@@ -274,6 +277,7 @@ static int wireless(struct iap2_carplay* cp)
         return 1;
     }
     say("wireless: waiting for the bridge board's relay on port %u", bound);
+    cp_step(STEP_BOARD, "Wireless: waiting for the bridge board");
     while (!g_stop && !usb_gone()) {
         c = net_accept(ls, &peer, 1000);
         if (c >= 0)
@@ -321,6 +325,8 @@ static int wireless(struct iap2_carplay* cp)
     cp->passphrase = psk;
     cp->mac = g_opt.device_id;
     airplay_wireless(cp);
+    cp_step(STEP_BOARD_READY, "Wireless: bridge board ready (Wi-Fi \"%s\")", ssid);
+    cp_step(STEP_WAIT_PHONE, "Wireless: waiting for the iPhone over Bluetooth");
     say("wireless: board Bluetooth %s, Wi-Fi \"%s\" (%s), channel %u", g_opt.bt_id, ssid, g_opt.device_id,
         cp->channel);
     if (relay_printf("deviceid %s\nfeatures 0x%x,0x%x\npk %s\npi %s\nsrcvers %s\nmodel NBT\nname BMW NBT\n"
@@ -336,6 +342,7 @@ static int wireless(struct iap2_carplay* cp)
         }
     } while (strncmp(line, "iap2", 4));
     say("wireless: iPhone %s over Bluetooth", line + 4);
+    cp_step(STEP_PHONE_BT, "Wireless: iPhone on Bluetooth");
     if (iap2_run(&RELAY_IO, cp, IAP2_BLUETOOTH) && !airplay_sessions())
         return 1;
     until = ms_now() + 30000;   /* the iPhone on its way over Wi-Fi */
@@ -363,7 +370,7 @@ static int carkit_read(void* ctx, unsigned char* b, unsigned n, unsigned ms)
 static int usage(void)
 {
     fprintf(stderr, "usage: nbt_carplay [--wireless] [--stop-after usb|iap2|net|airplay|video [--seconds N]] [--pcap FILE] "
-                    "[--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--fps N] [--knob-invert] "
+                    "[--dump FILE] [--audio-dump DIR] [--no-audio] [--no-mic] [--size WxH] [--fps N] [--knob-invert] "
                     "[--state DIR] [--fifo PATH|none] [--input PATH]\n");
     return 2;
 }
@@ -378,18 +385,19 @@ int main(int argc, char** argv)
     int i, r;
     setvbuf(stdout, 0, _IOLBF, 0);
     g_opt.width = 1280;
-    g_opt.height = 480;
+    g_opt.height = 480;       /* native 1280x480; nbt_decoder reconfigures INvVideo in-place when switching with 1280x720 Android Auto */
+    g_opt.view_height = 480;
     g_opt.fps = 60;
-    g_opt.width_mm = 243;   /* 10.25 inch, 8:3 */
+    g_opt.width_mm = 243;     /* 10.25 inch, 8:3 */
     g_opt.height_mm = 91;
     g_opt.seconds = 15;
     g_opt.state_dir = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay";
     g_opt.fifo = "/fs/ram3/nbt-aa-native/annexb.fifo";
     g_opt.input = "/fs/ram3/nbt-aa-native/input.fifo";
     g_opt.audio = g_opt.mic = 1;
-    g_opt.media_out = getenv("NBT_AA_MEDIA_OUT") ? getenv("NBT_AA_MEDIA_OUT") : "input_stereo_1";
+    g_opt.media_out = getenv("NBT_AA_MEDIA_OUT") ? getenv("NBT_AA_MEDIA_OUT") : "input_multich_0";
     g_opt.prompt_out = getenv("NBT_AA_PROMPT_OUT");
-    g_opt.aux_source = getenv("NBT_AUX_SOURCE") ? (unsigned)strtoul(getenv("NBT_AUX_SOURCE"), 0, 16) : 0xf6;
+    g_opt.aux_source = getenv("NBT_AUX_SOURCE") ? (unsigned)strtoul(getenv("NBT_AUX_SOURCE"), 0, 16) : 0xf3;
     g_opt.knob_invert = getenv("NBT_KNOB_INVERT") && !strcmp(getenv("NBT_KNOB_INVERT"), "1");
     g_opt.right_hand_drive = getenv("NBT_DRIVE_SIDE") && !strcmp(getenv("NBT_DRIVE_SIDE"), "right");
     /* "Prefer rounded corners" (iDrive's Advanced page, 2026-12-03): read once per run, so it applies at the next
@@ -427,6 +435,13 @@ int main(int argc, char** argv)
         } else if (!strcmp(a, "--input") && v) {
             g_opt.input = v;
             ++i;
+        } else if (!strcmp(a, "--size") && v) {
+            if (sscanf(v, "%dx%d", &g_opt.width, &g_opt.height) != 2 || g_opt.width < 320 || g_opt.height < 240)
+                return usage();
+            g_opt.view_height = g_opt.height < 480 ? g_opt.height : 480;
+            g_opt.width_mm = (243 * g_opt.width + 640) / 1280;
+            g_opt.height_mm = (91 * g_opt.height + 240) / 480;
+            ++i;
         } else if (!strcmp(a, "--fps") && v) {
             g_opt.fps = atoi(v);
             ++i;
@@ -450,7 +465,8 @@ int main(int argc, char** argv)
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
     signal(SIGPIPE, SIG_IGN);
-    say("nbt_carplay: %dx%d at %d fps, state in %s%s%s%s", g_opt.width, g_opt.height, g_opt.fps, g_opt.state_dir,
+    say("nbt_carplay: %dx%d (view %dx%d, %dx%d mm) at %d fps, state in %s%s%s%s", g_opt.width, g_opt.height,
+        g_opt.width, g_opt.view_height, g_opt.width_mm, g_opt.height_mm, g_opt.fps, g_opt.state_dir,
         g_opt.wireless ? ", wireless" : "", g_opt.stop_after ? ", stop after " : "",
         g_opt.stop_after ? steps[g_opt.stop_after] : "");
     tel_init();   /* "Maintain Bluetooth" unticked: the CarPlay-only call mode (cp_tel.c); after the options (--wireless) */
@@ -458,6 +474,7 @@ int main(int argc, char** argv)
         say("nbt_carplay: no random numbers");
         return 1;
     }
+    cp_step(STEP_CHIP, g_opt.wireless ? "CarPlay: checking the authentication chip" : "CarPlay: starting");
     if (acp_open()) {
         say("nbt_carplay: the authentication chip does not answer");
         return 1;
@@ -465,6 +482,8 @@ int main(int argc, char** argv)
     airplay_identity();
     if (pthread_create(&t, 0, watch, 0))
         return 1;
+    cp_step(STEP_USB, g_opt.wireless ? "Wireless: connecting to the bridge board"
+                                     : "CarPlay: waiting for the iPhone on USB");
     if (usb_open(&g_usb, 60))
         return 1;
     if (g_opt.pcap)
@@ -491,6 +510,8 @@ int main(int argc, char** argv)
     cp.source_version = SOURCE_VERSION;
     cp.ncm_interface = g_usb.ncm_ctrl;
     r = -1;
+    if (!g_opt.wireless)
+        cp_step(STEP_PAIRING, "CarPlay: connecting to the iPhone");   /* the question itself: cp_lockdown.c */
     if (g_opt.wireless) {
         r = g_stop ? 1 : wireless(&cp);
         g_stop = 1;

@@ -5,9 +5,10 @@
 # CarPlay calls in the car's own call audio: libnbt_a2i_shim.so in the hands-free engine natp (docs/CARPLAY.md).
 # boot.sh links it at every boot before natp starts, unless "Maintain Bluetooth" is unticked in iDrive's Advanced page
 # (no maintain-bt-on, the default: the CarPlay-only call mode, no shim; /fs/ram3/nbt-cp-bt-mode says which mode this boot has).
-#   sh /var/opt/hmi/data/rw/NbtAndroidAutoRT/a2i-shim.sh status   the link, natp's libraries, the logs
-#   sh /var/opt/hmi/data/rw/NbtAndroidAutoRT/a2i-shim.sh off      not linked from the next boot on (a2i-shim.off)
-#   sh /var/opt/hmi/data/rw/NbtAndroidAutoRT/a2i-shim.sh on       linked again from the next boot on
+# In the running slot's folder (2026-12-06), which /fs/ram3/nbt-aa-slot links to:
+#   sh /fs/ram3/nbt-aa-slot/a2i-shim.sh status   the link, natp's libraries, the logs
+#   sh /fs/ram3/nbt-aa-slot/a2i-shim.sh off      not linked from the next boot on (a2i-shim.off)
+#   sh /fs/ram3/nbt-aa-slot/a2i-shim.sh on       linked again from the next boot on
 # natp is never stopped here: stopping it resets the head unit (car 2026-12-01).
 P=/var/opt/hmi/data/rw/NbtAndroidAutoRT
 L=/opt/speech/lib/liba2i_client.so

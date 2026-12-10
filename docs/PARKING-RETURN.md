@@ -24,9 +24,9 @@ build in the car, addresses of that build), and how it was resolved.
    - any other application: that application is activated again, on its last page.
 4. **Our plugin was `applicationType="Multimedia"`** (`src/idrive/NbtAndroidAuto.xml`), so while our page was up,
    iDrive counted the multimedia application as active, and the return after the parking screen was the screen of
-   the **current audio source**. Ours is **f6** (Android Auto / CarPlay sound into io-amp `input_stereo_1`, since
-   2026-11-18), a source without a screen of its own in the front HMI (as far as known a rear-seat source). There was
-   nothing to return to: the parking screen stayed.
+   the **current audio source**. Ours was **f6** (Android Auto / CarPlay sound into io-amp `input_stereo_1`, from
+   2026-11-18 to 12-06; since then `f3`, Online Entertainment 1), a source without a screen of its own in the front HMI
+   (as far as known a rear-seat source). There was nothing to return to: the parking screen stayed.
 
 The project's history agrees: on 2026-11-17, with AUX (`bb`) as our source, iDrive "returned to its last screen"
 after the parking screen; from 2026-11-18 on (f6) it stayed on its inactive parking screen.
@@ -69,6 +69,12 @@ entry's page is the hold page itself (the menu page is gone), so iDrive's return
 directly; the plugin logs whether it came within 6 s of the off. When iDrive gives the hold page the focus back by
 itself before the off, the plugin shows the picture again at the off. The MENU workaround is
 gone, and so is the phone button's MENU before the show request (the show request alone, as from anywhere in our app).
+
+Since 2026-12-06 (user: no menu entry, ConnectedDrive left alone) the plugin is `applicationType="CarSharing"`,
+application 16: its main-menu row only exists with car sharing coded, so no row of iDrive's leads to our page (with
+TerminalUI or OnlineServices, application 7, iDrive's ConnectedDrive row reopened our page). Whether the parking screen
+saves 16 and iDrive comes back into our page is still to be tried in the car (`nbt_hmi_peek`, below). If not, the
+fallback is TerminalUI (application 7, car-tested above) and its ConnectedDrive side effect.
 
 ## Checking it in the car
 

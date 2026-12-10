@@ -35,14 +35,14 @@ instrument cluster do the rest.
 | **Car microphone** | The voice assistant and calls use the car's microphones |
 | **Calls (CarPlay)** | Through the car's own call audio, without the phone being connected by Bluetooth. The PHONE key shows the iPhone's recent calls and favourites in the instrument cluster; a call shows there with *Hang up*, and comes back with a turn or push of the roller ([docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md)). "Maintain Bluetooth" in the page's settings keeps calls on Bluetooth instead |
 | **Navigation in the cluster** | While Apple Maps or Google Maps guides: arrow, distance and street in the instrument cluster (6WB), with roundabout exits and lanes. BMW's own navigation takes priority when it guides |
-| **Night mode** | Android Auto: maps go dark with the headlights on |
+| **Night mode** | Maps go dark with the headlights on, or always day / night ("Color scheme" in the settings; CarPlay's not car-tested yet) |
 | **Trip computer widget** | A small box over the picture with trip and car data; long NAV switches pages or hides it |
 | **Parking assistant** | The phone's screen steps aside for park distance control and comes back when it closes |
-| **iDrive page** | *ConnectedDrive → CarPlay / Android Auto*: the picture, or the connection status without a phone; OPTION: start at boot, picture and decoder settings, widget size, **Restart service**, **Restart system** |
+| **iDrive page** | No menu entry: **hold BACK** on any iDrive screen opens the picture, or the connection status without a phone; it can also open by itself when a phone connects. OPTION there: the settings, **Reboot** |
 | **Wireless CarPlay** | Through a small Linux board on the USB port (Radxa ZERO 3W) that brings the Bluetooth and Wi-Fi ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)). From Valentin's fork; not tested by this project |
 | **Wireless Android Auto** | With a wired-to-wireless adapter on the USB port (Valentin tested the E-Boda AA30) ([docs/WIRELESS.md](docs/WIRELESS.md)). Not tested by this project |
 | **Recovers by itself** | Unplug and replug, ignition off and on, service restarts: the session comes back without a reboot |
-| **Restart guard** | A head unit that restarts again and again right after the service starts gets its next start without the service ([details](#the-head-unit-restarts-again-and-again)) |
+| **Restart guard** | A head unit that restarts again and again right after a phone connects gets its next start without the service ([details](#the-head-unit-restarts-again-and-again)) |
 
 ## Known limitations
 
@@ -59,7 +59,9 @@ instrument cluster do the rest.
 
 ## Requirements
 
-- BMW with the **original NBT** (not NBT Evo, not CIC). NBT Evo uses a different DSI library and is not supported.
+- BMW with the **original NBT** (not NBT Evo, not CIC), coded with **REMOTE_HMI** active (Valentin's fork also names
+  **TERMINALUI**): the iDrive page is a plugin of iDrive's own remote HMI. Without it iDrive does not load it, see
+  [The page does not open](#the-page-does-not-open). NBT Evo uses a different DSI library and is not supported.
 - **SSH root access to the NBT** and its root password. The installer does not set this up for you, see
   [Getting SSH access](#getting-ssh-access).
 - A laptop connected to the car with an **ENET cable** (the NBT usually answers at `169.254.199.99`).
@@ -82,8 +84,8 @@ The stock NBT does not accept SSH logins, so SSH has to be unlocked (patched) on
 Unlocking SSH changes the head unit's configuration. As with everything here, you do it at your own risk.
 
 If you type commands on the head unit yourself: do not run `/sbin/shutdown` there. On one car it left the head unit
-unable to start until the car battery was disconnected. To restart the head unit, use *Restart system* on the page or
-*Restart NBT* in the installer (see [src/idrive/reboot/README.md](src/idrive/reboot/README.md)). The installer and
+unable to start until the car battery was disconnected. To restart the head unit, use *Reboot* on the page or
+*Reboot head unit* in the installer (see [src/idrive/reboot/README.md](src/idrive/reboot/README.md)). The installer and
 this project's programs never run that command.
 
 ## Install
@@ -92,29 +94,31 @@ this project's programs never run that command.
    the Python version for Windows, macOS and Linux: `pip install "paramiko>=3.4,<4"`, then
    `python nbt_aa_installer.py` in the unpacked folder.
 2. Connect the ENET cable, ignition on, enter IP address and root password, click **Install / Update**.
-   **Coming from 2026.11.28 or older: click *Uninstall* first**, restart, then install. The package has other files
-   and another menu place now.
-3. Restart the head unit: answer the installer's question with yes, or click **Restart NBT** in the installer.
-   Without a restart the menu entry does not appear.
-4. Plug in the phone and open **ConnectedDrive → CarPlay / Android Auto**. An iPhone asks "Trust this computer?" the
-   first time.
+   Coming from 2026.11.28 or older: click *Uninstall* first, restart, then install.
+3. Restart the head unit: click **Reboot head unit** in the installer, or hold the power button for about 30 s. The
+   new version is used from the next start of iDrive.
+4. Plug in the phone. CarPlay / Android Auto comes up by itself at the first connection after the car starts; later
+   **hold BACK** on any iDrive screen to bring it up (MENU goes back to iDrive). There is no menu entry. An iPhone
+   asks "Trust this computer?" the first time.
 
 The installer writes only two folders (`/var/opt/hmi/data/rw/NbtAndroidAutoRT/` and
-`/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`), verifies every file byte by byte and can uninstall them again. It
-never stores your password. Details: [installer/README.md](installer/README.md).
+`/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/`), checks every command before it sends it, verifies every file byte by
+byte and can uninstall them again. It never stores your password. It keeps two versions, slot A and slot B: a new one
+goes next to the running one, and iDrive's Settings > About switches between them. A file on a USB stick can switch
+everything off. Details: [installer/README.md](installer/README.md#slots-und-der-usb-stick).
 
-### Menu entry does not appear
+### The page does not open
 
-If the installer reports success and the head unit was restarted, but *ConnectedDrive → CarPlay / Android Auto* is
-missing, the head unit did not load the plugin. The HMI only loads plugins like this one when the head unit is coded
-for it. Users found this fix (#24, #32, #37, #63, #83, #85, #91):
+If the installer reports success and the head unit was restarted, but holding BACK does not open the page and nothing
+comes up when a phone is plugged in, the head unit did not load the plugin. The HMI only loads plugins like this one
+when the head unit is coded for it. Users found this fix (#24, #32, #37, #63, #83, #85, #91):
 
 1. Code `REMOTE_HMI` = `aktiv` in HU_NBT (E-Sys, or BimmerCode in expert mode), then restart the head unit.
-2. If the entry is still missing: add option **6NR** to the vehicle order (FA) and code HU_NBT again. On
+2. If it still does not open: add option **6NR** to the vehicle order (FA) and code HU_NBT again. On
    `NBT_3D1407 ... Build 103` several users needed this even though `REMOTE_HMI` was already `aktiv`.
 
 Coding the head unit again later, for example after adding an option or with a tool that codes several modules at
-once, can set `REMOTE_HMI` back to its default, and the entry disappears again. Check it after every coding.
+once, can set `REMOTE_HMI` back to its default, and the page is gone again. Check it after every coding.
 
 Coding changes the head unit's configuration, at your own risk. Save the vehicle order and the head unit's coding
 before you change anything. One user warns that options the car does not have can make the head unit restart in a
@@ -124,21 +128,21 @@ loop.
 
 On some head units a CarPlay session made the head unit restart a few seconds after it started (#82). With the iPhone
 plugged in while the head unit starts, this repeated about every 40 seconds, and nobody could type a command in
-between. Since 2026.12.08 the package has a **restart guard** for this:
+between. The package has a **restart guard** for this:
 
-- After three starts of the head unit in a row that each ended within three minutes of the service's start, the next
-  start goes **without** the service. Unplug the phone then. The start after that tries again.
-- If that happens twice without a good start in between, the service stays off until you click **Install / Update**
-  in the installer again (it also shows the guard's state in its log).
+- A start of the head unit counts once a phone is there. After three such starts in a row that each ended within
+  three minutes, the next start goes **without** the service. Unplug the phone then. The start after that tries
+  again. Nothing is switched off for good.
 
 If your head unit keeps restarting after installing:
 
 1. Unplug the phone.
 2. Do not flash or code the head unit while it keeps restarting. A flash that is cut off by a restart can leave the
    head unit unusable.
-3. If it keeps restarting without a phone and the guard has not stopped it: connect by SSH right after it starts and
-   run `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled`, or use *Uninstall* in the installer. With that file
-   the project does not start any more from the next start of the head unit.
+3. If it keeps restarting without a phone: put a file named `disable_aacp.txt` on a USB stick and plug it into the
+   car ([installer/README.md](installer/README.md#slots-und-der-usb-stick)), or connect by SSH right after it starts
+   and run `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/disabled`, or use *Uninstall* in the installer. With any of
+   these the project does not start any more from the next start of the head unit.
 
 **Unsigned binaries:** the Windows .exe is not code-signed, so Windows 11 *Smart App Control* may block it. Use the
 Python version in that case; please do not switch off Smart App Control for this.
@@ -192,7 +196,7 @@ The same address is also the place to reach me with questions or suggestions.
     Android Auto;
   - the instrument cluster's lists (calls, favourites, track, overlay menu), the steering wheel and controller
     handling;
-  - the iDrive pages with their settings, *Restart service* and *Restart system* (`nbt_reset`);
+  - the iDrive pages with their settings, the two slots with their loader, and *Reboot* (`nbt_reset`);
   - the build with the QNX toolchain on a PC and in GitHub Actions, and most of the documentation in `docs/`.
 
   He also gave this project the permission to ship his GPL programs in its releases
@@ -202,8 +206,8 @@ The same address is also the place to reach me with questions or suggestions.
   protocol core and the controller code come from there. Without NBT-AAD this project would not exist. Thank you!
 - **This project (JayJay3071)** started it in November 2026 (Android Auto with the car's video path, the menu entry,
   cluster guidance, the installer). Of today's package its own parts are: the CarPlay route guidance for the
-  instrument cluster with roundabouts and lanes, the radio panel's skip keys, the restart guard, the installer with
-  *Restart NBT* and the versions in the log, and two CarPlay fixes that Valentin took into his fork as well (no
+  instrument cluster with roundabouts and lanes, the radio panel's skip keys, the restart guard, the first installer
+  (Valentin reworked it for the slots), and two CarPlay fixes that Valentin took into his fork as well (no
   time-limited USB transfers, pairing keys made once).
 - The CarPlay USB route follows [xcertplay](https://github.com/shilapi/xcertplay).
 - Everyone who tests, reports and explains things in the issues.
@@ -261,8 +265,8 @@ stammt von ihm; seine Commits stehen mit seinem Namen in der Historie. Danke, Va
   [Forum-Thread](https://www.supramkv.com/threads/ssh-access-guide-supra-nbtevo-headunit.24190/).
 - **Installation:** Installer aus den [Releases](../../releases) laden und der Anleitung in
   [installer/README.md](installer/README.md) folgen. **Wer 2026.11.28 oder älter installiert hat: zuerst
-  „Deinstallieren“, neu starten, dann installieren.** Der Eintrag steht jetzt unter **ConnectedDrive → CarPlay /
-  Android Auto**.
+  „Deinstallieren“, neu starten, dann installieren.** Einen Menüeintrag gibt es nicht: **BACK lange drücken**
+  öffnet die Seite, und sie kommt von selbst, wenn ein Telefon verbunden wird.
 - **Ton:** läuft jetzt über USB als eigene Quelle des Autos, ohne Bluetooth. Navi-Ansagen und Antworten des
   Sprachassistenten kommen auch über das Radio. Die Seite mit Titel und Cover unter Multimedia gibt es nicht mehr;
   der Titel steht im Kombi (Rad am Lenkrad drehen oder drücken).

@@ -43,6 +43,12 @@ pkill -x wireplumber || true
 pkill -x pipewire-pulse || true
 pkill -x pipewire || true
 systemctl daemon-reload
+for r in /sys/class/rfkill/rfkill*; do
+    [ -f "$r/type" ] && [ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] && echo 1 > "$r/state" 2>/dev/null
+done
+for f in /var/lib/systemd/rfkill/*bluetooth*; do
+    [ -f "$f" ] && echo 0 > "$f" 2>/dev/null
+done
 systemctl enable bluetooth avahi-daemon
 systemctl restart bluetooth
 systemctl start avahi-daemon

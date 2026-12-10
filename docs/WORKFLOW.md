@@ -26,12 +26,14 @@ git am "%USERPROFILE%\Downloads\<patch file>.patch"
 
 2. Build, install on the car and reboot the head unit, in one go (takes the root password from `local\password.txt`,
    first line; then runs by itself: builds with the QNX SDP 6.5.0 toolchain, makes the
-   payload with the PEM files in `local\pem`, installs it, reboots with `nbt_reset` through the gateway):
+   payload with the PEM files in `local\pem`, installs it, reboots with `nbt_reset`):
 ```
 python scripts\build_all.py --install
 ```
 Files already on the head unit with the same content are not written again (`same` in the output). To write
-everything anyway, add `--force`; another head unit address: `--car <ip>`.
+everything anyway, add `--force`; another head unit address: `--car <ip>`. It installs into the slot that is not
+running (2026-12-06), so the version before stays as the fallback; to keep a trusted version in one slot and test in
+the other, install with the installer's `--slot b` (Settings > About in iDrive shows and switches the slots).
 
 Separately: `python scripts\build_all.py` only builds; `python installer\nbt_aa_installer.py --cli install` installs
 the last payload; `python installer\nbt_aa_installer.py --cli reboot` reboots. Or on the car: ConnectedDrive → CarPlay /
@@ -41,14 +43,25 @@ Undo the last patch before it is pushed: `git reset --hard HEAD~1`. Undo a pushe
 
 ## Logs on the car
 
-The logs live in RAM (`/fs/ram3`): a reboot clears them, so read them before rebooting.
+The logs live in RAM (`/fs/ram3`): a reboot clears them, so read them before rebooting. What survives a restart:
+- `/var/opt/hmi/data/rw/NbtAndroidAutoRT/logs` (this start) and `logs.prev` (the start before; the next start deletes
+  it): copies taken whenever the service's state changes, and with Advanced > Logging > Enable persistent logging the
+  session programs' logs themselves (`carplay-N.log`, `nbt_decoder-N.log`, `capture-N.log`, ...) and native.log;
+- `/var/dump`: the head unit's own crash files (a crashed program's `.core`, `sloginfo_<program>.txt` = the whole
+  system log at that moment, the watchdog's `wd_err_x86_<pid>.log`), e.g. after a restart:
+```
+%CAR% "ls -l /var/dump"
+```
+```
+%CAR% "cd /var/opt/hmi/data/rw/NbtAndroidAutoRT/logs.prev && for f in *; do echo === $f; cat $f; done" > prev.txt
+```
 
 | What | Command |
 | --- | --- |
 | Service state and session number | `%CAR% "cat /fs/ram3/nbt-aa-state"` |
 | HMI plugin (page focus, show requests, parking assistant) | `%CAR% "tail -30 /fs/ram3/nbt-aa-plugin.log"` |
 | Controller, steering wheel, audio source | `%CAR% "tail -30 /fs/ram3/nbt-aa-native/knob.log"` |
-| Session logs, newest first | `%CAR% "ls -lt /fs/ram3/nbt-aa-native/capture-*.log"` |
+| Session logs, newest first (persistent logging: in `NbtAndroidAutoRT/logs`) | `%CAR% "ls -lt /fs/ram3/nbt-aa-native/capture-*.log"` |
 | How sessions ended | `%CAR% "grep -h -e AA_USB -e 'No data' -e 'closed socket' /fs/ram3/nbt-aa-native/capture-*.log"` |
 | System log | `%CAR% "sloginfo \| tail -40"` |
 
@@ -88,7 +101,7 @@ Off by default (software decoding). Applies from the next session: replug the ph
 
 ## Android Auto sound: USB or cable
 
-By default the phone's sound comes over USB into the car (source `f6`). To use the 3.5 mm cable on AUX instead:
+By default the phone's sound comes over USB into the car (source `f3`, `f6` until 2026-12-06). To use the 3.5 mm cable on AUX instead:
 
 | What | Command |
 | --- | --- |

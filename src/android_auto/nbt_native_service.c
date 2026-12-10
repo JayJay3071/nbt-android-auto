@@ -40,9 +40,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dirent.h>
 
 #define RUNTIME_DIR "/fs/ram3/nbt-aa-native"
 #define HMI_STATE_FILE "/fs/ram3/nbt-aa-state"
+#define HMI_STEP_FILE "/fs/ram3/nbt-aa-step"
 #define HMI_REQUEST_FILE "/fs/ram3/nbt-aa-request"
 /* "Connect automatically" unticked in iDrive's menu (aa_entry_plugin, 2026-11-27): the package's gate-on, looked at
  * before every connection, so the setting applies without a restart */
@@ -116,10 +118,119 @@ static void end(Child* c)
     }
 }
 
-/* start args[0] in its own process group, stdin from input (or /dev/null), stdout+stderr to log (or /dev/null) */
+/* ---- the programs' logs ------------------------------------------------------------------------------------------
+ * Each log starts with one line saying what wrote it (user 2026-12-07: "so we know what we are debugging"): the log's
+ * name, the date, the package version and slot (NBT_AA_VERSION / NBT_AA_SLOT, from boot.sh) and the command line.
+ * Persistent logging (Advanced > Logging, user 2026-12-07, off by default; boot.sh sets NBT_AA_LOG_DIR to the package's
+ * logs folder when it is on): the session programs' logs (LOG_KINDS) go there instead of RAM, written as they happen,
+ * so they survive a crash or a sudden restart of the head unit (car 2026-12-07: a graphics driver crash, and the
+ * session's logs were gone with the RAM). That folder and the one of the start before (logs.prev, boot.sh) are kept
+ * under LOG_LIMIT: before each session log is opened, the oldest session logs go first (never the newest of a kind,
+ * which may still be written). About 4 KB a minute per CarPlay session (car 2026-12-03), so the limit is rarely met. */
+#define LOG_LIMIT (20LL * 1024 * 1024)
+static const char* const LOG_KINDS[] = {"carplay-", "nbt_decoder-", "capture-", "decoder-", "hwvideo-"};
+#define LOG_KIND_COUNT ((int)(sizeof(LOG_KINDS) / sizeof(LOG_KINDS[0])))
+static const char* g_log_dir;                 /* NBT_AA_LOG_DIR, or 0: every log in RAM (the runtime directory) */
+static char g_log_newest[LOG_KIND_COUNT][48]; /* the newest log of each kind, kept by log_trim */
+
+static int log_kind(const char* name)
+{
+    int k;
+    for (k = 0; name && k < LOG_KIND_COUNT; ++k)
+        if (!strncmp(name, LOG_KINDS[k], strlen(LOG_KINDS[k])) && strstr(name, ".log"))
+            return k;
+    return -1;
+}
+
+/* the size of the regular files in a folder, and its oldest session log that may go (name into oldest, its time) */
+static long long log_scan(const char* dir, int prev, char* oldest, size_t size, time_t* when)
+{
+    long long total = 0;
+    DIR* d = opendir(dir);
+    struct dirent* e;
+    char path[320];
+    struct stat st;
+    while (d && (e = readdir(d))) {
+        int k = log_kind(e->d_name);
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        if (stat(path, &st) || !S_ISREG(st.st_mode))
+            continue;
+        total += st.st_size;
+        if (k < 0 || (!prev && !strcmp(e->d_name, g_log_newest[k])))
+            continue;
+        if (!oldest[0] || st.st_mtime < *when) {
+            snprintf(oldest, size, "%s", path);
+            *when = st.st_mtime;
+        }
+    }
+    if (d)
+        closedir(d);
+    return total;
+}
+
+static void log_trim(void)
+{
+    char prev[200];
+    snprintf(prev, sizeof(prev), "%s.prev", g_log_dir);
+    for (;;) {
+        char oldest[320] = "";
+        time_t when = 0;
+        long long total = log_scan(prev, 1, oldest, sizeof(oldest), &when);
+        if (!oldest[0])   /* the folder before goes first */
+            total += log_scan(g_log_dir, 0, oldest, sizeof(oldest), &when);
+        else {
+            char unused[320] = "";
+            time_t t = 0;
+            total += log_scan(g_log_dir, 0, unused, sizeof(unused), &t);
+        }
+        if (total <= LOG_LIMIT)
+            return;
+        if (!oldest[0]) {
+            printf("[native] logs: %lld bytes, over the limit, but only the newest session logs are left\n", total);
+            return;
+        }
+        printf("[native] logs: %lld bytes, over the limit: %s removed\n", total, oldest);
+        if (unlink(oldest))
+            return;
+    }
+}
+
+/* where log goes (RAM, or the persistent folder for a session log) and the line it starts with */
+static const char* log_place(char* const args[], const char* log, char* path, size_t size, char* head, size_t hsize)
+{
+    const int k = log_kind(log);
+    const char* version = getenv("NBT_AA_VERSION");
+    const char* slot = getenv("NBT_AA_SLOT");
+    time_t now = time(0);
+    char date[32] = "";
+    size_t n;
+    int i;
+    snprintf(path, size, "%s", log);
+    if (g_log_dir && k >= 0) {
+        snprintf(g_log_newest[k], sizeof(g_log_newest[k]), "%s", log);
+        log_trim();
+        snprintf(path, size, "%s/%s", g_log_dir, log);
+    }
+    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", gmtime(&now));
+    n = (size_t)snprintf(head, hsize, "=== %s %s UTC, version %s (%s)%s:", log, date, version ? version : "unknown",
+                         slot ? slot : "no slot", g_log_dir && k >= 0 ? ", persistent" : "");
+    for (i = 0; args[i] && n < hsize; ++i)
+        n += (size_t)snprintf(head + n, hsize - n, " %s", args[i]);
+    if (n < hsize)
+        snprintf(head + n, hsize - n, "\n");
+    else
+        head[hsize - 2] = '\n';
+    return path;
+}
+
+/* start args[0] in its own process group, stdin from input (or /dev/null), stdout+stderr to log (or /dev/null);
+ * the log begins with log_place's line */
 static Child spawn(char* const args[], const char* input, const char* log)
 {
     Child c = {0, 0, 0};
+    char path[200], head[400];
+    if (log)
+        log = log_place(args, log, path, sizeof(path), head, sizeof(head));
     c.pid = fork();
     if (!c.pid) {
         int fd;
@@ -136,6 +247,8 @@ static Child spawn(char* const args[], const char* input, const char* log)
         fd = open(log ? log : "/dev/null", O_WRONLY | O_CREAT | O_TRUNC, 0600);
         if (fd < 0)
             _exit(126);
+        if (log && write(fd, head, strlen(head)) < 0) {
+        }
         dup2(fd, 1);
         dup2(fd, 2);
         if (fd > 2)
@@ -181,6 +294,24 @@ static void report(const char* state, unsigned session)
     }
     snprintf(g_last_state, sizeof(g_last_state), "%s", state);
     g_last_report = ms();
+    /* the session's stage (step below) belongs to a session: gone when there is none */
+    if (strcmp(state, "connecting") && strcmp(state, "starting_decoder") && strcmp(state, "running"))
+        unlink(HMI_STEP_FILE);
+}
+
+/* The session's stage for the HMI page (2026-12-07): one line in /fs/ram3/nbt-aa-step, replaced at each stage; the
+ * session programs (nbt_carplay, oneplus_native) go on writing it, "ready" once the first picture arrived (the page then
+ * shows "Device connected"). Removed when native_service's state leaves the session (report). */
+static void step(const char* what)
+{
+    FILE* f = fopen(HMI_STEP_FILE ".tmp", "w");
+    printf("[native] step: %s\n", what);
+    if (!f)
+        return;
+    fprintf(f, "%s\n", what);
+    fclose(f);
+    chmod(HMI_STEP_FILE ".tmp", 0644);
+    rename(HMI_STEP_FILE ".tmp", HMI_STEP_FILE);
 }
 
 static void keep_reported(unsigned session)
@@ -370,7 +501,10 @@ static void reset_phone(int bus, int device, int type, int n)
         setenv("NBT_PHONE_ID", id, 1);
         unsetenv("NBT_RESET_AOA");
     }
-    printf("native_service: failed attempt, USB reset %d of 3 (bus %d device %d)\n", n, bus, device);
+    if (n)
+        printf("native_service: failed attempt, USB reset %d of 3 (bus %d device %d)\n", n, bus, device);
+    else   /* a new connection for a setting (reconnect) */
+        printf("native_service: USB reset for a new connection (bus %d device %d)\n", bus, device);
     c = spawn(args, 0, "reset.log");
     limit = ms() + 10000;
     while (alive(&c) && ms() < limit)
@@ -622,6 +756,46 @@ static void drive_side(void)
     }
 }
 
+/* ---- "Android Auto DPI" (Advanced, user 2026-12-08) ------------------------------------------------------------------ */
+
+/* The size of the phone's interface: the density in the service discovery (NBT_VID_DPI for the core, its fields 5 and
+ * 9: patches/nbt-aad-sdr_builder-pixel-aspect.patch). Decided before every Android Auto session: the package file
+ * interface-dpi (the plugin's gauge, 100 .. 200), else the DPI boot.sh started native_service with (150, 140 in the
+ * classic picture mode, or mode.dpi / vid.dpi). The phone takes it only when it connects, so a change during an Android
+ * Auto session comes with RECONNECT_FILE (the plugin): the session ends and the phone connects again (see main). CarPlay
+ * takes no DPI (user 2026-12-08: Android Auto only). */
+#define DPI_PKG "/var/opt/hmi/data/rw/NbtAndroidAutoRT/interface-dpi"
+#define RECONNECT_FILE "/fs/ram3/nbt-aa-reconnect"
+static char g_dpi_env[16];   /* NBT_VID_DPI as native_service was started with it (read once: we set it after) */
+
+static void interface_dpi(void)
+{
+    static char last[16];
+    char b[32];
+    int dpi = 0;
+    FILE* f = fopen(DPI_PKG, "r");
+    if (f) {
+        if (fgets(b, sizeof(b), f))
+            dpi = atoi(b);
+        fclose(f);
+    }
+    if (dpi >= 60 && dpi <= 400)
+        snprintf(b, sizeof(b), "%d", dpi);
+    else {
+        dpi = 0;
+        snprintf(b, sizeof(b), "%s", g_dpi_env);
+    }
+    if (b[0])
+        setenv("NBT_VID_DPI", b, 1);
+    else
+        unsetenv("NBT_VID_DPI");
+    if (strcmp(b, last)) {
+        printf("[native] Android Auto DPI: %s (%s)\n", b[0] ? b : "the core's default",
+               dpi ? "package file interface-dpi" : "as native_service was started");
+        snprintf(last, sizeof(last), "%s", b);
+    }
+}
+
 /* ---- main ------------------------------------------------------------------------------------------------------------ */
 
 int main(int argc, char** argv)
@@ -638,16 +812,31 @@ int main(int argc, char** argv)
     int carplay_failures = 0;
     int kept = 0; /* nbt_decoder left running for the next service run */
     int sess_bus = -1, sess_device = -1; /* the accessory-mode device of the last Android Auto session */
+    int reconnect = 0; /* the session ended for a new DPI (RECONNECT_FILE): the phone again, not a failed attempt */
     (void)argv;
     int guard = -1, lock = -1, bus, device, type, attempts = 0, resets = 0;
     long long absent_since = 0;
     int live = 0, wal = 0, gate = 0, hw = 0, res720 = 0, center = 0, ana = 0, right = 0, dmode = 0; /* mode switches */
+    int dmode_sharp = 1, dmode_want60 = 1; /* decoder mode display shape and frame rate */
     unsigned session = 0;
     char bus_text[16], device_text[16], shadow[200], walargs[160], *wargv[16], ndecargs[160], *ndargv[24];
 
     if (argc != 1 || geteuid() != 0 || chdir(RUNTIME_DIR))
         return 2;
     setvbuf(stdout, 0, _IOLBF, 0);   /* native.log (boot.sh): each line as it happens */
+    g_log_dir = getenv("NBT_AA_LOG_DIR");
+    if (g_log_dir && !g_log_dir[0])
+        g_log_dir = 0;
+    {
+        const char* version = getenv("NBT_AA_VERSION");
+        const char* slot = getenv("NBT_AA_SLOT");
+        time_t now = time(0);
+        char date[32] = "";
+        strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", gmtime(&now));
+        printf("=== native.log %s UTC, version %s (%s)\n[native] session logs: %s%s\n", date,
+               version ? version : "unknown", slot ? slot : "no slot", g_log_dir ? g_log_dir : "in RAM",
+               g_log_dir ? " (persistent logging)" : "");
+    }
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
     signal(SIGPIPE, SIG_IGN);
@@ -704,15 +893,19 @@ int main(int argc, char** argv)
     setenv("NBT_HU_MODEL", "HU_NBT", 1);
     g_side_env = side_word(getenv("NBT_DRIVE_SIDE"));
     drive_side();
+    snprintf(g_dpi_env, sizeof(g_dpi_env), "%s", getenv("NBT_VID_DPI") ? getenv("NBT_VID_DPI") : "");
     /* Android Auto sound in the car (2026-11-18, aa_media_out.hpp): the media channel (9) is offered to the phone, its
-     * sound goes into io-amp input input_stereo_1, which plays as main source f6 (car-tested: built without a medium,
-     * kept by iDrive, no iDrive player on the steering wheel). nbt_knob treats f6 as the Android Auto audio source (play /
-     * NAV in Android Auto switch to it, leaving it pauses the phone) and leaves iDrive's AUX alone. The file media-jack in
+     * sound goes into io-amp input input_multich_0, which plays as main source f3, iDrive's Online Entertainment 1
+     * (since 2026-12-06, user, OrpheeGT's finding: 8 channels at 44.1 kHz; f6 with input_stereo_1 until then, which cars
+     * with rear-seat screens refuse, GitHub issue #73; the car accepted f3 on 2026-11-18). The same for CarPlay
+     * (nbt_carplay). nbt_knob treats f3 as the Android Auto audio source (play / NAV in Android Auto switch to it,
+     * leaving it pauses the phone) and leaves iDrive's AUX alone; choosing it in iDrive (cars with Online Entertainment
+     * coded have its row in Multimedia) brings the picture up (NBT_AUX_OPENS_AA). The file media-jack in
      * the runtime directory brings back the cable setup: no media channel (the phone plays on its own jack), the
      * Android Auto source is AUX (bb) and choosing AUX opens Android Auto, as before. */
     if (access("media-jack", F_OK) != 0) {
         setenv("NBT_SDR_DROP", "2,4", 1); /* services not offered to the phone (see NBT-AAD sdr_builder) */
-        setenv("NBT_AA_MEDIA_OUT", "input_stereo_1", 0);
+        setenv("NBT_AA_MEDIA_OUT", "input_multich_0", 0);
         /* keep channel 8 a GUIDANCE sink (car 2026-11-18: the NBT-AAD SDR builder retypes it to SYSTEM_AUDIO in its
          * Bluetooth audio mode, "nav prompts over Bluetooth"; without Bluetooth audio the phone then spoke the
          * navigation prompts on its own speaker) */
@@ -721,8 +914,8 @@ int main(int argc, char** argv)
          * = only on Android Auto's own source */
         if (access("prompts-off", F_OK) != 0) setenv("NBT_AA_PROMPT_OUT", "input_stereo_3", 0);
         else { unsetenv("NBT_AA_PROMPT_OUT"); setenv("NBT_PROMPT_CONN", "0", 1); }
-        setenv("NBT_AUX_SOURCE", "f6", 0);
-        setenv("NBT_AUX_OPENS_AA", "0", 0);
+        setenv("NBT_AUX_SOURCE", "f3", 0);
+        setenv("NBT_AUX_OPENS_AA", "1", 0);
     } else {
         setenv("NBT_SDR_DROP", "2,4,9", 1);
         unsetenv("NBT_AA_MEDIA_OUT");
@@ -832,6 +1025,8 @@ int main(int argc, char** argv)
          * 480 rows (inset 0,240,0,0, as NBT-AAD's own default for this panel) and nbt_decoder shows those rows 1:1:
          * sharp, instead of 800x480 stretched 1.6x horizontally. 2.4x the pixels to decode on the CPU. */
         const int sharp = !gsplit && access("decoder.720", F_OK) == 0;
+        dmode_sharp = sharp;
+        dmode_want60 = want60;
         center = right = res720 = 0;
         ana = !gsplit && !sharp;
         setenv("NBT_VID_RES", sharp ? "2" : "1", 1);
@@ -985,23 +1180,37 @@ int main(int argc, char** argv)
          * and writes the picture into annexb.fifo for nbt_decoder, as oneplus_native does; it ends when the iPhone is
          * unplugged or the session fails. Three short runs in a row: the iPhone is left alone until it is unplugged. */
         if (type == PHONE_CARPLAY || type == PHONE_BRIDGE) {
-            char* args[] = {"./nbt_carplay", 0, 0};
+            char* args[8];
+            int na = 0;
             char cpname[40];
             long long began;
             ++session;
             report("starting_decoder", session);
+            step(type == PHONE_BRIDGE ? "Wireless: starting the picture decoder"
+                                      : "iPhone found: starting the picture decoder");
             if (!decoder_ready(&ndec, ndargv, session)) {
                 report("connecting", session);
                 sleep(2);
                 continue;
             }
             snprintf(cpname, sizeof(cpname), "carplay-%u.log", session);
+            args[na++] = "./nbt_carplay";
             if (type == PHONE_BRIDGE)   /* waits for iPhones over the board, one session per run */
-                args[1] = "--wireless";
+                args[na++] = "--wireless";
+            if (!dmode_sharp) {   /* split800 / decoder.800: match Android Auto's 800x480 stream */
+                args[na++] = "--size";
+                args[na++] = "800x480";
+            }
+            if (!dmode_want60) {
+                args[na++] = "--fps";
+                args[na++] = "30";
+            }
+            args[na] = 0;
             unlink("/fs/ram3/nbt-aa-media");
             unlink("/fs/ram3/nbt-aa-nowplaying");   /* an Android Auto session's title (nbt_knob's track list) */
             drive_side();
             setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
+            step(type == PHONE_BRIDGE ? "Wireless: starting CarPlay" : "CarPlay: starting");   /* nbt_carplay goes on */
             carplay = spawn(args, 0, cpname);
             setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
             report("running", session);
@@ -1054,6 +1263,7 @@ int main(int argc, char** argv)
             char* args[] = {"./oneplus_native", "--switch-aa", bus_text, device_text, 0};
             char id[16];
             report("connecting", session);
+            step("Android phone found: switching to Android Auto");
             snprintf(id, sizeof(id), "%04x:%04x", found_v, found_p);
             setenv("NBT_PHONE_ID", id, 1);
             snprintf(bus_text, sizeof(bus_text), "%d", bus);
@@ -1085,6 +1295,7 @@ int main(int argc, char** argv)
         sess_bus = bus;
         sess_device = device;
         report("starting_decoder", session);
+        step("Android Auto: starting the picture decoder");
         drain(guard);
         /* no leftover client of the shared io-nme from an earlier, abruptly ended session (only our own NmeCmdLine copy
          * exists: the stock player works through mme/io-media-cinemo, never NmeCmdLine) */
@@ -1158,16 +1369,26 @@ int main(int argc, char** argv)
                 snprintf(capname, sizeof(capname), "capture-%u.log", session);
                 unlink("/fs/ram3/nbt-aa-media"); /* the phone's media state, written anew by this session */
                 unlink("/fs/ram3/nbt-aa-nowplaying"); /* its title, likewise (patches/nbt-aad-aa_session-media-title) */
+                unlink(RECONNECT_FILE);   /* first: a change after this goes with a new request */
+                interface_dpi();
                 drive_side();
+                step("Android Auto: connecting");   /* oneplus_native goes on (aa_video_capture.cpp, the core) */
                 capture = spawn(args, 0, capname);
             }
             report("running", session);
             {
                 long long began = ms();
+                reconnect = 0;
                 while (!stopping && alive(&capture) && (dmode ? alive(&ndec) : alive(&http)) &&
                        (live || dmode || (alive(&decoder) && (hw || alive(&frames))))) {
                     usleep(200000);
                     keep_reported(session);
+                    if (access(RECONNECT_FILE, F_OK) == 0) {
+                        unlink(RECONNECT_FILE);
+                        reconnect = 1;
+                        printf("[native] a new DPI for session %u: it ends, the phone connects again\n", session);
+                        break;
+                    }
                 }
                 /* a session that ran for a minute was a good one: its end is not a failed attempt (review 2026-11-09:
                  * the counter was only reset by unplugging, so the third normal session end of a drive showed
@@ -1208,6 +1429,18 @@ int main(int argc, char** argv)
                 drain(fd);
                 close(fd);
             }
+        }
+        /* A new DPI (reconnect): not a failed attempt. The phone, still in accessory mode at the same address, gets the
+         * USB reset (the software version of pulling the cable): it comes back in normal mode, step 2 switches it and the
+         * next session gives it the new DPI. A device that left by itself (a wireless adapter) comes back alone. */
+        if (reconnect) {
+            int b2 = -1, d2 = -1;
+            reconnect = 0;
+            attempts = resets = 0;
+            if (find_phone(&b2, &d2) == PHONE_ACCESSORY && b2 == sess_bus && d2 == sess_device)
+                reset_phone(sess_bus, sess_device, PHONE_ACCESSORY, 0);
+            else
+                printf("[native] reconnect: the device left the bus by itself, no USB reset\n");
         }
         /* The device left the bus by itself (gone, back in normal mode or at another address): not a stuck phone, so
          * no USB reset and no "Reconnect the phone" (car 2026-11-24: a wireless Android Auto adapter drops off and

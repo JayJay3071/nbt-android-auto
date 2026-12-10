@@ -25,6 +25,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "cp.h"
+#include "cp_annexb.h"
 #include "cp_crypto.h"
 
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
@@ -71,7 +72,12 @@ static int fifo_write(const unsigned char* b, unsigned n)
         }
     }
     while (n) {
+        /* diagnostic: this write blocks without a limit while nbt_decoder does not read; a long one is said once it
+         * is over */
+        const long long began = ms_now();
         const ssize_t w = write(g_fifo, b, n);
+        if (ms_now() - began >= 1000)
+            say("screen: the write into the decoder's FIFO took %lld ms (%u bytes)", ms_now() - began, n);
         if (w < 0) {
             if (errno == EINTR)
                 continue;
@@ -155,28 +161,6 @@ static void config(const unsigned char* b, unsigned n)
     g_params_n = out;
     say("screen: H.264 profile %u level %u, %u-byte NAL lengths, %u bytes of SPS/PPS", c[1], c[3], g_nal_len, out);
     fifo_write(g_params, g_params_n);
-}
-
-/* length-prefixed NAL units to Annex B (into out, up to 4 bytes per NAL unit longer for 1/2-byte lengths) */
-static unsigned annexb(const unsigned char* in, unsigned n, unsigned char* out, int* key)
-{
-    unsigned at = 0, o = 0;
-    *key = 0;
-    while (at + g_nal_len <= n) {
-        unsigned len = 0, i;
-        for (i = 0; i < g_nal_len; ++i)
-            len = len << 8 | in[at + i];
-        at += g_nal_len;
-        if (!len || at + len > n)
-            break;
-        if ((in[at] & 0x1f) == 5)
-            *key = 1;
-        memcpy(out + o, "\0\0\0\1", 4);
-        memcpy(out + o + 4, in + at, len);
-        o += 4 + len;
-        at += len;
-    }
-    return o;
 }
 
 static int read_all(int s, unsigned char* b, unsigned n)
@@ -282,7 +266,7 @@ static void* screen_thread(void* arg)
                 frame = plain;
                 fn = size - 16;
             }
-            on = annexb(frame, fn, out, &key);
+            on = annexb_convert(frame, fn, g_nal_len, out, cap * 2, &key);
             if (g_wait_key && !key)
                 continue;
             if (g_wait_key) {
@@ -299,6 +283,7 @@ static void* screen_thread(void* arg)
             if (!first) {
                 first = ms_now();
                 say("screen: first frame (%u bytes, %s)", on, key ? "key frame" : "not a key frame");
+                cp_step(STEP_READY, "ready");
             }
         }
         if (ms_now() - last >= 10000) {

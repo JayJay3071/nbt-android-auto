@@ -317,22 +317,36 @@ int srp_verify(struct srp* s, const unsigned char* A, unsigned An, const unsigne
     for (i = 0; i < 64; ++i)
         hn[i] ^= hg[i];
     sha512_of(hu, (const unsigned char*)s->user, (unsigned)strlen(s->user), 0, 0);
-    sha512_start(&c);
-    mbedtls_sha512_update(&c, hn, 64);
-    mbedtls_sha512_update(&c, hu, 64);
-    mbedtls_sha512_update(&c, s->salt, sizeof(s->salt));
-    mbedtls_sha512_update(&c, pa, SRP_BYTES);
-    mbedtls_sha512_update(&c, s->B, SRP_BYTES);
-    mbedtls_sha512_update(&c, K, 64);
-    sha512_end(&c, m);
-    if (mbedtls_ct_memcmp(m, M1, 64)) {   /* constant time: no timing hint about the right proof */
-        mbedtls_platform_zeroize(K, 64);
-        return -1;
+    /* Apple HAP / AirPlay SRP-6a: u uses 384-byte padded A and B above, while M1, M2 and the wire T_KEY strip
+     * leading zero bytes (car 2026-12-08: iOS sent a 383-byte A in M3 and hashing 384-byte pa failed with wrong proof). */
+    {
+        const unsigned char *ua = pa, *ub = s->B;
+        unsigned uan = SRP_BYTES, ubn = SRP_BYTES;
+        while (uan > 1 && !*ua) {
+            ++ua;
+            --uan;
+        }
+        while (ubn > 1 && !*ub) {
+            ++ub;
+            --ubn;
+        }
+        sha512_start(&c);
+        mbedtls_sha512_update(&c, hn, 64);
+        mbedtls_sha512_update(&c, hu, 64);
+        mbedtls_sha512_update(&c, s->salt, sizeof(s->salt));
+        mbedtls_sha512_update(&c, ua, uan);
+        mbedtls_sha512_update(&c, ub, ubn);
+        mbedtls_sha512_update(&c, K, 64);
+        sha512_end(&c, m);
+        if (mbedtls_ct_memcmp(m, M1, 64)) {   /* constant time: no timing hint about the right proof */
+            mbedtls_platform_zeroize(K, 64);
+            return -1;
+        }
+        sha512_start(&c);
+        mbedtls_sha512_update(&c, ua, uan);
+        mbedtls_sha512_update(&c, M1, 64);
+        mbedtls_sha512_update(&c, K, 64);
+        sha512_end(&c, M2);
     }
-    sha512_start(&c);
-    mbedtls_sha512_update(&c, pa, SRP_BYTES);
-    mbedtls_sha512_update(&c, M1, 64);
-    mbedtls_sha512_update(&c, K, 64);
-    sha512_end(&c, M2);
     return 0;
 }

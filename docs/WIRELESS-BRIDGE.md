@@ -65,15 +65,77 @@ That is the whole setup. `nbt-setup.sh` checks the tools it needs (`python3` wit
 sets Bluetooth up in `/etc/bluetooth/main.conf` (car audio class 0x200420, discoverable and pairable without time
 limit; the original is kept as `main.conf.nbt-orig`), runs bluetoothd with `--compat` and without A2DP / AVRCP,
 disables PipeWire / WirePlumber, starts the USB gadget, runs `nbt-net.sh` (bridge br0 = usb0 + the 5 GHz access point)
-and starts `nbt-bridge`, whose bluetoothctl agent accepts every pairing. Before it starts, `nbt-bt-up.sh` resets the
-AIC8800 Bluetooth again if Radxa's boot-time reset (`rsetup-aic8800-reset@ttyS1`) left no controller (it sometimes
-fails). Run it again after changing the files.
+and starts `nbt-bridge`, whose bluetoothctl agent accepts every pairing. Before it starts, `nbt-bt-up.sh` unblocks
+Bluetooth rfkill, kills any hung `hciattach`, and resets the AIC8800 Bluetooth if Radxa's boot-time reset
+(`rsetup-aic8800-reset@ttyS1`) left no controller (or if `systemd-rfkill` shut off `bt_default` after `aic8800_bsp`
+loaded); if the controller still does not come up after 3 attempts, it clears rfkill, syncs, and runs
+`systemctl --force --force reboot` so `aic8800_bsp` reloads fresh. Run `nbt-setup.sh` again after changing the files.
 
 The board's Bluetooth name is its host name (`radxa-zero3` on the stock image): BlueZ's host name plugin takes
 precedence over the `Name` that `nbt-setup.sh` writes into `main.conf`. Change it with `sudo hostnamectl hostname NAME`.
 
 The board is powered by the NBT through its OTG port (the USB-C port marked OTG); its other USB-C port stays free.
 Serial console (as used for all of this): pins 6 (GND), 8 (TX), 10 (RX), 1500000 baud, 8N1, no flow control.
+
+## Speeding up boot (headless mode)
+
+The stock Radxa KDE image boots `graphical.target` along with desktop, printing, and Samba services (~20.4 s Linux boot
+plus a 1 s U-Boot prompt), which delays CarPlay, writes logs continuously to the SD card, and draws extra current from
+the NBT's USB port. Because `nbt-setup.sh` leaves those stock services alone, run the steps below once on the board
+after setup to switch it to a fast headless boot (~12.4 s total on Radxa ZERO 3W: 5.3 s kernel + 7.0 s userspace, with
+`nbt-bridge.service` up in ~1.0 s). Everything needed for CarPlay (`NetworkManager`, `wpa_supplicant`, `avahi-daemon`,
+`bluetooth`, `rsetup*`, `nbt-gadget`, `nbt-bridge`), SSH, and the serial console stays enabled.
+
+1. Switch to `multi-user.target` and disable/mask unused desktop and server services:
+
+```sh
+sudo systemctl set-default multi-user.target
+sudo systemctl disable --now \
+    NetworkManager-wait-online.service \
+    samba-ad-dc.service \
+    cups.service \
+    accounts-daemon.service \
+    udisks2.service \
+    upower.service \
+    rtkit-daemon.service \
+    rockchip-chromium-x11-utils.service \
+    e2scrub_reap.service \
+    systemd-boot-update.service \
+    zramswap.service \
+    gdm.service \
+    haveged.service \
+    lm-sensors.service \
+    rkaiq_3A.service \
+    rknpu2.service \
+    systemd-pstore.service \
+    systemd-sysext.service \
+    systemd-timesyncd.service
+sudo systemctl mask \
+    plymouth-start.service \
+    plymouth-quit-wait.service \
+    plymouth-read-write.service \
+    systemd-boot-update.service
+```
+
+2. Keep `journald` in RAM (saves ~0.8 s of `systemd-journal-flush` at boot and avoids SD-card wear from `AICWFDBG`
+   kernel logs when the car cuts power) and remove the 1 s U-Boot menu timeout:
+
+```sh
+sudo sed -i 's/^#*Storage=.*/Storage=volatile/; s/^#*RuntimeMaxUse=.*/RuntimeMaxUse=16M/' /etc/systemd/journald.conf
+sudo sed -i 's/^#*U_BOOT_TIMEOUT=.*/U_BOOT_TIMEOUT="0"/; s/^#*U_BOOT_PROMPT=.*/U_BOOT_PROMPT="0"/' /etc/default/u-boot
+sudo u-boot-update
+sudo reboot
+```
+
+3. Verify boot time and critical path after reboot:
+
+```sh
+systemd-analyze
+systemd-analyze blame --no-pager | head -n 15
+systemd-analyze critical-chain nbt-bridge.service --no-pager
+```
+
+(To re-enable the desktop later: `sudo systemctl set-default graphical.target` and re-enable `gdm.service`.)
 
 ## Logs
 
@@ -116,6 +178,6 @@ restarts bluetoothd after 3 confirmations within 30 s without a pairing.
 
 ## Open points
 
-- The board's start-up time (Linux boot) before CarPlay can start.
+- The board's start-up time (Linux boot) before CarPlay can start (~20.4 s stock; ~12.4 s with the headless cleanup above).
 - The board's current draw from the NBT's port.
 - The AirPlay iAP2 tunnel (stream 130) is implemented but the iPhone kept Bluetooth for iAP2 so far.

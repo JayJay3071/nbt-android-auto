@@ -5,7 +5,7 @@
  * nbt_knob writes one line per event into input.fifo, as for Android Auto: "R 65536 <delta>" (turn) and
  * "K <Android key code> <1 down | 0 up>". Here they become HID reports over AirPlay's event connection:
  *   turn -> knob wheel (one report per step, then a rest report); NBT_KNOB_INVERT / --knob-invert turns it around
- *   tilt up / down / left / right (19-22) -> knob y -1 / +1, x -1 / +1 (a nudge: report, then rest)
+ *   tilt up / down / left / right (19-22) -> knob y -127 / +127, x -127 / +127 for TILT_MS, then rest (a nudge)
  *   push (23) -> knob select held while pressed; BACK (4) -> knob back; HOME (3) -> knob home
  *   media keys: PLAY_PAUSE 85, PLAY 126, PAUSE 127, NEXT 87, PREVIOUS 88 -> the media HID (1 play, 2 pause,
  *   3 play/pause, 4 next, 5 previous; then 0); wireless, a pause while music plays also drops the queued music and
@@ -29,6 +29,16 @@
 #include "cp.h"
 
 static int g_select, g_back, g_home;
+
+/* A tilt is the knob at the end of its travel for a moment. X and Y are absolute axes of -127..127
+ * (KNOB_DESCRIPTOR), and iOS takes the middle tenth of such an axis as rest (IOHIDFamily, IOHIDEventDriver.cpp:
+ * kDefaultPreferredAxisRemovalPercentage, -12..12 here), so a value of 1 never leaves the middle.
+ * TILT_MS: the end of the axis for 80 ms, then rest, is the pattern reported as working in a car (the public
+ * st1ng/nbtevo-carplay-advanced, src/pinch.c, an NBT Evo with the same X / Y descriptor: +-1 "moved nothing" there);
+ * why 80 ms and not less is not said there. Car, 2026-12-08 (F11, iPhone 15, iOS 27.2): the focus moves in all four
+ * directions. The wait is in the thread that reads input.fifo, so a key right after a tilt is sent up to 80 ms
+ * later; tilts come from a hand, a few a second. */
+enum { TILT = 127, TILT_MS = 80 };
 
 static void knob(int x, int y, int wheel)
 {
@@ -87,7 +97,8 @@ static void line(const char* l)
     case 21:
     case 22:
         if (value) {
-            knob(code == 21 ? -1 : code == 22 ? 1 : 0, code == 19 ? -1 : code == 20 ? 1 : 0, 0);
+            knob(code == 21 ? -TILT : code == 22 ? TILT : 0, code == 19 ? -TILT : code == 20 ? TILT : 0, 0);
+            usleep(TILT_MS * 1000);
             knob(0, 0, 0);
         }
         break;
@@ -142,6 +153,21 @@ static void line(const char* l)
     case 84:
         if (value)
             airplay_siri();
+        break;
+    case 65537:   /* MEDIA (nbt_knob, "Forward to CarPlay / Android Auto": MEDIA): CarPlay's Now Playing screen
+                     * (nowplaying:, the current music / audio app; carplay.media-url replaces it). */
+        if (value) {
+            char url[96] = "nowplaying:", b[96];
+            const int k = file_read("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.media-url", b, sizeof(b) - 1);
+            if (k > 0) {
+                b[k] = 0;
+                b[strcspn(b, "\r\n")] = 0;
+                if (b[0])
+                    snprintf(url, sizeof(url), "%s", b);
+            }
+            airplay_request_ui(url);
+            say("input: MEDIA: the iPhone asked for %s (carplay.media-url replaces it)", url);
+        }
         break;
     case 65538:   /* NAVIGATION (nbt_knob, "NAV to CarPlay / Android Auto"): the navigation app, requestUI maps: */
         if (value) {

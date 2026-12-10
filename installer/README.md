@@ -1,8 +1,9 @@
 # NBT Android Auto Installer
 
-Installiert CarPlay und Android Auto auf einem originalen BMW NBT (QNX). Danach gibt es unter **ConnectedDrive** den
-Eintrag **CarPlay / Android Auto**. Der Installer braucht nur SSH-Zugang zum NBT: IP-Adresse und root-Passwort.
-Das Passwort wird nirgends gespeichert. Das Fenster ist deutsch oder englisch, je nach Sprache des Computers.
+Installiert CarPlay und Android Auto auf einem originalen BMW NBT (QNX). Danach öffnet **langes Drücken von BACK** in
+jedem iDrive-Bild die Seite **CarPlay / Android Auto**; einen Menüeintrag gibt es nicht. Der Installer braucht nur
+SSH-Zugang zum NBT: IP-Adresse und root-Passwort. Das Passwort wird nirgends gespeichert. Das Fenster ist deutsch oder
+englisch, je nach Sprache des Computers.
 
 Seit 2026.12.08 enthält das Paket die Programme aus dem Fork von **Valentin Radu**
 ([valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto)), siehe [Credits](#credits-und-lizenzen).
@@ -31,18 +32,37 @@ Das Freischalten verändert die Konfiguration des Geräts. Wie alles hier geschi
    - macOS, Linux: die Python-Version, siehe [Ohne fertige App](#ohne-fertige-app-windows-macos-linux).
 3. IP-Adresse und Passwort eingeben, dann **Installieren / Aktualisieren** klicken.
    - **Wer 2026.11.28 oder älter auf dem NBT hat:** zuerst **Deinstallieren** klicken, das NBT neu starten und dann
-     installieren. Das Paket hat jetzt andere Dateien und einen anderen Menüplatz. Der Installer erkennt das alte
-     Paket und schreibt dann nichts, sondern sagt genau das. Die iPhone-Kopplung geht dabei verloren: Das iPhone fragt
-     beim nächsten Einstecken noch einmal, ob es dem Gerät vertrauen soll.
-   - Das Feld **Gateway** kann leer bleiben, siehe unten bei „System neu starten“.
-4. Das NBT neu starten: die Frage des Installers mit Ja beantworten oder im Installer **NBT neu starten** klicken.
-   Ohne Neustart erscheint der Menüeintrag nicht.
-5. Telefon per USB anstecken und **ConnectedDrive → CarPlay / Android Auto** wählen. Ein iPhone fragt beim ersten Mal
-   „Diesem Computer vertrauen?“. Die erste Verbindung eines iPhones dauert 2 bis 3 Minuten: eingesteckt und entsperrt
-   lassen.
+     installieren. Die iPhone-Kopplung geht dabei verloren: Das iPhone fragt beim nächsten Einstecken noch einmal, ob
+     es dem Gerät vertrauen soll.
+4. Das NBT neu starten: im Installer **Head Unit neu starten** klicken oder den Ein/Aus-Knopf etwa 30 s halten. Die
+   neue Version läuft erst nach dem Neustart.
+5. Telefon per USB anstecken. Bei der ersten Verbindung nach dem Start des Autos kommt die Seite von selbst, später
+   **BACK lange drücken** (MENU führt zurück zu iDrive). Ein iPhone fragt beim ersten Mal „Diesem Computer
+   vertrauen?“. Die erste Verbindung eines iPhones dauert 2 bis 3 Minuten: eingesteckt und entsperrt lassen.
 
 Fehlt der Eintrag nach dem Neustart, ist das NBT nicht dafür codiert (`REMOTE_HMI`, Option 6NR): siehe
-[README](../README.md#menu-entry-does-not-appear).
+[README](../README.md#the-page-does-not-open).
+
+## Slots und der USB-Stick
+
+Das NBT hält zwei vollständige Versionen, **Slot A** und **Slot B**. Eine Installation geht in den Slot, der gerade
+nicht läuft; die bisherige Version bleibt daneben liegen. Das Feld **Slot** (`--slot a` / `--slot b` in der
+Kommandozeile) legt den Slot fest, zum Beispiel um eine bewährte Version in A zu behalten und neue in B zu probieren.
+Der neue Slot läuft ab dem nächsten Start von iDrive. In iDrive zeigt **Settings > About** die Version in jedem Slot
+und welcher läuft, und wechselt mit **Reboot and use slot B** (oder A) zum anderen.
+
+Ein Slot, der nur halb geschrieben wurde oder dessen Plugin sich nicht laden lässt (oder iDrive schon beim Laden
+mitreißt), wird nicht wieder gestartet: Dann läuft der andere Slot, oder nichts, wenn auch der leer oder kaputt ist.
+About zeigt das an. Einen Slot neu wählen (About, oder noch einmal in ihn installieren) gibt ihm einen neuen Versuch.
+In Valentins Version gilt ein Slot schon als kaputt, wenn iDrive nach dem Start keine 2 Minuten lief; ein nur kurz
+gewecktes Auto hat so beide Slots gesperrt (#130). Das ist hier geändert.
+
+Kommt iDrive nicht richtig hoch, schaltet ein **USB-Stick** (FAT32) das Projekt ohne Laptop ab: eine Datei namens
+`disable_aacp.txt` in das oberste Verzeichnis legen (der Inhalt ist egal; der Windows-Explorer zeigt sie ohne Endung
+als `disable_aacp`), den Stick in den USB-Anschluss des Autos stecken und iDrive neu starten. Solange der Stick
+steckt, wird nichts vom Projekt geladen (keine Seite, kein Dienst). Der Stick wird nur gelesen, nie beschrieben.
+Stick abziehen und neu starten: alles ist wie vorher. Im Auto noch nicht ausprobiert: ob das NBT den Stick schon
+eingebunden hat (`/fs/usb0`), wenn iDrive das Plugin lädt.
 
 ## Was das Paket auf dem NBT kann
 
@@ -70,17 +90,12 @@ Fehlt der Eintrag nach dem Neustart, ist das NBT nicht dafür codiert (`REMOTE_H
   Straße, Kreisverkehr-Ausfahrten und Fahrspuren. Sobald die BMW-Navigation selbst führt, hat sie Vorrang.
 - **Bordcomputer-Kästchen** über dem Bild (langer Druck auf NAV schaltet es um oder aus), Nachtmodus mit dem Licht
   (Android Auto), und das Bild weicht der Einparkhilfe und kommt danach wieder.
-- **Dienst neu starten** (Seite, OPTION) startet nur den Dienst neu, nicht das NBT.
-- **System neu starten** (Seite, OPTION) startet nach einer Rückfrage das ganze NBT neu. Dafür braucht die Seite die
-  Adresse des Gateways im Auto. Im Installer gibt es dafür das Feld **Gateway** mit dem Knopf **Suchen**: Der Knopf
-  sucht das Gateway im Auto und trägt die gefundene Adresse ein. Bleibt das Feld leer, sucht der Installer beim
-  Installieren selbst oder behält die gespeicherte Adresse. Findet er nichts, steht das im Protokollfenster, und die
-  Seite meldet „Gateway not reachable“. Dann die IP-Adresse des Gateways (zeigen z. B. ISTA oder E-Sys an) von Hand
-  ins Feld schreiben und noch einmal installieren. Eine eingetragene Adresse ersetzt die im Auto gespeicherte.
-- **Schutz vor Neustart-Schleifen:** Startet das NBT dreimal in Folge innerhalb von drei Minuten nach dem Start des
-  Dienstes neu, läuft der nächste Start ohne den Dienst. Dann das Telefon abstecken; der Start danach versucht es
-  wieder. Passiert das zweimal ohne guten Start dazwischen, bleibt der Dienst aus, bis im Installer noch einmal
-  **Installieren / Aktualisieren** geklickt wird. Der Installer zeigt den Stand des Schutzes im Protokollfenster.
+- **Reboot** (Seite, OPTION) startet nach einer Rückfrage das ganze NBT neu. Der Befehl geht an den Diagnose-Server
+  des NBT selbst; die Adresse des Gateways braucht es dafür nicht mehr (das Feld **Gateway** im Installer gibt es
+  nicht mehr). Im Auto noch nicht getestet.
+- **Schutz vor Neustart-Schleifen:** Ein Start des NBT zählt, sobald ein Telefon da ist. Enden drei solche Starts in
+  Folge innerhalb von drei Minuten, läuft der nächste Start ohne den Dienst. Dann das Telefon abstecken; der Start
+  danach versucht es wieder. Dauerhaft abgeschaltet wird nichts.
   Mehr dazu im [README](../README.md#the-head-unit-restarts-again-and-again).
 
 Die Texte der Seite auf dem NBT sind englisch.
@@ -94,22 +109,28 @@ stammen aus Valentins Fork und wurden von diesem Projekt nicht getestet:
 - **Installieren / Aktualisieren:** schreibt das Paket. Bei einem Update bleiben die Einstellungen und die
   iPhone-Kopplung erhalten.
 - **Deinstallieren:** entfernt genau die beiden installierten Ordner. Danach das NBT neu starten.
-- **NBT neu starten:** schickt nach einer Rückfrage denselben Neustart wie „System neu starten“ auf der Seite, aber
-  direkt vom Computer an das Gateway des Autos. Das geht auch, wenn nichts (mehr) auf dem NBT installiert ist, und
-  braucht kein Passwort.
-- **Diagnose-Logs speichern:** lädt die Protokolle als ZIP herunter, z. B. für Fehlermeldungen. Darin stehen auch die
-  Software-Version und die Uhr des NBT (`versions.txt`).
+- **Head Unit neu starten:** startet nach einer Rückfrage das NBT neu, mit Passwort über das installierte `nbt_reset`,
+  ohne Passwort oder ohne installiertes Paket direkt vom Computer über das ENET-Kabel.
+- **Diagnose-Logs speichern:** lädt die Protokolle als ZIP herunter, z. B. für Fehlermeldungen. Darin steht auch,
+  welche Version in welchem Slot liegt.
+- **Credits / Lizenzen:** zeigt, von wem welcher Teil stammt, siehe unten.
 - **Credits / Lizenzen:** zeigt, von wem welcher Teil stammt.
 
 ## Was auf das NBT geschrieben wird
 
 | Ort | Inhalt |
 |---|---|
-| `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Der Dienst und seine Programme, Zertifikate, `boot.sh`, `restart.sh`, die Einstellungsdateien der Seite, die Adresse des Gateways (`gateway`), die iPhone-Kopplung (`carplay/`), `logs/`, `snapshots/`, der Text von Valentins Erlaubnis |
-| `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | iDrive-Plugin (Menüeintrag und Seite) |
+| `/var/opt/hmi/data/rw/NbtAndroidAutoRT/` | Die Einstellungsdateien der Seite, die iPhone-Kopplung (`carplay/`), `logs/`, `snapshots/`, die Datei `slot` und die beiden Slots `slot-a/` und `slot-b/`: jeder eine vollständige Version (das iDrive-Plugin mit seinen Seiten, `boot.sh`, die Programme, die Zertifikate, der Text von Valentins Erlaubnis) |
+| `/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/` | Der kleine Lader, den iDrive lädt und der das Plugin eines Slots lädt, und sein Manifest |
 
-Jede Datei wird erst als `.tmp` geschrieben, zurückgelesen und Byte für Byte verglichen und erst dann umbenannt. Weitere
-Systemdateien werden nicht verändert.
+Jede Datei wird erst als `.tmp` geschrieben, zurückgelesen und Byte für Byte verglichen und erst dann umbenannt. Der
+Slot, der gerade geschrieben wird, ist solange markiert und wird erst in die Datei `slot` eingetragen, wenn er
+vollständig ist: Eine abgebrochene Verbindung lässt nie eine halbe Version laufen. Lader und Manifest werden zusammen
+getauscht. Jeder Befehl wird geprüft, bevor er gesendet wird: nichts außerhalb der beiden Ordner, keine Platzhalter.
+Weitere Systemdateien werden nicht verändert. Nur im Arbeitsspeicher, nach dem nächsten Neustart weg: der Link
+`/fs/ram3/nbt-aa-slot` auf den laufenden Slot, der Link der CarPlay-Anrufbibliothek
+(`/opt/speech/lib/liba2i_client.so`, nur mit „Maintain Bluetooth“) und der Zustand des Dienstes in `/fs/ram3` und
+`/dev/shmem`. Nach **Deinstallieren** das NBT neu starten.
 
 Nur im Arbeitsspeicher, also bis zum nächsten Neustart: Ist „Maintain Bluetooth“ angehakt, hängt `boot.sh` bei jedem
 Start die Anruf-Bibliothek des Pakets als `/opt/speech/lib/liba2i_client.so` der Freisprecheinrichtung ein
@@ -125,12 +146,15 @@ python3 nbt_aa_installer.py --cli install    # Terminal
 ```
 
 Der Ordner `payload/` muss neben dem Skript liegen. Weitere Befehle ohne Fenster: `--cli uninstall`, `--cli logs`,
-`--cli restart` (NBT neu starten), `--cli credits`; `--gateway <ip>` setzt die Adresse des Gateways.
+`--cli reboot` (NBT neu starten), `--cli credits`; `--slot a` / `--slot b` legt den Slot fest, `--dry-run` zeigt nur,
+was geändert würde.
 
 ## Für Entwickler
 
-- `python installer/make_payload.py [version]` sammelt die Dateien des Builds in `installer/payload/`.
-  Die Datei `manifest.json` enthält SHA-256 je Datei. Der Ordner wird nicht eingecheckt.
+- `python installer/make_payload.py [version]` sammelt die Dateien des Builds in `installer/payload/`, mit
+  `manifest.json` (SHA-256 je Datei): `slot/` die Dateien eines Slots, `plugin/` Lader und Manifest, `rt/` was beide
+  Slots teilen. Der Ordner wird nicht eingecheckt. Ohne Angabe heißt die Version `<UTC-Datum>-<Commit>`, dazu `+CLEAN`
+  oder `+DIRTY`; der Installer schreibt sie in den Slot (`version`), Settings > About zeigt sie.
 - `installer/build_windows.ps1` baut die Windows-.exe. `installer/build_mac.sh` baut die App auf einem Mac.
 - Für Tests in einer QNX-VM gibt es versteckte Optionen: `--key <ssh-key>` und `--root <testverzeichnis>`. Damit wird
   unterhalb eines Testordners installiert statt im System.

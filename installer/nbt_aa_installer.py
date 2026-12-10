@@ -1,33 +1,38 @@
 #!/usr/bin/env python3
 """NBT Android Auto installer.
 
-Writes the CarPlay / Android Auto package (service + iDrive entry "CarPlay / Android Auto" under ConnectedDrive) to a
-BMW NBT head unit over SSH. The user only enters the head unit's IP address and the root password (and, if the search does
-not find it, the address of the car's gateway); nothing is stored on the computer.
+Writes the Android Auto package (service + iDrive's "CarPlay / Android Auto" page, opened by holding BACK) to a BMW NBT head unit over
+SSH. The user only enters the head unit's IP address and the root password; nothing is stored on the computer.
 
 What it changes on the head unit (and nothing else):
-  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, gateway
-                                                (the car's gateway address for "Restart system", if found), the
-                                                settings files of the iDrive page, logs/, snapshots/,
-                                                carplay/ (iPhone pairing)
-  /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
-Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
-running HMI never sees a half-written file. Uninstall removes exactly these two directories.
+  /var/opt/hmi/data/rw/NbtAndroidAutoRT/        settings, vid.dpi, logs/, snapshots/, the slot file, and the
+                                                two slots slot-a/ and slot-b/: each a complete version (the real
+                                                plugin, its XML and texts, boot.sh, the programs, the certificates)
+  /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  the loader libNbtAndroidAuto.so and the manifest: iDrive loads the
+                                                loader, which loads the plugin of a slot (src/idrive/aa_loader.c)
+Slots (user 2026-12-06): an install goes into one slot, by default the one not running, so the running version stays
+as the fallback; --slot a|b (or the window's Slot field) chooses. The slot's "unproven" mark is set first, then the
+files are written, then the mark is removed and the slot file names the slot: the loader never starts a half-written
+slot, and a slot whose start did not run 2 minutes (a crash) is not started again. Every file is written as
+<name>.tmp, read back and compared byte by byte, and only then renamed into place. The loader and the manifest change
+together: written into NbtAndroidAutoRT/plugin.new and swapped in with two renames. Uninstall removes exactly these
+two directories. In memory only (gone at the next reboot): the loader's link /fs/ram3/nbt-aa-slot, boot.sh's link of
+the CarPlay call library for natp (/opt/speech/lib/liba2i_client.so), /fs/ram3, /dev/shmem.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--gateway 169.254.x.x]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|reboot [--host 169.254.199.99] [--slot a|b] [--dry-run]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
 """
 import argparse
 import getpass
 import hashlib
 import io
-import ipaddress
 import json
 import locale
 import os
+import posixpath
 import queue
-import re
+import shlex
 import socket
 import struct
 import sys
@@ -45,12 +50,115 @@ APP_NAME = 'NBT Android Auto Installer'
 DEFAULT_HOST = '169.254.199.99'
 RT_DIR = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
-PAYLOAD_OVERRIDE = None     # development: --payload <dir>
+SLOT_FILE = RT_DIR + '/slot'                    # "a" / "b": the slot the loader starts
+SLOT_INFO = '/fs/ram3/nbt-aa-slot-info'         # the loader, this boot: running=a|b|none|disabled
+SLOT_LINK = '/fs/ram3/nbt-aa-slot'              # the loader's link to the running slot
+SLOT_MARK = 'unproven'
+
+# --------------------------------------------------------------------------------------------------------------------
+# The safety net (user 2026-12-07, after the slot cleanup ran rm -rf on <slot>/. and <slot>/..): every command is
+# checked before it is sent. A command that changes files may name only paths inside our two folders (and the
+# loader's two RAM files); no '.' or '..' in a path, no wildcards, no variables, a relative path only after a cd into
+# our folders; slay only for our own programs. Anything else is refused and nothing of that command reaches the head
+# unit. The dry run (--dry-run) sends only the commands that read (READS) and prints the others.
+CHANGES = {'rm', 'rmdir', 'mv', 'cp', 'touch', 'mkdir', 'chmod', 'ln'}
+READS = {'uname', 'test', 'ls', 'cksum', 'cat', 'pidin', 'grep', 'sed', 'true'}
+OUR_PROGRAMS = {'native_service', 'nbt_cluster'}
+SEPARATORS = {'&&', '||', ';', '(', ')', '|', '&'}
+
+
+def simple_commands(command):
+    """[(words, redirect targets)] of a shell command line, split at && || ; ( ) | &."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    result, words, targets, redirect = [], [], [], False
+    for token in list(lex) + [';']:
+        if token in SEPARATORS:
+            if words or targets:
+                result.append((words, targets))
+            words, targets = [], []
+        elif token in ('>', '>>'):
+            redirect = True
+        elif redirect:
+            targets.append(token)
+            redirect = False
+        else:
+            words.append(token)
+    return result
+
+
+def refused(command, root=''):
+    """Why command must not be sent, or None."""
+    allowed = [RT_DIR, PLUGIN_DIR, SLOT_LINK, SLOT_INFO] + ([root + RT_DIR, root + PLUGIN_DIR] if root else [])
+    try:
+        commands = simple_commands(command)
+    except ValueError as exc:
+        return 'cannot read the command (%s)' % exc
+    cwd = None
+
+    def outside(path):
+        if any(c in path for c in '*?[$`~'):
+            return 'a wildcard or variable in %s' % path
+        if not path.startswith('/'):
+            if cwd is None:
+                return 'a relative path without a cd into our folders: %s' % path
+            path = cwd + '/' + path
+        if any(part in ('.', '..') for part in path.split('/')):
+            return "'.' or '..' in %s" % path
+        path = posixpath.normpath(path)
+        if not any(path == a or path.startswith(a + '/') for a in allowed):
+            return 'outside our folders: %s' % path
+        return None
+
+    for words, targets in commands:
+        while words and '=' in words[0] and not words[0].startswith('/'):
+            words = words[1:]                      # VAR=value before the program
+        for target in targets:
+            if target == '/dev/null':
+                continue
+            problem = outside(target)
+            if problem:
+                return 'writes ' + problem
+        if not words:
+            continue
+        verb, args = posixpath.basename(words[0]), [w for w in words[1:] if not w.startswith('-')]
+        if verb == 'cd':
+            problem = outside(args[0]) if args else 'cd without a folder'
+            if problem:
+                return problem
+            cwd = posixpath.normpath(args[0] if args[0].startswith('/') else (cwd or '') + '/' + args[0])
+        elif verb in CHANGES:
+            if verb == 'chmod':
+                args = args[1:]                    # the mode
+            if not args:
+                return '%s without a path' % verb
+            for arg in args:
+                if arg == '2':                     # the 2 of 2>/dev/null
+                    continue
+                problem = outside(arg)
+                if problem:
+                    return '%s: %s' % (verb, problem)
+        elif verb == 'slay':
+            if not args or args[-1] not in OUR_PROGRAMS:
+                return 'slay of a program that is not ours: %s' % ' '.join(words)
+    return None
+
+
+def reads_only(command):
+    """True when every part of command only reads (the dry run sends these)."""
+    try:
+        commands = simple_commands(command)
+    except ValueError:
+        return False
+    for words, targets in commands:
+        if any(t not in ('/dev/null',) for t in targets):
+            return False
+        if words and posixpath.basename(words[0]) not in READS:
+            return False
+    return True
 
 
 def payload_dir():
-    if PAYLOAD_OVERRIDE:
-        return Path(PAYLOAD_OVERRIDE)
     base = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
     return base / 'payload'
 
@@ -82,100 +190,45 @@ T = {
     'install': ('Installieren / Aktualisieren', 'Install / Update'),
     'uninstall': ('Deinstallieren', 'Uninstall'),
     'logs': ('Diagnose-Logs speichern', 'Save diagnostic logs'),
+    'reboot': ('Head Unit neu starten', 'Reboot head unit'),
     'credits': ('Credits / Lizenzen', 'Credits / licenses'),
-    'restart': ('NBT neu starten', 'Restart NBT'),
-    'confirm_restart': ('Das NBT jetzt neu starten? Der Bildschirm wird kurz schwarz, Radio und Navigation sind etwa '
-                        'eine Minute weg.',
-                        'Restart the NBT now? The screen goes black for a moment, radio and navigation are gone for '
-                        'about a minute.'),
-    'ask_restart': ('Installiert. Der Menuepunkt erscheint erst nach einem Neustart des NBT. Jetzt neu starten?',
-                    'Installed. The menu entry only appears after a restart of the NBT. Restart now?'),
-    'ask_restart_removed': ('Entfernt. Der Menuepunkt verschwindet erst nach einem Neustart des NBT. Jetzt neu starten?',
-                            'Removed. The menu entry only disappears after a restart of the NBT. Restart now?'),
-    'restart_sending': ('Sende den Neustart direkt an das Gateway %s ...',
-                        'Sending the restart straight to the gateway %s ...'),
-    'restart_no_gateway': ('Das Gateway %s ist nicht erreichbar (%s). Stimmt die Adresse, ist die Zuendung an?',
-                           'The gateway %s cannot be reached (%s). Is the address right, is the ignition on?'),
-    'restart_refused': ('Das NBT hat den Neustart abgelehnt (Antwort 7F 11 %02X).',
-                        'The NBT refused the restart (answer 7F 11 %02X).'),
-    'restart_no_answer': ('Das Gateway %s hat den Neustart nicht bestaetigt.',
-                          'The gateway %s did not confirm the restart.'),
-    'done_restart': ('Das NBT startet neu.', 'The NBT is restarting.'),
-    'guard_was': ('HINWEIS: Der Neustart-Schutz hatte den automatischen Start abgeschaltet (%s). Das NBT war mehrmals '
-                  'kurz nach dem Start des Dienstes neu gestartet. Der Schutz ist jetzt zurueckgesetzt. Tritt es wieder '
-                  'auf: Telefon abstecken und die Diagnose-Logs melden.',
-                  'NOTE: the restart guard had switched the automatic start off (%s). The head unit had restarted '
-                  'several times shortly after the service started. The guard is reset now. If it happens again: '
-                  'unplug the phone and report the diagnostic logs.'),
-    'version_unknown': ('unbekannt (steht nicht mehr im Systemlog; nach einem NBT-Neustart steht sie wieder drin)',
-                        'unknown (no longer in the system log; it is there again after a restart of the NBT)'),
-    'clock_wrong': ('WARNUNG: Die Uhr des NBT steht auf %s. Mit falschem Datum bricht Android Auto die Verbindung zum '
-                    'Telefon ab. Bitte Datum und Uhrzeit im iDrive einstellen.',
-                    'WARNING: the clock of the NBT is at %s. With a wrong date Android Auto drops the connection to '
-                    'the phone. Please set the date and time in iDrive.'),
     'intro': ('Laptop per Ethernet (ENET) mit dem Auto verbinden, Zuendung an, IP und root-Passwort eingeben.',
               'Connect the laptop to the car via Ethernet (ENET), ignition on, enter IP and root password.'),
     'confirm_uninstall': ('Android Auto wirklich vom NBT entfernen?', 'Really remove Android Auto from the NBT?'),
-    'old_package': ('Auf dem NBT liegt ein Paket von 2026.11.28 oder aelter (%s). Dieses Paket hat andere Dateien und '
-                    'einen anderen Menueplatz: bitte zuerst "Deinstallieren", das NBT neu starten und dann noch einmal '
-                    '"Installieren / Aktualisieren". Es wurde nichts geschrieben.',
-                    'The head unit has a package of 2026.11.28 or older (%s). This package has other files and another '
-                    'menu place: please click "Uninstall" first, restart the NBT and then click "Install / Update" '
-                    'again. Nothing was written.'),
-    'done_install': ('Fertig. Jetzt das NBT neu starten (Knopf "NBT neu starten"). Danach im iDrive: %s.',
-                     'Done. Now restart the NBT ("Restart NBT" button). Then in iDrive: %s.'),
-    'done_uninstall': ('Entfernt. Nach dem naechsten Neustart des NBT ist der Menuepunkt weg.',
-                       'Removed. The menu entry is gone after the next restart of the NBT.'),
+    'confirm_reboot': ('Head Unit wirklich neu starten?', 'Really reboot the head unit?'),
+    'done_install': ('Fertig. Jetzt das iDrive neu starten (Knopf "Head Unit neu starten" oder Ein/Aus-Knopf ca. 30 s '
+                     'halten). Danach: BACK gedrueckt halten oeffnet CarPlay / Android Auto.',
+                     'Done. Now restart iDrive (the "Reboot head unit" button, or hold the power button for about '
+                     '30 s). Then: hold BACK to open CarPlay / Android Auto.'),
+    'done_uninstall': ('Entfernt. Nach dem naechsten iDrive-Neustart ist alles weg.',
+                       'Removed. Everything is gone after the next iDrive restart.'),
     'busy': ('Bitte warten ...', 'Please wait ...'),
-    'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "NBT neu starten"): %s',
-                      'Found and stored the gateway of the car (for "Restart NBT"): %s'),
-    'gateway_missing': ('Gateway des Autos nicht gefunden: "NBT neu starten" auf der Seite geht erst, wenn seine '
-                        'IP-Adresse eingetragen ist. Dazu die Adresse oben ins Feld "Gateway" schreiben (zeigen z. B. '
-                        'ISTA oder der SSH-Patcher an) und noch einmal installieren.',
-                        'The gateway of the car was not found: "Restart NBT" on the page only works once its IP '
-                        'address is set. Enter it in the "Gateway" field above (shown e.g. by ISTA or the SSH '
-                        'patcher) and install again.'),
-    'gateway': ('Gateway (fuer "NBT neu starten")', 'Gateway (for "Restart NBT")'),
-    'gateway_search': ('Suchen', 'Search'),
-    'gateway_searching': ('Suche das Gateway des Autos ...', 'Searching for the gateway of the car ...'),
-    'gateway_search_found': ('Gateway gefunden: %s', 'Gateway found: %s'),
-    'gateway_search_none': ('Kein Gateway gefunden. Ist das Kabel am Auto und die Zuendung an? Die Adresse kann auch '
-                            'von Hand eingetragen werden.',
-                            'No gateway found. Is the cable in the car and the ignition on? The address can also be '
-                            'entered by hand.'),
-    'gateway_bad': ('Die Gateway-Adresse ist keine IPv4-Adresse: %s', 'The gateway address is not an IPv4 address: %s'),
-    'gateway_stored': ('Gateway gespeichert (fuer "NBT neu starten"): %s', 'Stored the gateway (for "Restart NBT"): %s'),
+    'rebooting': ('Starte die Head Unit neu (nbt_reset) ...', 'Rebooting the head unit (nbt_reset) ...'),
+    'reboot_no_bin': ('nbt_reset ist auf der Head Unit noch nicht installiert, versuche direkten Reset ueber ENET ...',
+                      'nbt_reset is not installed on the head unit yet, trying direct reset over ENET ...'),
+    'gateway_searching': ('Suche das Gateway des Autos (HSFZ) ...', 'Searching for the car\'s gateway (HSFZ) ...'),
+    'gateway_found': ('Gateway gefunden: %s', 'Gateway found: %s'),
+    'gateway_none': ('Kein Gateway gefunden: ENET-Kabel und Zuendung pruefen, oder Passwort fuer SSH eingeben.',
+                     'No gateway found: check the ENET cable and ignition, or enter the SSH password.'),
+    'reboot_via_gateway': ('Sende den Reset ueber das Gateway %s (direkt vom Laptop) ...',
+                           'Sending the reset through the gateway %s (directly from the laptop) ...'),
+    'rebooted': ('Die Head Unit startet neu.', 'The head unit is rebooting.'),
     'no_paramiko': ('Das Python-Paket "paramiko" fehlt: pip install paramiko',
                     'The Python package "paramiko" is missing: pip install paramiko'),
     'error': ('Fehler', 'Error'),
+    'slot': ('Slot', 'Slot'),
+    'slot_auto': ('der nicht laufende (Standard)', 'the one not running (default)'),
+    'slot_target': ('Installiere in Slot %s (laeuft gerade: %s)', 'Installing into slot %s (running now: %s)'),
+    'slot_none': ('keiner', 'none'),
+    'slot_done': ('Slot %s ist komplett und wird ab dem naechsten Start verwendet.',
+                  'Slot %s is complete and is used from the next start on.'),
+    'old_payload': ('Das Paket ist von vor den Slots (2026-12-06): mit make_payload.py neu bauen.',
+                    'The package is from before the slots (2026-12-06): rebuild it with make_payload.py.'),
 }
 
 
 def tr(key):
     return T[key][0 if GERMAN else 1]
-
-
-# Who wrote what. Valentin Radu's permission for binary releases wants his notice, the full text of the permission and
-# the link to the source wherever the software shows such information: at the start and under "Credits".
-SOURCE_URL = 'https://github.com/JayJay3071/nbt-android-auto'
-CREDITS = ('Since 2026.12.08 this package is built on Valentin Radu\'s fork, https://github.com/valinet/nbt-android-auto: '
-           'the picture (nbt_decoder), CarPlay (nbt_carplay), the sound through the car, calls, the instrument '
-           'cluster\'s lists, the iDrive pages and the head unit reset (nbt_reset) are his work. '
-           'Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n'
-           'Android Auto core and controller code: NBT-AAD, Copyright (c) 2026 nanaisu, '
-           'https://github.com/Sq00ky/Supra-iDrive6-Android-Auto\n'
-           'Source of everything, licenses: ' + SOURCE_URL)
-
-
-def credits_text():
-    """CREDITS plus the full text of Valentin Radu's permission from the payload."""
-    path = payload_dir() / 'rt' / 'PERMISSION-valinet-binary-releases.txt'
-    try:
-        permission = path.read_text(encoding='utf-8')
-    except OSError:
-        permission = '(PERMISSION-valinet-binary-releases.txt is missing in the payload; see %s)' % SOURCE_URL
-    return ('%s\n\nRequired Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n\n%s\n'
-            'Source: %s (his programs in source form under GPL-3.0-only)' % (CREDITS, permission, SOURCE_URL))
 
 
 class InstallError(Exception):
@@ -185,8 +238,10 @@ class InstallError(Exception):
 # --------------------------------------------------------------------------------------------------------------------
 # SSH access (exec channels only: the NBT's sshd has no reliable SFTP)
 class Nbt:
-    def __init__(self, host, port, user, password=None, key_file=None, log=print):
+    def __init__(self, host, port, user, password=None, key_file=None, log=print, dry_run=False):
         self.log = log
+        self.root = ''          # install / uninstall / save_logs set it (a test directory below which they work)
+        self.dry_run = dry_run
         self.client = paramiko.SSHClient()
         # Lay users cannot verify host keys; the link is a direct cable to the car. The fingerprint is logged.
         self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -217,6 +272,16 @@ class Nbt:
         self.client.close()
 
     def run(self, command, stdin=b'', timeout=120, check=True):
+        problem = refused(command, self.root)
+        if problem:
+            raise InstallError('Refused, nothing of it sent to the head unit (%s): %s' % (problem, command))
+        if self.dry_run and not reads_only(command):
+            self.log('  dry run, not sent: %s' % command)
+            return 0, b'', b''
+        return self.execute(command, stdin, timeout, check)
+
+    def execute(self, command, stdin, timeout, check):
+        """The command over an exec channel (only through run, which checks it first)."""
         channel = self.client.get_transport().open_session(timeout=20)
         channel.settimeout(timeout)
         channel.exec_command(command)
@@ -247,6 +312,12 @@ class Nbt:
     def put(self, data, target, mode):
         """Write data to target atomically: target.tmp, read back, compare, chmod, rename."""
         tmp = target + '.tmp'
+        if self.dry_run:
+            problem = refused("cat > '%s'" % tmp, self.root)
+            if problem:
+                raise InstallError('Refused (%s): %s' % (problem, target))
+            self.log('  dry run, not written: %s (%d bytes)' % (target, len(data)))
+            return
         self.run("cat > '%s'" % tmp, stdin=data)
         _, back, _ = self.run("cat '%s'" % tmp)
         if back != data:
@@ -256,6 +327,43 @@ class Nbt:
 
 
 # --------------------------------------------------------------------------------------------------------------------
+def _crc_table():
+    table = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C11DB7) if c & 0x80000000 else (c << 1)
+        table.append(c & 0xFFFFFFFF)
+    return table
+
+
+_CRC_TABLE = _crc_table()
+
+
+def posix_cksum(data):
+    """The POSIX cksum CRC (what `cksum` prints first): CRC-32/CKSUM over the data and its length."""
+    crc = 0
+    for b in data:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[((crc >> 24) ^ b) & 0xFF]
+    n = len(data)
+    while n:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[((crc >> 24) ^ (n & 0xFF)) & 0xFF]
+        n >>= 8
+    return (~crc) & 0xFFFFFFFF
+
+
+def installed_sums(nbt, targets):
+    """{target: (crc, size)} of the files already on the head unit, from one `cksum` call. Empty when the head unit has
+    no cksum or its output is not the POSIX form: then every file is written, as before."""
+    code, out, _ = nbt.run('cksum ' + ' '.join("'%s'" % t for t in targets) + ' 2>/dev/null', check=False)
+    sums = {}
+    for line in out.decode('utf-8', 'replace').splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            sums[parts[2]] = (int(parts[0]), int(parts[1]))
+    return sums
+
+
 def load_manifest():
     directory = payload_dir()
     manifest_path = directory / 'manifest.json'
@@ -297,196 +405,137 @@ def preflight(nbt, log, root):
         raise InstallError('The HMI data directory is read-only.')
 
 
-def versions(nbt, log, root=''):
-    """What the head unit is: software versions and its clock, logged and returned as text for the diagnostic zip.
-    Only reads. Most "menu entry missing" reports came without the NBT version, and a clock at 1 January 2000 (two
-    users) makes Android Auto's TLS fail."""
-    _, out, _ = nbt.run("echo \"@date `date`\"; echo \"@year `date +%%Y`\"; echo '--- sloginfo: Application Version'; "
-                        "sloginfo 2>/dev/null | grep 'Application Version' | sed 3q; "
-                        "echo '--- %s/opt/hmi/data/ro/version.txt'; cat '%s/opt/hmi/data/ro/version.txt' 2>&1; "
-                        "echo '--- ls %s/opt/hmi'; ls '%s/opt/hmi' 2>&1; echo '--- uname -a'; uname -a"
-                        % (root, root, root, root), check=False)
-    text = out.decode('utf-8', 'replace')
-    found = re.search(r'Application Version:\s*(\S+)', text)
-    hmi = re.search(r'version\.txt\n(.*?)\n--- ls', text, re.S)
-    hmi = ' '.join(hmi.group(1).split())[:160] if hmi else '?'
-    date = re.search(r'^@date (.*)$', text, re.M)
-    year = re.search(r'^@year (\d{4})', text, re.M)
-    lines = ['NBT version: ' + (found.group(1) if found else tr('version_unknown')),
-             'HMI version: ' + hmi,
-             'NBT clock:   ' + (date.group(1).strip() if date else '?')]
-    if year and int(year.group(1)) < 2020:
-        lines.append(tr('clock_wrong') % date.group(1).strip())
-    for line in lines:
-        log(line)
-    return '\n'.join(lines) + '\n\n' + text
+def slot_state(nbt, root=''):
+    """(running, selected): the slot the loader started at this boot ('a', 'b' or None, from its info file in RAM) and
+    the one the slot file names ('a' when it is missing, as the loader reads it)."""
+    running = None
+    if not root:
+        _, out, _ = nbt.run("cat '%s'" % SLOT_INFO, check=False)
+        for line in out.decode('ascii', 'replace').splitlines():
+            if line.startswith('running=') and line[8:9] in ('a', 'b'):
+                running = line[8]
+    _, out, _ = nbt.run("cat '%s'" % (root + SLOT_FILE), check=False)
+    selected = 'b' if out.decode('ascii', 'replace').strip().lower().startswith('b') else 'a'
+    return running, selected
 
 
-def reset_head_unit(gateway, timeout=5.0):
-    """Restart of the head unit from this computer: UDS 11 01 (hardReset) to the head unit (0x63) through the HSFZ port
-    6801 of the car's gateway. The same request as the page's "Restart NBT" (nbt_reset on the head unit,
-    src/idrive/reboot/nbt_reset.c) and Tool32's STEUERGERAETE_RESET; nothing has to be installed on the head unit for
-    it, and no login is needed. Never /sbin/shutdown: that locks the boot until the battery is disconnected."""
-    def exact(sock, count):
-        data = b''
-        while len(data) < count:
-            piece = sock.recv(count - len(data))
-            if not piece:
-                raise ConnectionError('connection closed')
-            data += piece
-        return data
-
-    request = struct.pack('>IH', 4, 0x0001) + bytes((0xF4, 0x63, 0x11, 0x01))   # tester F4 -> head unit 63
-    try:
-        with socket.create_connection((gateway, 6801), timeout=timeout) as sock:
-            sock.settimeout(timeout)
-            sock.sendall(request)
-            for _ in range(8):
-                length, control = struct.unpack('>IH', exact(sock, 6))
-                if length < 2 or length > 256:
-                    break
-                body = exact(sock, length)
-                if control == 0x0002:                       # the gateway's ack of our request
-                    continue
-                if length >= 4 and body[2:4] == b'\x51\x01':
-                    return                                  # accepted, the head unit reboots
-                if length >= 5 and body[2:4] == b'\x7f\x11':
-                    if body[4] == 0x78:                     # responsePending
-                        continue
-                    raise InstallError(tr('restart_refused') % body[4])
-                break
-    except OSError as exc:                                  # no route, refused, timeout, closed
-        raise InstallError(tr('restart_no_gateway') % (gateway, exc))
-    raise InstallError(tr('restart_no_answer') % gateway)
+def listing(nbt, folder):
+    """The names in a folder on the head unit, without '.' and '..': its ls lists them for root (car 2026-12-07: the
+    slot cleanup took them for old files, and 'rm -rf <slot>/.' removed the slot just written)."""
+    _, out, _ = nbt.run("ls '%s'" % folder, check=False)
+    return [n for n in out.decode('utf-8', 'replace').split() if n not in ('.', '..') and '/' not in n]
 
 
-def stored_gateway(nbt, root=''):
-    """The gateway address the installer stored on the head unit, '' if there is none."""
-    _, out, _ = nbt.run("cat '%s/gateway'" % (root + RT_DIR), check=False)
-    try:
-        return checked_gateway(out.decode('ascii', 'replace'))
-    except InstallError:
-        return ''
+def write_files(nbt, log, entries, force):
+    """entries with 'path' (where it goes): written unless the head unit has the same content (CRC and size as
+    `cksum` reports; force writes everything)."""
+    sums = {} if force else installed_sums(nbt, [e['path'] for e in entries])
+    skipped = 0
+    for entry in entries:
+        name = entry['path'].split('/')[-1]
+        if sums.get(entry['path']) == (posix_cksum(entry['data']), len(entry['data'])):
+            nbt.run("chmod %s '%s'" % (entry['mode'], entry['path']))
+            log('  same  %-46s %8d bytes' % (name, len(entry['data'])))
+            skipped += 1
+            continue
+        log('  write %-46s %8d bytes' % (name, len(entry['data'])))
+        nbt.put(entry['data'], entry['path'], entry['mode'])
+    return skipped
 
 
-def restart(host, log, gateway='', stored=None):
-    """"Restart NBT": the gateway from the field, else searched from this computer, else stored() (the address kept
-    on the head unit, which needs the login), then the reset straight to the gateway. Works with nothing installed."""
-    if not gateway:
-        log(tr('gateway_searching'))
-        gateway = find_gateway(host)
-    if not gateway and stored:
-        gateway = stored()
-    if not gateway:
-        raise InstallError(tr('gateway_search_none'))
-    log(tr('restart_sending') % gateway)
-    reset_head_unit(gateway)
-    log(tr('done_restart'))
+def install_plugin_folder(nbt, log, root, entries, force):
+    """Plugins/NbtAndroidAuto: the loader and the manifest, nothing else. Left alone when it holds exactly these with
+    the same content; else both are written into NbtAndroidAutoRT/plugin.new and swapped in with one command (two
+    renames), so iDrive finds the old pair, no folder (it loads nothing) or the new pair, never one of each."""
+    folder = root + PLUGIN_DIR
+    names = sorted(e['path'].split('/')[-1] for e in entries)
+    present = listing(nbt, folder)
+    sums = {} if force else installed_sums(nbt, [e['path'] for e in entries])
+    if sorted(present) == names and all(
+            sums.get(e['path']) == (posix_cksum(e['data']), len(e['data'])) for e in entries):
+        for name in names:
+            log('  same  %-46s' % name)
+        return
+    staging, old = root + RT_DIR + '/plugin.new', root + RT_DIR + '/plugin.old'
+    nbt.run("rm -rf '%s' '%s' && mkdir -p '%s'" % (staging, old, staging))
+    for entry in entries:
+        name = entry['path'].split('/')[-1]
+        log('  write %-46s %8d bytes' % (name, len(entry['data'])))
+        nbt.put(entry['data'], staging + '/' + name, entry['mode'])
+    # one command: the head unit finishes it even if the connection drops right after
+    nbt.run("(test ! -d '%s' || mv '%s' '%s') && mv '%s' '%s' && rm -rf '%s'" % (folder, folder, old, staging, folder, old))
+    log('  %s: the loader and the manifest swapped in' % PLUGIN_DIR)
 
 
-def find_gateway(nbt_host, timeout=3.0):
-    """IP address of the car's gateway (ZGW), or None: HSFZ vehicle identification, a UDP broadcast to port 6811 on
-    the ENET link. The page's "Restart NBT" sends its reset through the gateway, and the head unit cannot find it
-    itself (it has no route to the broadcast address), so the installer asks from the laptop."""
-    try:
-        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        probe.connect((nbt_host, 9))            # no packet is sent: only picks the interface towards the car
-        local = probe.getsockname()[0]
-        probe.close()
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    except OSError:
-        return None
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        sock.bind((local, 0))
-        sock.sendto(struct.pack('>IH', 0, 0x0011),
-                    ('169.254.255.255' if local.startswith('169.254.') else '255.255.255.255', 6811))
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            sock.settimeout(max(0.1, deadline - time.monotonic()))
-            data, sender = sock.recvfrom(512)
-            # the answer: u32 length, u16 control, then "DIAGADR..BMWMAC..BMWVIN.."
-            if len(data) >= 6 and b'DIAGADR' in data and sender[0] != nbt_host:
-                return sender[0]
-    except OSError:                             # timeout, no route, blocked by a firewall
-        pass
-    finally:
-        sock.close()
-    return None
-
-
-def install(nbt, log, root='', gateway=''):
+def install(nbt, log, root='', force=False, slot=None):
+    nbt.root = root
     manifest = load_manifest()
+    if manifest.get('layout') != 'slots':
+        raise InstallError(tr('old_payload'))
     log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
     preflight(nbt, log, root)
-    versions(nbt, log, root)
     nbt.run("chmod 700 '%s'" % (root + RT_DIR))
-    # The package up to 2026.11.28 (sound as a Bluetooth music device: iap.sh) has other programs, settings files and
-    # another menu place. This one has only been installed on a head unit without it, so it does not go on top of it.
-    if nbt.run("test -f '%s/iap.sh'" % (root + RT_DIR), check=False)[0] == 0:
-        _, old, _ = nbt.run("cat '%s/VERSION'" % (root + RT_DIR), check=False)
-        raise InstallError(tr('old_package') % (old.decode('ascii', 'replace').strip() or '?'))
-    # the manifest of the plugin goes last: the HMI must never see a half package
-    files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
-    for entry in files:
-        target = root + entry['target']
-        log('  write %-46s %8d bytes' % (entry['target'].split('/')[-1], len(entry['data'])))
-        nbt.put(entry['data'], target, entry['mode'])
+    running, selected = slot_state(nbt, root)
+    # by default the slot not running: the running version stays as the fallback (nothing running from a slot, as
+    # before the first install with slots: the slot file's, a)
+    target = slot or ('b' if running == 'a' else 'a' if running == 'b' else selected)
+    log(tr('slot_target') % (target.upper(), running.upper() if running else tr('slot_none')))
+    slot_dir = '%s%s/slot-%s' % (root, RT_DIR, target)
+    plugin, rest = [], []
+    for entry in manifest['files']:
+        entry = dict(entry, path=root + entry['target'].replace('{slot}', '%s/slot-%s' % (RT_DIR, target)))
+        (plugin if entry['path'].startswith(root + PLUGIN_DIR + '/') else rest).append(entry)
+    # 1. the mark first: from here until the slot is complete, the loader does not start it
+    nbt.run("mkdir -p '%s' && touch '%s/%s'" % (slot_dir, slot_dir, SLOT_MARK))
+    for directory in sorted({e['path'].rsplit('/', 1)[0] for e in rest}):
+        nbt.run("mkdir -p '%s'" % directory)     # every target directory exists before the first write
+    skipped = write_files(nbt, log, rest, force)
+    log('  %d of %d files unchanged, not written again' % (skipped, len(rest)))
+    # files of an older version that this package does not have (boot.sh would still start a program it finds)
+    keep = {e['path'].split('/')[-1] for e in rest if e['path'].startswith(slot_dir + '/')} | {SLOT_MARK, 'version'}
+    for name in listing(nbt, slot_dir):
+        if name not in keep:
+            log('  remove %s (not in this package)' % name)
+            nbt.run("rm -rf '%s/%s'" % (slot_dir, name), check=False)
+    # the package version alone (user 2026-12-07: the commit says more than the install date); About shows it
+    nbt.put(('%s\n' % manifest.get('version', '?')).encode('ascii'), slot_dir + '/version', '644')
+    # 2. complete: the mark goes, then the slot file names the slot (the last step of the slot)
+    nbt.run("rm -f '%s/%s'" % (slot_dir, SLOT_MARK))
+    nbt.put((target + '\n').encode('ascii'), root + SLOT_FILE, '644')
+    log(tr('slot_done') % target.upper())
+    # 3. the loader and the manifest (unchanged after the first install with slots)
+    install_plugin_folder(nbt, log, root, plugin, force)
+    # 4. before the slots (until 2026-12-06) the programs, boot.sh and the plugin's files were in the package folder
+    #    itself: gone now that the loader is in place (settings and logs stay)
+    moved = sorted({e['path'].split('/')[-1] for e in rest if e['path'].startswith(slot_dir + '/')} | {'VERSION'})
+    nbt.run("cd '%s' && rm -f %s" % (root + RT_DIR, ' '.join("'%s'" % n for n in moved)), check=False)
+    # the running slot: this install and the reboot after it are no crash (as nbt_reset does before its reset)
+    if not root:
+        nbt.run("rm -f '%s/%s'" % (SLOT_LINK, SLOT_MARK), check=False)
     dpi = root + RT_DIR + '/vid.dpi'
     nbt.run("test -f '%s' || echo 100 > '%s'" % (dpi, dpi))
     nbt.run("rm -f '%s/disabled'" % (root + RT_DIR))
-    # the restart guard of boot.sh ("<fast starts> <starts skipped>"): an install / update gives it a fresh start
-    _, guard, _ = nbt.run("cat '%s/boot.guard'" % (root + RT_DIR), check=False)
-    guard = guard.decode('ascii', 'replace').split()
-    if len(guard) == 2 and guard[1].isdigit() and int(guard[1]) > 0:
-        log(tr('guard_was') % ' '.join(guard))
-    nbt.run("rm -f '%s/boot.guard'" % (root + RT_DIR))
-    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
-        # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
-        gateway_file = RT_DIR + '/gateway'
-        if gateway:
-            nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-            log(tr('gateway_stored') % gateway)
-        elif nbt.run("test -s '%s'" % gateway_file, check=False)[0] != 0:
-            gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
-            if gateway:
-                nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-                log(tr('gateway_found') % gateway)
-            else:
-                log(tr('gateway_missing'))
-    nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
-    _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
+    # the car's gateway address, stored until 2026-12-07 for nbt_reset: it now talks to the head unit's own diagnostic
+    # server (src/idrive/reboot/hsfz.h)
+    nbt.run("rm -f '%s/gateway'" % (root + RT_DIR), check=False)
+    _, out, _ = nbt.run("ls -l '%s' '%s' '%s'" % (root + RT_DIR, slot_dir, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
-    log(tr('done_install') % menu_place(files))
-
-
-def menu_place(files):
-    """Where iDrive shows the entry, from the plugin description in the package: its menu and its name."""
-    for entry in files:
-        if entry['target'].endswith('/NbtAndroidAuto.xml'):
-            text = entry['data'].decode('utf-8', 'replace')
-            found = re.search(r'<pluginApp applicationType="(\w+)"[^>]*\btext="([^"]+)"', text)
-            if found:
-                menu = {'OnlineServices': 'ConnectedDrive'}.get(found.group(1), found.group(1))
-                return '%s -> %s' % (menu, found.group(2))
-    return 'ConnectedDrive -> CarPlay / Android Auto'
+    log(tr('done_install'))
 
 
 def uninstall(nbt, log, root=''):
-    """Removes the two folders. Returns the gateway address that was stored there ('' if none), for a restart."""
+    nbt.root = root
     preflight_root = root + '/var/opt/hmi/data/rw'
     if nbt.run("test -d '%s'" % preflight_root, check=False)[0] != 0:
         raise InstallError('HMI data directory not found.')
-    gateway = stored_gateway(nbt, root)
     nbt.run("test -d '%s' && touch '%s/disabled'" % (root + RT_DIR, root + RT_DIR), check=False)
     if not root:
         log('  stopping the Android Auto service')
         nbt.run('slay -f -Q -s TERM native_service', check=False)
         nbt.run('slay -f -Q -s TERM nbt_cluster', check=False)     # hides its cluster graphics on exit
         time.sleep(3)
-        # iPod-over-Bluetooth helpers (iap.sh ends them itself when the service is gone; this is the safety net)
-        for name in ('nbt_aa_ipod', 'nbt_ipod_tap', 'nbt_a2i_play'):
-            nbt.run('slay -f -Q -s KILL %s' % name, check=False)
+    if not root:
+        nbt.run("rm -f '%s' '%s'" % (SLOT_LINK, SLOT_INFO), check=False)   # the loader's, in RAM
     for directory in (PLUGIN_DIR, RT_DIR):
         nbt.run("rm -r '%s'" % (root + directory), check=False)
         still = nbt.run("test -e '%s'" % (root + directory), check=False)[0] == 0
@@ -494,76 +543,234 @@ def uninstall(nbt, log, root=''):
         if still:
             raise InstallError('Could not remove ' + directory)
     log(tr('done_uninstall'))
-    return gateway
 
 
 def save_logs(nbt, log, target_zip, root=''):
+    nbt.root = root
     sources = []
     for directory in (root + RT_DIR + '/logs', root + RT_DIR + '/logs.prev', root + RT_DIR + '/snapshots'):
-        code, out, _ = nbt.run("ls '%s'" % directory, check=False)
-        if code == 0:
-            sources += [directory + '/' + name for name in out.decode('utf-8', 'replace').split()]
+        if nbt.run("test -d '%s'" % directory, check=False)[0] == 0:
+            sources += [directory + '/' + name for name in listing(nbt, directory)]
     sources += ['/fs/ram3/nbt-aa-plugin.log', '/fs/ram3/nbt-aa-boot.log', '/fs/ram3/nbt-aa-state', '/fs/ram3/nbt-cluster.log',
-                '/fs/ram3/nbt-aa-native/iap.log', '/fs/ram3/nbt-aa-native/btipod.log',
-                '/fs/ram3/nbt-aa-native/sound.log', root + RT_DIR + '/iap.off',
-                '/fs/ram3/nbt-aa-native/native.log', '/fs/ram3/nbt-a2i-shim.log', '/fs/ram3/nbt-cp-bt-mode',
-                '/fs/ram3/nbt-aa-native/decoder.notes', '/fs/ram3/nbt-reboot.log', root + RT_DIR + '/gateway',
-                root + RT_DIR + '/VERSION', root + RT_DIR + '/vid.dpi',
-                root + RT_DIR + '/sessions.log', root + RT_DIR + '/sessions.log.1',
-                root + RT_DIR + '/boot.guard', root + RT_DIR + '/boot.guard.log']
+                '/fs/ram3/nbt-aa-native/native.log', SLOT_INFO, root + SLOT_FILE, root + RT_DIR + '/slot-a/version',
+                root + RT_DIR + '/slot-b/version', root + RT_DIR + '/vid.dpi', '/fs/ram3/nbt-reboot.log',
+                root + RT_DIR + '/boot.guard', root + RT_DIR + '/boot.guard.log']   # boot.sh's restart guard
     count = 0
     with zipfile.ZipFile(target_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('versions.txt', versions(nbt, log, root))
         for path in sources:
             code, data, _ = nbt.run("cat '%s'" % path, check=False)
             if code == 0:
                 archive.writestr(path.lstrip('/'), data)
                 count += 1
-        _, data, _ = nbt.run('uname -a; ls -l %s %s; pidin 2>&1 | grep -e native_service -e nbt_ -e NmeCmdLine'
-                             % (root + RT_DIR, root + PLUGIN_DIR), check=False)
+        _, data, _ = nbt.run('uname -a; ls -l %s %s/slot-a %s/slot-b %s; pidin 2>&1 | grep -e native_service -e nbt_ '
+                             '-e NmeCmdLine' % (root + RT_DIR, root + RT_DIR, root + RT_DIR, root + PLUGIN_DIR),
+                             check=False)
         archive.writestr('overview.txt', data)
     log('%d files saved: %s' % (count, target_zip))
 
 
-def checked_gateway(text):
-    """The gateway field as an IPv4 address, '' if empty; InstallError if it is something else (it goes into a file
-    the head unit's page passes to a program)."""
-    text = text.strip()
-    if not text:
-        return ''
+def _enet_source(nbt_host):
+    """Local 169.254.x.x address facing the NBT (None if the route points elsewhere, e.g. a VPN), so direct ENET
+    packets leave through the ENET adapter rather than Wi-Fi."""
     try:
-        return str(ipaddress.IPv4Address(text))
-    except ValueError:
-        raise InstallError(tr('gateway_bad') % text)
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        probe.connect((nbt_host, 9))
+        ip = probe.getsockname()[0]
+        probe.close()
+        if ip.startswith('169.254.'):
+            return ip
+    except OSError:
+        pass
+    return None
+
+
+def _discover_gateway(source, timeout=4.0):
+    """HSFZ identification broadcast on UDP 6811 -> gateway IP, or None."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    if source:
+        try:
+            sock.bind((source, 0))
+        except OSError:
+            pass
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(struct.pack('>IH', 0, 0x0011), ('169.254.255.255', 6811))
+        _, addr = sock.recvfrom(512)
+        return addr[0]
+    except OSError:
+        return None
+    finally:
+        sock.close()
+
+
+def _recv_exact(sock, n, deadline):
+    data = b''
+    while len(data) < n:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ConnectionError('timeout')
+        sock.settimeout(remaining)
+        try:
+            chunk = sock.recv(n - len(data))
+        except socket.timeout:
+            raise ConnectionError('timeout')
+        if not chunk:
+            raise ConnectionError('the gateway closed the connection')
+        data += chunk
+    return data
+
+
+def reset_from_laptop(host, log, kind=1, timeout=5.0):
+    """Fallback reboot when SSH or nbt_reset is unavailable: discover the car's gateway via HSFZ 6811 broadcast and
+    send UDS 11 01 (hardReset) for ECU 0x63 to port 6801, matching scripts/nbt_reset.py."""
+    source = _enet_source(host)
+    log(tr('gateway_searching'))
+    gateway = _discover_gateway(source)
+    if not gateway:
+        raise InstallError(tr('gateway_none'))
+    log(tr('gateway_found') % gateway)
+    log(tr('reboot_via_gateway') % gateway)
+    try:
+        sock = socket.create_connection((gateway, 6801), timeout=timeout,
+                                        source_address=(source, 0) if source else None)
+    except OSError as exc:
+        raise InstallError('cannot reach the gateway %s: %s' % (gateway, exc))
+    try:
+        payload = bytes([0xF4, 0x63, 0x11, kind])
+        frame = struct.pack('>IH', len(payload), 0x0001) + payload
+        sock.sendall(frame)
+        retries = 0
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                hdr = _recv_exact(sock, 6, deadline)
+                length, ctrl = struct.unpack('>IH', hdr)
+                if length > 4096:
+                    raise InstallError('invalid HSFZ frame length (%d)' % length)
+                body = _recv_exact(sock, length, deadline)
+            except ConnectionError:
+                break
+            if ctrl == 0x0002:                    # gateway ack of our request
+                continue
+            if ctrl == 0x0012:                    # alive check -> reply with our tester address
+                sock.sendall(struct.pack('>IHB', 1, 0x0013, 0xF4))
+                continue
+            if ctrl != 0x0001 or len(body) < 2:
+                continue
+            uds = body[2:]
+            if uds[:2] == bytes([0x51, kind]):
+                log('the head unit accepted the reset (51 %02X), it is rebooting now' % kind)
+                return
+            if len(uds) >= 3 and uds[0] == 0x7F and uds[1] == 0x11:
+                if uds[2] == 0x78:                # responsePending: wait longer
+                    deadline = time.monotonic() + timeout
+                    continue
+                if uds[2] == 0x21 and retries < 3:  # busyRepeatRequest: retry shortly
+                    retries += 1
+                    time.sleep(0.25)
+                    sock.sendall(frame)
+                    deadline = time.monotonic() + timeout
+                    continue
+                raise InstallError('the head unit refused the reset (7F 11 %02X)' % uds[2])
+            raise InstallError('unexpected answer from the gateway: %s' % uds.hex(' '))
+        raise InstallError('no answer from the gateway')
+    finally:
+        sock.close()
+
+
+def ssh_reset(nbt, log):
+    """Reboot through nbt_reset on the head unit (UDS 11 01 to 127.0.0.1:6801, also clears the running slot's
+    unproven mark). Returns True on success, False if nbt_reset is not installed yet (exit 127)."""
+    log(tr('rebooting'))
+    transport = nbt.client.get_transport()
+    channel = transport.open_session(timeout=20)
+    channel.exec_command("R='%s'; S='%s'; test -x $S/nbt_reset || S=$R/slot-`sed 1q $R/slot 2>/dev/null`; "
+                         "test -x $S/nbt_reset || S=$R; test -x $S/nbt_reset || exit 127; "
+                         "LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib $S/nbt_reset"
+                         % (RT_DIR, SLOT_LINK))
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if channel.exit_status_ready():
+            code = channel.recv_exit_status()
+            if code == 127:
+                return False
+            if code != 0:
+                err = channel.recv_stderr(65536) if channel.recv_stderr_ready() else b''
+                out = channel.recv(65536) if channel.recv_ready() else b''
+                raise InstallError('nbt_reset failed (%d): %s' % (code, (out + err).decode('utf-8', 'replace')))
+            break
+        if channel.closed or not transport.is_active():
+            break
+        time.sleep(0.1)
+    return True
+
+
+def reboot(nbt, log, host=DEFAULT_HOST):
+    """Reboot the head unit. Preferred: nbt_reset on the head unit over SSH (talks to 127.0.0.1:6801 and clears the
+    running slot's unproven mark). Fallback when nbt is None or nbt_reset is not installed yet: direct HSFZ UDS 11 01
+    over ENET through the car's gateway."""
+    if nbt is not None:
+        if ssh_reset(nbt, log):
+            log(tr('rebooted'))
+            return
+        log(tr('reboot_no_bin'))
+    reset_from_laptop(host, log)
+    log(tr('rebooted'))
 
 
 # --------------------------------------------------------------------------------------------------------------------
+# Who wrote what (JayJay3071's releases). Valentin Radu's permission for binary releases wants his notice, the full
+# text of the permission and the link to the source wherever the software shows such information: at the start and
+# under "Credits".
+SOURCE_URL = 'https://github.com/JayJay3071/nbt-android-auto'
+CREDITS = ("This package is built on Valentin Radu's fork, https://github.com/valinet/nbt-aacp: the picture "
+           "(nbt_decoder), CarPlay (nbt_carplay), the sound through the car, calls, the instrument cluster's lists, "
+           'the iDrive pages, the slots and the head unit reset (nbt_reset) are his work. '
+           'Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n'
+           'Android Auto core and controller code: NBT-AAD, Copyright (c) 2026 nanaisu, '
+           'https://github.com/Sq00ky/Supra-iDrive6-Android-Auto\n'
+           'Source of everything, licenses: ' + SOURCE_URL)
+
+
+def credits_text():
+    """CREDITS plus the full text of Valentin Radu's permission from the payload."""
+    path = payload_dir() / 'slot' / 'PERMISSION-valinet-binary-releases.txt'
+    try:
+        permission = path.read_text(encoding='utf-8')
+    except OSError:
+        permission = '(PERMISSION-valinet-binary-releases.txt is missing in the payload; see %s)' % SOURCE_URL
+    return ('%s\n\nRequired Notice: Copyright (c) 2026 Valentin Radu <valentin.radu@valinet.ro>\n\n%s\n'
+            'Source: %s (his programs in source form under GPL-3.0-only)' % (CREDITS, permission, SOURCE_URL))
+
+
 def run_cli(args):
     if args.cli == 'credits':
         print(credits_text())
         return
-    if args.cli == 'restart':
-        def stored():   # only when the gateway is neither given nor found: ask the head unit, which needs the login
-            if paramiko is None:
-                return ''
-            secret = None if args.key else getpass.getpass('%s %s@%s: ' % (tr('password'), args.user, args.host))
-            nbt = Nbt(args.host, args.port, args.user, password=secret, key_file=args.key)
-            try:
-                return stored_gateway(nbt)
-            finally:
-                nbt.close()
-        restart(args.host, print, checked_gateway(args.gateway), stored)
+    if args.dry_run and args.cli == 'reboot':
+        print('  dry run, no reboot')
+        return
+    if args.cli == 'reboot' and paramiko is None:
+        reboot(None, print, host=args.host)
         return
     if paramiko is None:
         sys.exit(tr('no_paramiko'))
     password = None if args.key else getpass.getpass('%s %s@%s: ' % (tr('password'), args.user, args.host))
-    nbt = Nbt(args.host, args.port, args.user, password=password, key_file=args.key)
+    if args.cli == 'reboot' and not password and not args.key:
+        reboot(None, print, host=args.host)
+        return
+    nbt = Nbt(args.host, args.port, args.user, password=password, key_file=args.key, dry_run=args.dry_run)
     try:
+        if args.dry_run:
+            print('DRY RUN: only commands that read are sent; everything else is printed')
         if args.cli == 'logs':
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
         elif args.cli == 'install':
-            install(nbt, print, args.root, checked_gateway(args.gateway))
+            install(nbt, print, args.root, force=args.force, slot=args.slot)
+        elif args.cli == 'reboot':
+            reboot(nbt, print, host=args.host)
         else:
             uninstall(nbt, print, args.root)
     finally:
@@ -587,10 +794,12 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
-    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing
-    ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
-    fields['gateway'] = tk.StringVar(value=args.gateway)
-    ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
+    # the slot to install into (2026-12-06): by default the one not running
+    slot_choices = [tr('slot_auto'), 'A', 'B']
+    ttk.Label(frame, text=tr('slot')).grid(row=5, column=0, sticky='w', pady=2)
+    fields['slot'] = tk.StringVar(value={'a': 'A', 'b': 'B'}.get(args.slot or '', slot_choices[0]))
+    ttk.Combobox(frame, textvariable=fields['slot'], values=slot_choices, state='readonly',
+                 width=30).grid(row=5, column=1, sticky='w', pady=2)
     buttons = ttk.Frame(frame)
     buttons.grid(row=6, column=0, columnspan=4, sticky='w', pady=10)
     output = scrolledtext.ScrolledText(frame, height=16, state='disabled', font=('Courier', 9))
@@ -610,13 +819,6 @@ def run_gui(args):
                 for widget in widgets:
                     widget.configure(state='normal')
                 continue
-            if item.startswith('\0gateway '):
-                fields['gateway'].set(item.split(' ', 1)[1])
-                continue
-            if item.startswith('\0askrestart '):
-                if messagebox.askyesno(APP_NAME, tr(item.split(' ', 1)[1])):
-                    start('restart')
-                continue
             output.configure(state='normal')
             output.insert('end', item + '\n')
             output.see('end')
@@ -624,7 +826,7 @@ def run_gui(args):
         root.after(100, pump)
 
     def start(action, extra=None):
-        if paramiko is None and action != 'restart':
+        if paramiko is None:
             messagebox.showerror(tr('error'), tr('no_paramiko'))
             return
         try:
@@ -633,45 +835,21 @@ def run_gui(args):
             messagebox.showerror(tr('error'), 'Port?')
             return
         host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
-        try:
-            gateway = checked_gateway(fields['gateway'].get())
-        except InstallError as exc:
-            messagebox.showerror(tr('error'), str(exc))
-            return
+        slot = {'A': 'a', 'B': 'b'}.get(fields['slot'].get())
         for widget in widgets:
             widget.configure(state='disabled')
         log('--- ' + time.strftime('%H:%M:%S') + ' ' + tr('busy'))
 
-        def stored():   # "Restart NBT" with no gateway given or found: the address kept on the head unit
-            if paramiko is None or not (password or args.key):
-                return ''
-            try:
-                connection = Nbt(host, port, user, password=password or None, key_file=args.key, log=log)
-            except InstallError:
-                return ''
-            try:
-                return stored_gateway(connection)
-            finally:
-                connection.close()
-
         def work():
             nbt = None
-            ask = ''
             try:
-                if action == 'restart':   # straight to the gateway: no login, nothing installed needed
-                    restart(host, log, gateway, stored)
-                    return
                 nbt = Nbt(host, port, user, password=password or None, key_file=args.key, log=log)
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
                 elif action == 'install':
-                    install(nbt, log, args.root, gateway)
-                    ask = '' if args.root else 'ask_restart'
+                    install(nbt, log, args.root, slot=slot)
                 else:
-                    kept = uninstall(nbt, log, args.root)
-                    if kept and not gateway:
-                        messages.put('\0gateway ' + kept)   # the folder with it is gone: keep it in the field
-                    ask = '' if args.root else 'ask_restart_removed'
+                    uninstall(nbt, log, args.root)
             except InstallError as exc:
                 log('%s: %s' % (tr('error'), exc))
             except Exception as exc:  # unexpected: show it instead of dying silently
@@ -680,39 +858,12 @@ def run_gui(args):
                 if nbt:
                     nbt.close()
                 messages.put('\0done')
-                if ask:
-                    messages.put('\0askrestart ' + ask)
 
         threading.Thread(target=work, daemon=True).start()
-
-    def do_search():
-        host = fields['host'].get().strip()
-        for widget in widgets:
-            widget.configure(state='disabled')
-        log(tr('gateway_searching'))
-
-        def work():
-            found = find_gateway(host)
-            if found:
-                messages.put('\0gateway ' + found)
-                log(tr('gateway_search_found') % found)
-            else:
-                log(tr('gateway_search_none'))
-            messages.put('\0done')
-
-        threading.Thread(target=work, daemon=True).start()
-
-    search = ttk.Button(frame, text=tr('gateway_search'), command=do_search)
-    search.grid(row=5, column=2, sticky='w', padx=(8, 0), pady=2)
-    widgets.append(search)
 
     def do_uninstall():
         if messagebox.askyesno(APP_NAME, tr('confirm_uninstall')):
             start('uninstall')
-
-    def do_restart():
-        if messagebox.askyesno(APP_NAME, tr('confirm_restart')):
-            start('restart')
 
     def do_logs():
         target = filedialog.asksaveasfilename(defaultextension='.zip',
@@ -720,8 +871,40 @@ def run_gui(args):
         if target:
             start('logs', target)
 
+    def do_reboot():
+        if not messagebox.askyesno(APP_NAME, tr('confirm_reboot')):
+            return
+        try:
+            port = int(fields['port'].get())
+        except ValueError:
+            messagebox.showerror(tr('error'), 'Port?')
+            return
+        host, user, password = fields['host'].get().strip(), fields['user'].get().strip(), fields['password'].get()
+        use_ssh = paramiko is not None and bool(password or args.key)
+        for widget in widgets:
+            widget.configure(state='disabled')
+        log('--- ' + time.strftime('%H:%M:%S') + ' ' + tr('busy'))
+
+        def work():
+            nbt = None
+            try:
+                if use_ssh:
+                    nbt = Nbt(host, port, user, password=password or None, key_file=args.key, log=log)
+                reboot(nbt, log, host=host)
+            except InstallError as exc:
+                log('%s: %s' % (tr('error'), exc))
+            except Exception as exc:
+                log('%s: %s: %s' % (tr('error'), type(exc).__name__, exc))
+            finally:
+                if nbt:
+                    nbt.close()
+                messages.put('\0done')
+
+        threading.Thread(target=work, daemon=True).start()
+
     for column, (key, command) in enumerate([('install', lambda: start('install')), ('uninstall', do_uninstall),
-                                             ('restart', do_restart), ('logs', do_logs), ('credits', lambda: log(credits_text()))]):
+                                             ('logs', do_logs), ('reboot', do_reboot),
+                                             ('credits', lambda: log(credits_text()))]):
         button = ttk.Button(buttons, text=tr(key), command=command)
         button.grid(row=0, column=column, padx=(0, 8))
         widgets.append(button)
@@ -730,29 +913,29 @@ def run_gui(args):
         log('Package: %s (%d files)' % (manifest.get('version', '?'), len(manifest['files'])))
     except Exception as exc:
         log('%s: payload: %s' % (tr('error'), exc))
-    log(CREDITS)
     if paramiko is None:
         log(tr('no_paramiko'))
+    log(CREDITS)
     pump()
     root.mainloop()
 
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart', 'credits'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'reboot', 'credits'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')
     parser.add_argument('--output', help='logs: target zip file')
-    parser.add_argument('--gateway', default='', help='install, restart: IP address of the car\'s gateway for "Restart NBT" '
-                                                      '(default: searched)')
-    parser.add_argument('--payload', help=argparse.SUPPRESS)
+    parser.add_argument('--force', action='store_true', help='install: write every file, also the unchanged ones')
+    parser.add_argument('--dry-run', action='store_true',
+                        help='send only the commands that read; print the ones that would change something')
+    parser.add_argument('--slot', type=str.lower, choices=['a', 'b'],
+                        help='install: into this slot (default: the one not running; the other keeps its version)')
     # development only: key login and installing below a test directory (e.g. in a QNX build VM)
     parser.add_argument('--key', help=argparse.SUPPRESS)
     parser.add_argument('--root', default='', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    global PAYLOAD_OVERRIDE
-    PAYLOAD_OVERRIDE = args.payload
     if args.cli:
         try:
             run_cli(args)

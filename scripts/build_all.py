@@ -59,11 +59,11 @@ MBEDTLS_URL = ("https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-%s
 # Mbed TLS options the QNX 6.5 gcc 4.4 cannot build
 MBEDTLS_DISABLED = ["MBEDTLS_AESNI_C", "MBEDTLS_HAVE_ASM", "MBEDTLS_PADLOCK_C"]
 # payload binaries built here (installer/payload/<name>)
-PROGRAMS = {"oneplus_native": "rt", "native_service": "rt", "decode_runner": "rt", "fifo_http": "rt",
-            "accessory_window": "rt", "nbt_knob": "rt", "nbt_hwvideo": "rt", "nbt_cluster": "rt",
-            "libNbtAndroidAuto.so": "plugin", "nbt_reset": "rt", "nbt_key": "test",
-            "nbt_a2i_beep": "test", "nbt_decoder": "rt", "nbt_carplay_probe": "test",
-            "nbt_carplay": "rt", "libnbt_a2i_shim.so": "rt"}
+PROGRAMS = {"oneplus_native": "slot", "native_service": "slot", "decode_runner": "slot", "fifo_http": "slot",
+            "accessory_window": "slot", "nbt_knob": "slot", "nbt_hwvideo": "slot", "nbt_cluster": "slot",
+            "libNbtAndroidAuto.so": "plugin", "libNbtAndroidAutoMain.so": "slot", "nbt_reset": "slot", "nbt_key": "test",
+            "nbt_a2i_beep": "test", "nbt_decoder": "slot", "nbt_carplay_probe": "test",
+            "nbt_carplay": "slot", "libnbt_a2i_shim.so": "slot"}
 
 
 def git(*args, cwd=None):
@@ -178,15 +178,22 @@ def add_expected(archive, payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compare", type=Path, help="installer payload folder to compare with (e.g. installer/payload)")
-    parser.add_argument("--version", help="version of the installer payload (default: today's date)")
+    parser.add_argument("--version", help="the start of the package version, +CLEAN or +DIRTY follows (default: "
+                                          "<UTC date>-<commit>; installer/make_payload.py build_version())")
     parser.add_argument("-j", "--jobs", type=int, help="compiler runs at once (default: one per CPU)")
     parser.add_argument("--install", action="store_true",
                         help="then install the payload on the car and reboot the head unit")
     parser.add_argument("--car", default="169.254.199.99", help="--install: the head unit's IP address")
+    parser.add_argument("--slot", type=str.lower, choices=["a", "b"],
+                        help="--install: into this slot (default: the one not running; the other keeps its version)")
     parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="--install: send only the commands that read and print the others; no reboot")
     parser.add_argument("--emulator", type=Path, nargs="?", const=os.environ.get("NBT_EMULATOR"),
                         help="then start the BMW NBT Emulator in this folder (default: NBT_EMULATOR) with the plugin, "
                              "to test the menus (scripts/emulator.py)")
+    parser.add_argument("--phone", choices=emulator.PHONES,
+                        help="--emulator: the phone session it plays (default carplay; none = no phone connected)")
     args = parser.parse_args()
     started = time.monotonic()
 
@@ -200,15 +207,20 @@ def main():
         emulator.check(args.emulator.resolve())
     car = car_login(args.car) if args.install else None
     local_setup.use_mingit()
+    # before the build: +CLEAN / +DIRTY describe the sources it starts from
+    sys.path.insert(0, str(ROOT / "installer"))
+    from make_payload import build_version
+    version = build_version(args.version)
+    print("package version", version)
     fetch_nbt_aad(NBT_AAD)
     out = build(args.compare, args.jobs)
-    version = [args.version] if args.version else []
-    subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
+    subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), version, "--built", str(out),
                     "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
-        install_on_car(*car, force=args.force)
+        install_on_car(*car, force=args.force, dry_run=args.dry_run, slot=args.slot)
     if args.emulator:
-        emulator.deploy(args.emulator, ROOT / "installer/payload/plugin", local_setup.LOCAL / "emulator")
+        emulator.deploy(args.emulator, ROOT / "installer/payload", local_setup.LOCAL / "emulator",
+                        phone=args.phone)
     print("done in", build_qnx.duration(time.monotonic() - started))
     return 0
 
@@ -234,14 +246,20 @@ def car_login(host):
     return host, password
 
 
-def install_on_car(host, password, force=False):
-    """The fresh installer/payload onto the car (as installer --cli install), then the reboot."""
+def install_on_car(host, password, force=False, dry_run=False, slot=None):
+    """The fresh installer/payload onto the car (as installer --cli install), then the reboot. dry_run: only the
+    commands that read are sent, the others printed, no reboot (the installer's safety net, user 2026-12-07)."""
     tool = installer()
     try:
-        nbt = tool.Nbt(host, 22, "root", password=password)
+        nbt = tool.Nbt(host, 22, "root", password=password, dry_run=dry_run)
         try:
-            tool.install(nbt, print, force=force)
-            tool.reboot(nbt, print)
+            if dry_run:
+                print("DRY RUN: only commands that read are sent; everything else is printed")
+            tool.install(nbt, print, force=force, slot=slot)
+            if dry_run:
+                print("  dry run, no reboot")
+            else:
+                tool.reboot(nbt, print)
         finally:
             nbt.close()
     except tool.InstallError as error:

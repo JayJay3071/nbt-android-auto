@@ -169,7 +169,7 @@ def pair(r):
     # pair-setup
     status, body = r.request("POST", "/pair-setup", tlv((0, b"\0"), (6, b"\1")), "application/octet-stream")
     m2 = untlv(body)
-    check("pair-setup M2", status == 200 and m2[6] == b"\2" and len(m2[3]) == NB and len(m2[2]) == 16)
+    check("pair-setup M2", status == 200 and m2[6] == b"\2" and 1 <= len(m2[3]) <= NB and len(m2[2]) == 16)
     salt, B = m2[2], int.from_bytes(m2[3], "big")
     user, password = b"Pair-Setup", b"3939"
     a = int.from_bytes(os.urandom(32), "big")
@@ -180,10 +180,10 @@ def pair(r):
     S = pow((B - k * pow(G, x, N)) % N, a + u * x, N)
     K = H(tob(S))
     hn, hg = H(tob(N)), H(tob(G))
-    M1 = H(bytes(i ^ j for i, j in zip(hn, hg)), H(user), salt, pad(A), pad(B), K)
-    status, body = r.request("POST", "/pair-setup", tlv((6, b"\3"), (3, pad(A)), (4, M1)), "application/octet-stream")
+    M1 = H(bytes(i ^ j for i, j in zip(hn, hg)), H(user), salt, tob(A), tob(B), K)
+    status, body = r.request("POST", "/pair-setup", tlv((6, b"\3"), (3, tob(A)), (4, M1)), "application/octet-stream")
     m4 = untlv(body)
-    check("pair-setup M4: server proof", m4.get(6) == b"\4" and m4.get(4) == H(pad(A), M1, K))
+    check("pair-setup M4: server proof", m4.get(6) == b"\4" and m4.get(4) == H(tob(A), M1, K))
     ltsk = Ed25519PrivateKey.generate()
     ltpk = ltsk.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     cid = b"8F3A1C55-TEST-PHONE"

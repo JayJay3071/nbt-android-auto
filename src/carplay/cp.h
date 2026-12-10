@@ -12,6 +12,17 @@
 
 void say(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 void hexdump(const char* what, const void* b, unsigned n);
+
+/* The session's stage for the CarPlay / Android Auto page (2026-12-07): one line in /fs/ram3/nbt-aa-step (native_service
+ * removes it when the session is over), "ready" once the first picture arrived (the page shows "Device connected").
+ * Only forward: a step of a lower rank than the last one is not written (iAP2 runs again in the AirPlay tunnel).
+ * The wired texts (2026-12-09) are worded for the driver and only name stages that last long enough to be read (car
+ * logs of 2026-12-08: the link 0.1 s, the iPhone's connection 0.1 s; RECORD came before the screen stream in 4 of 4
+ * sessions, so the screen's stage was never written); the wireless texts are as they were. */
+enum { STEP_CHIP = 1, STEP_USB, STEP_USB_MODE, STEP_BOARD, STEP_BOARD_READY, STEP_WAIT_PHONE, STEP_PHONE_BT,
+       STEP_PAIRING, STEP_TRUST, STEP_LINK, STEP_IDENTIFY, STEP_AUTH, STEP_START, STEP_WIFI, STEP_NETWORK,
+       STEP_AIRPLAY_PAIR, STEP_SCREEN, STEP_PICTURE, STEP_READY };
+void cp_step(int rank, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 long long ms_now(void);
 void sleep_ms(unsigned ms);
 
@@ -45,7 +56,7 @@ void flag_clear(const char* path);
 enum { STOP_NONE, STOP_USB, STOP_IAP2, STOP_NET, STOP_AIRPLAY, STOP_VIDEO };
 
 struct cp_options {
-    int width, height, fps;            /* the screen offered to the iPhone */
+    int width, height, view_height, fps; /* the screen stream and visible view area offered to the iPhone */
     int width_mm, height_mm;
     int stop_after;                    /* STOP_*: debugging, step by step */
     int seconds;                       /* with stop_after: how long that step runs */
@@ -141,10 +152,13 @@ const char* airplay_public_hex(void);
 int airplay_start(unsigned short port);
 void airplay_hid(unsigned uid, const unsigned char* report, unsigned n);
 void airplay_siri(void);
+void airplay_night_poll(void);                       /* the iPhone's night mode, once a second (cp_airplay.c) */
+void audio_gain_poll(void);                          /* "Audio gain", live RAM / flash poll (cp_audio.c) */
 void airplay_key_frame(void);
 int airplay_connected(void);            /* the event channel is up */
 int airplay_sessions(void);             /* sessions (control connections) so far */
-int airplay_active(void);               /* a session is open */
+int airplay_open(void);                 /* control connections currently open */
+int airplay_active(void);               /* a verified session is open */
 const char* airplay_pairing_id(void);
 unsigned long long airplay_features(void);
 void airplay_wireless(const struct iap2_carplay* cp);   /* wireless: the iAP2 tunnel (stream 130) runs iAP2 with cp */
@@ -183,6 +197,7 @@ void audio_call_state(int on);        /* cp_iap2.c: the iPhone has a call (1) / 
 void input_media_key(unsigned code);  /* cp_input.c: the media HID now (1 play, 2 pause) */
 void audio_media_pause(void);        /* a pause key: queued media dropped, arriving media ignored until playing again */
 void audio_media_resume(void);       /* a play key: media taken again at once */
+void audio_main_audio_active(void);  /* cp_airplay.c: modesChanged gave MainAudio to the iPhone */
 void audio_media_skip(void);         /* next / previous while playing: queued media dropped, arriving media ignored
                                         for the iPhone's audio lead (1 s, or /fs/ram3/nbt-cp-skip-ms) */
 void audio_track_changed(void);      /* cp_iap2.c: NowPlaying reports another track */

@@ -27,7 +27,9 @@
  * Call path (connection 090): see "call path" below.
  * Not car-tested.
  */
+#include <math.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -232,20 +234,25 @@ static int wait_have(const char* what, unsigned ms, int abort_on)
 /* ---- ring path ---- */
 
 #define RING_RATE 44100u
-#define RING_Q (RING_RATE * 2u)   /* 2 s of the ringtone, mono */
+#define RING_Q (RING_RATE * 2u)            /* 2 s of the ringtone, mono */
+#define RING_PREBUF (RING_RATE * 60u / 1000u)   /* 60 ms reserve before starting playback */
+#define RING_MAX_Q RING_RATE               /* 1 s hysteresis cap (absorbs 093 setup latency without stale lag) */
+#define RING_CUT_TO (RING_RATE / 4u)       /* trim back to 250 ms in one smooth crossfaded step */
 
 static struct {
     pthread_mutex_t m;
     short* q;
     unsigned rd, n;
+    int waiting, cut;
     int prev;
-    unsigned pos;                /* resampling: the position between prev and the next input sample */
+    unsigned pos;                /* resampling: next output position in [0, RING_RATE) between prev and cur */
+    double fade, last, tail;     /* 4 ms click-free fade-in / crossfade / smooth decay on underrun */
     void* h;
     pthread_t t;
     int t_on;
     volatile int stop, dead;
     unsigned long long frames, dry, fails;
-} g_ring = {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+} g_ring = {PTHREAD_MUTEX_INITIALIZER, 0, 0, 0, 1, 0, 0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 /* the ringtone (S16 interleaved, `channels`, `rate`) into the ring queue at 44100 mono */
 void tel_ring_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned rate)
@@ -257,18 +264,24 @@ void tel_ring_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned
     for (f = 0; f < frames; ++f) {
         const short* s = pcm + f * channels;
         const int cur = channels > 1 ? (s[0] + s[1]) / 2 : s[0];
-        while (g_ring.pos < rate) {
-            const int v = g_ring.prev + (int)((long long)(cur - g_ring.prev) * g_ring.pos / rate);
+        while (g_ring.pos < RING_RATE) {
+            const int v = g_ring.prev + (int)((long long)(cur - g_ring.prev) * g_ring.pos / RING_RATE);
             if (g_ring.n == RING_Q) {   /* full: the oldest goes */
                 g_ring.rd = (g_ring.rd + 1) % RING_Q;
                 --g_ring.n;
             }
             g_ring.q[(g_ring.rd + g_ring.n) % RING_Q] = (short)v;
             ++g_ring.n;
-            g_ring.pos += RING_RATE;
+            g_ring.pos += rate;
         }
-        g_ring.pos -= rate;
+        g_ring.pos -= RING_RATE;
         g_ring.prev = cur;
+    }
+    if (g_ring.n > RING_MAX_Q) {
+        const unsigned drop = g_ring.n - RING_CUT_TO;
+        g_ring.rd = (g_ring.rd + drop) % RING_Q;
+        g_ring.n -= drop;
+        g_ring.cut = 1;
     }
     pthread_mutex_unlock(&g_ring.m);
 }
@@ -280,7 +293,13 @@ static void* ring_thread(void* arg)
     const long long package_ms = 4096 / 4 * 1000 / RING_RATE;
     long long last = 0;
     unsigned primed = 0, fails = 0;
+    struct sched_param sp;
+    int policy;
     (void)arg;
+    if (pthread_getschedparam(pthread_self(), &policy, &sp) == 0) {
+        sp.sched_priority = 21;   /* match cp_audio.c A2I writer priority */
+        pthread_setschedparam(pthread_self(), SCHED_RR, &sp);
+    }
     while (!g_ring.stop) {
         void* b = 0;
         size_t size = 0;
@@ -307,15 +326,43 @@ static void* ring_thread(void* arg)
         frames = (unsigned)(size / 4);
         pthread_mutex_lock(&g_ring.m);
         for (i = 0; i < frames; ++i) {
+            int have = 0, s = 0;
             o[2 * i] = 0;
-            if (g_ring.n) {
-                o[2 * i + 1] = g_ring.q[g_ring.rd];
-                g_ring.rd = (g_ring.rd + 1) % RING_Q;
-                --g_ring.n;
-            } else {
-                o[2 * i + 1] = 0;
-                ++g_ring.dry;
+            if (g_ring.waiting) {
+                if (g_ring.n >= RING_PREBUF)
+                    g_ring.waiting = 0;
             }
+            if (!g_ring.waiting) {
+                if (g_ring.n) {
+                    s = g_ring.q[g_ring.rd];
+                    g_ring.rd = (g_ring.rd + 1) % RING_Q;
+                    --g_ring.n;
+                    have = 1;
+                } else {
+                    g_ring.waiting = 1;
+                    ++g_ring.dry;
+                }
+            }
+            if (have) {
+                if (g_ring.cut) {
+                    g_ring.cut = 0;
+                    g_ring.fade = 0.0;
+                    g_ring.tail = g_ring.last;
+                }
+                if (g_ring.fade < 1.0) {
+                    g_ring.fade += 1.0 / 176.0;   /* ~4 ms fade-in / crossfade at 44.1 kHz */
+                    if (g_ring.fade > 1.0)
+                        g_ring.fade = 1.0;
+                }
+                g_ring.last = (double)s * g_ring.fade + g_ring.tail * (1.0 - g_ring.fade);
+            } else {
+                g_ring.fade = 0.0;
+                g_ring.last *= 0.985;
+                if (fabs(g_ring.last) < 1.0)
+                    g_ring.last = 0.0;
+                g_ring.tail = g_ring.last;
+            }
+            o[2 * i + 1] = (short)(g_ring.last >= 0.0 ? g_ring.last + 0.5 : g_ring.last - 0.5);
         }
         g_ring.frames += frames;
         pthread_mutex_unlock(&g_ring.m);
@@ -372,7 +419,10 @@ static int ring_up(void)
     c.timeout_ms = 1500;
     pthread_mutex_lock(&g_ring.m);
     g_ring.rd = g_ring.n = g_ring.pos = 0;
+    g_ring.waiting = 1;
+    g_ring.cut = 0;
     g_ring.prev = 0;
+    g_ring.fade = g_ring.last = g_ring.tail = 0.0;
     g_ring.frames = g_ring.dry = g_ring.fails = 0;
     pthread_mutex_unlock(&g_ring.m);
     g_ring.h = 0;
@@ -493,11 +543,11 @@ void tel_call_pcm(const short* pcm, unsigned frames, unsigned channels, unsigned
             }
             continue;
         }
-        while (g_call.pos < rate) {
-            jb_put(g_call.prev + (int)((long long)(cur - g_call.prev) * g_call.pos / rate));
-            g_call.pos += g_nad_rate;
+        while (g_call.pos < g_nad_rate) {
+            jb_put(g_call.prev + (int)((long long)(cur - g_call.prev) * g_call.pos / g_nad_rate));
+            g_call.pos += rate;
         }
-        g_call.pos -= rate;
+        g_call.pos -= g_nad_rate;
         g_call.prev = cur;
     }
     pthread_mutex_unlock(&g_call.m);

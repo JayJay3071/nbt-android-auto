@@ -236,9 +236,10 @@ static int send_identification(struct link* l)
                                           0x4154, 0x4156, 0xae03, 0x4301, 0x6800, 0x6802, 0x6803};
     static const unsigned short sent_wireless[] = {0x5000, 0x5002, 0x5200, 0x5203, 0xae00, 0xae02, 0x4157, 0x4159,
                                                    0x4154, 0x4156, 0x4301, 0x6800, 0x6802, 0x6803, 0x5703};
-    /* 5204 = lanes; accepted with the display's lane limits by iOS 27 on the F07, 2026-11-25 (JayJay3071) */
-    static const unsigned short taken[] = {0xea00, 0xea01, 0x5001, 0x5201, 0x5202, 0xae01, 0x4158, 0x4155,
-                                           0x4300, 0x6801, 0x4e0d, 0x4e0e, 0x5702, 0x5204};
+    /* 5204 = lanes; accepted with the display's lane limits by iOS 27 on the F07, 2026-11-25 (JayJay3071).
+     * Keep the 3 wireless-only messages (4e0d, 4e0e, 5702) at the end for the "!wl" slice below. */
+    static const unsigned short taken[] = {0xea00, 0xea01, 0x5001, 0x5201, 0x5202, 0x5204, 0xae01, 0x4158, 0x4155,
+                                           0x4300, 0x6801, 0x4e0d, 0x4e0e, 0x5702};
     const struct iap2_carplay* cp = l->cp;
     const int wl = cp->wireless;
     unsigned char b[2048], g[256];
@@ -438,6 +439,7 @@ static void carplay_start(struct link* l)
     csm_send(l, 0x4301, b, at);
     l->carplay_sent++;
     cp_reached(STOP_IAP2);
+    cp_step(STEP_WIFI, cp->wireless ? "Wireless: iPhone joining the Wi-Fi" : "CarPlay: waiting for the iPhone to connect");
 }
 
 /* NowPlayingUpdate: the media item (0: title 1, ...) and the playback (1: status 0, elapsed ms 1, queue index 2).
@@ -763,6 +765,8 @@ static int np_text(const unsigned char* g, unsigned len, unsigned id, char* out,
         return 0;
     if (l >= size)
         l = size - 1;
+    if (l >= sizeof(t))
+        l = sizeof(t) - 1;
     for (i = 0; i < l && v[i]; ++i)
         t[i] = v[i] == '\n' || v[i] == '\r' ? ' ' : (char)v[i];
     t[i] = 0;
@@ -773,17 +777,12 @@ static int np_text(const unsigned char* g, unsigned len, unsigned id, char* out,
 }
 
 /* The iPhone's route guidance for the instrument cluster: the same nav.state as oneplus_native writes for Android Auto
- * (read by nbt_cluster). 5202 = one manoeuvre of the route (1 index, 3 type, 4 road after it, 10 exit angle, counted
- * counter-clockwise: -90 = right); 5201 = the state (1: 1 = guiding), the distance to the next manoeuvre (10 metres, 11
- * text, 12 unit: 0 km, 1 mi, 2 m, 3 yd, 4 ft) and the coming manoeuvres' indices (13). Seen on the car 2026-11-24.
- * In 5202, 10 (several) are the angles of the junction's other roads and 11 is the exit's, clockwise from straight on:
- * 90 = right, -90 = left (car log 2026-11-24: a right turn has 11 = 90, a left turn -90).
- * 5204 = one lane picture (1 index, 2 per lane: 1 status, 0 = not to take, 2 angles, 3 the angle to drive); 5201 says
- * which one to show (16 index, 17 how many, 18 showing; car log 2026-11-24).
- * ponytail: the type numbers beyond 1, 2 and 11 and all of 5204 are from memory of the iAP2 specification; an unknown
- * type draws the straight arrow. Roundabouts are drawn from the exit angle, the other roads as stubs (exits=).
- * nav.state's angle is Android Auto's: the way round the roundabout from the entry (90 right, 180 straight on, 270
- * left), so 180 - the iPhone's. */
+ * (read by nbt_cluster). 5202 = one manoeuvre of the route (1 index, 3 type, 4 road after it, 10 other roads' angles,
+ * 11 exit angle clockwise from straight on: 90 = right, -90 = left); 5201 = the state (1: 1 = guiding, 6 = proceed to
+ * route), the distance to the next manoeuvre (10 metres, 11 text, 12 unit: 0 km, 1 mi, 2 m, 3 yd, 4 ft) and the coming
+ * manoeuvres' indices (13). 5204 = one lane picture (1 index, 2 per lane: 1 status, 0 = not to take, 2 angles, 3 the
+ * angle to drive); 5201 names which one to show (16 index, 18 showing). nav.state's roundabout angle is Android Auto's
+ * (90 right, 180 straight on, 270 left), so 180 - the iPhone's. */
 #define NAV_STATE "/fs/ram3/nbt-aa-native/nav.state"
 static struct {
     int type, angle;
@@ -1175,6 +1174,8 @@ static void link_in(struct link* l)
             if ((control & 0x40) && !l->normal && l->synced) {
                 l->normal = 1;
                 say("%s: link up", l->name);
+                cp_step(STEP_IDENTIFY, l->mode == IAP2_WIRED ? "CarPlay: the iPhone is checking the car"
+                                                             : "CarPlay: identification and authentication");
             }
             if (control == 0x40 && pn) {
                 if (seq == ((l->last_rx + 1) & 0xff)) {
@@ -1203,6 +1204,9 @@ int iap2_run(const struct iap2_io* io, const struct iap2_carplay* cp, int mode)
     l->cp = cp;
     l->mode = mode;
     l->name = mode == IAP2_BLUETOOTH ? "iap2-bt" : mode == IAP2_TUNNEL ? "iap2-tunnel" : "iap2";
+    /* the tunnel's comes after the screen: not shown (cp_step). Wired: the text of the stage before it again, which
+     * also takes the "Trust" question off the page once it was answered */
+    cp_step(STEP_LINK, mode == IAP2_WIRED ? "CarPlay: connecting to the iPhone" : "CarPlay: iAP2 link");
     l->sent_seq = l->wire_seq = l->acked = 99;
     l->peer_window = 1;
     l->marker_at = t0;

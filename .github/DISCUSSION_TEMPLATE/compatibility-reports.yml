@@ -1,0 +1,166 @@
+title: "Compatibility: <model> <year>"
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tell us how the release works on your car. Reports of things that do not work help as much as reports of things that do.
+        Do not post your VIN, phone numbers or other personal data.
+
+  - type: input
+    id: car
+    attributes:
+      label: Car model and build year
+      placeholder: F11 535i 2012
+    validations:
+      required: true
+
+  - type: dropdown
+    id: head_unit
+    attributes:
+      label: Head unit
+      options:
+        - NBT
+        - NBT Evo
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: software_level
+    attributes:
+      label: NBT software level (I-Stufe)
+      description: If known.
+      placeholder: F010-17-07-503
+
+  - type: input
+    id: cluster
+    attributes:
+      label: Instrument cluster
+      description: If known.
+      placeholder: 6WB
+
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and OS version
+      placeholder: iPhone 15, iOS 18.2
+    validations:
+      required: true
+
+  - type: input
+    id: release
+    attributes:
+      label: Installed release
+      description: Exact tag from the Releases page.
+      placeholder: v2026.12.09.17-4355f6bc
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install / uninstall
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: menu_entry
+    attributes:
+      label: Menu entry Multimedia → CarPlay / Android Auto
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: carplay
+    attributes:
+      label: CarPlay
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: android_auto
+    attributes:
+      label: Android Auto
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: picture
+    attributes:
+      label: Picture (wide / 16:9)
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: controller
+    attributes:
+      label: iDrive controller
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: cluster_navigation
+    attributes:
+      label: Navigation in the cluster
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: dropdown
+    id: reverse_camera
+    attributes:
+      label: Reverse camera while connected
+      options:
+        - Works
+        - Partially works
+        - Does not work
+        - Not tested
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: What partially works or does not work, and how to make it happen.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic logs
+      description: Optional. Use *Save diagnostic logs* in the installer and attach the ZIP here. Check it first for anything you do not want to share publicly (VIN, phone numbers, locations).

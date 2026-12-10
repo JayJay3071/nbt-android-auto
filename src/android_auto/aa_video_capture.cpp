@@ -32,6 +32,21 @@
 #include <deque>
 #include <vector>
 
+// The session's stage for the CarPlay / Android Auto page (2026-12-07): one line in /fs/ram3/nbt-aa-step, replaced at
+// each stage ("ready" once the first picture has arrived; the plugin then shows "Device connected"). The NBT-AAD core
+// calls it at the version exchange, the TLS handshake, the service discovery and the channel opening
+// (patches/nbt-aad-session-steps.patch); this file at the video configuration and the first frame.
+extern "C" void nbt_session_step(const char* what)
+{
+    FILE* f = fopen("/fs/ram3/nbt-aa-step.tmp", "w");
+    printf("AA_STEP %s\n", what);
+    if (!f)
+        return;
+    fprintf(f, "%s\n", what);
+    fclose(f);
+    rename("/fs/ram3/nbt-aa-step.tmp", "/fs/ram3/nbt-aa-step");
+}
+
 namespace {
 
 // ===== Android Auto navigation status (channel 10) -> nav.state for nbt_cluster (2026-11-08) ==========================
@@ -513,6 +528,14 @@ bool write_all(int fd, const unsigned char* p, size_t n)
 // one H.264 access unit (or codec config) from the session
 void save(Capture* c, const uint8_t* p, size_t n, uint64_t pts, bool config)
 {
+    static bool configured, pictured;   // the page's stage: once each (one session per run)
+    if (config && !configured) {
+        configured = true;
+        nbt_session_step("Android Auto: waiting for the picture");
+    } else if (!config && !pictured) {
+        pictured = true;
+        nbt_session_step("ready");
+    }
     pthread_mutex_lock(&c->mutex);
     if (c->live && !config && (c->error || c->frames >= c->frame_limit))
         video_consumed(c, 1);   // not taken: must not hold the phone's video window
@@ -549,7 +572,8 @@ void video(uint32_t, const uint8_t* p, size_t n, uint64_t pts, void* v)
 }
 
 // Android Auto sound into the car (2026-11-18, aa_media_out.hpp): the service sets NBT_AA_MEDIA_OUT to the io-amp input
-// of the Android Auto audio source (input_stereo_1 = connection f6) and offers the media channel to the phone.
+// of the Android Auto audio source (input_multich_0 = connection f3 since 2026-12-06; input_stereo_1 = f6 before) and
+// offers the media channel to the phone.
 void media_audio(uint8_t channel, const uint8_t* pcm, size_t len, uint64_t, void*)
 {
     nbt::mediaout::onAudio(channel, pcm, len);
@@ -688,17 +712,33 @@ void stop_live(int)
 //
 // nbt_knob writes "R <key> <delta>" (rotary) / "K <key> <0|1>" (key up/down) lines into this FIFO.
 // Opened O_RDWR so the FIFO never reports EOF when nbt_knob is not running. Only the keys declared on input channel 7
-// are accepted: HOME 3, BACK 4, CALL 5, DPAD 19..23, SEARCH 84, ROTARY 65536, MEDIA 65537, NAVIGATION 65538, and the
-// media keys PLAY_PAUSE 85, NEXT 87, PREVIOUS 88 (steering wheel, 2026-11-12; all in the DHU template's keycodes_supported).
+// are accepted: HOME 3, BACK 4, CALL 5, DPAD 19..23, SEARCH 84, ROTARY 65536, MEDIA 65537, NAVIGATION 65538, TEL 65540
+// (its dialer: "Open telephone in ... when pressing TEL", user 2026-12-06), and the media keys PLAY_PAUSE 85, NEXT 87,
+// PREVIOUS 88 (steering wheel, 2026-11-12; all in the DHU template's keycodes_supported, which lists 65536..65543).
 const char* const kInputFifo = "/fs/ram3/nbt-aa-native/input.fifo";
 
-// Car day/night for Android Auto's night mode (dark maps at night). This NBT has no day/night car data property, so the
-// headlights stand in: the HMI plugin writes CDS controls.headlights to this file as '{"headlights":N}'; 0 = day,
-// anything else = night. Returns 1 night, 0 day, -1 unknown (no file, or an error answer: keep what the phone has).
+// Car day/night for Android Auto's night mode (dark maps at night). "Color scheme" in Advanced (user 2026-12-06:
+// color-scheme in the package, "day" / "night") forces it; Automatic (no file) follows the headlights, as before: this
+// NBT has no day/night car data property, so the HMI plugin writes CDS controls.headlights to kHeadlightsFile as
+// '{"headlights":N}'; 0 = day, anything else = night. Returns 1 night, 0 day, -1 unknown (Automatic without the
+// headlights' value, or an error answer: keep what the phone has). Checked once a second, so a change applies at once.
 const char* const kHeadlightsFile = "/fs/ram3/nbt-aa-headlights";
+const char* const kColorSchemeFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/color-scheme";
 int car_night()
 {
     char b[96];
+    {
+        const int cfd = open(kColorSchemeFile, O_RDONLY);
+        if (cfd >= 0) {
+            const ssize_t cn = read(cfd, b, sizeof(b) - 1);
+            close(cfd);
+            if (cn > 0) {
+                b[cn] = 0;
+                if (!strncmp(b, "night", 5)) return 1;
+                if (!strncmp(b, "day", 3)) return 0;
+            }
+        }
+    }
     const int fd = open(kHeadlightsFile, O_RDONLY);
     if (fd < 0)
         return -1;
@@ -719,7 +759,7 @@ int car_night()
 bool allowed_key(unsigned k)
 {
     return k == 3 || k == 4 || k == 5 || (k >= 19 && k <= 23) || k == 84 || k == 85 || k == 87 || k == 88 ||
-           k == 65536 || k == 65537 || k == 65538;
+           k == 65536 || k == 65537 || k == 65538 || k == 65540;
 }
 
 struct InputLines {

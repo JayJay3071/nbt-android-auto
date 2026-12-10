@@ -24,7 +24,7 @@
  *
  * Threads
  *   main, inside NvKdLaunch: reads the FIFO, cuts it into access units, decodes, writes the picture as NV12 into a
- *     three-picture mailbox (the newest picture replaces one not yet taken); runs the window policy every <= 100 ms
+ *     three-picture mailbox (the newest picture replaces one not yet taken); runs the window policy every <= 20 ms
  *   display: takes the newest picture and, while the window is shown, uploads it (VideoFrame) and presents it
  *     (VideoRenderFrame); with nothing new for decoder.repeat ms, the last picture again (the car fades the window out
  *     when no picture comes for a short while: still screens such as YouTube Music flickered)
@@ -78,6 +78,11 @@
 #define RT_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 #define HIDDEN_FILE "/fs/ram3/nbt-aa-hidden"
 #define STATE_FILE "/fs/ram3/nbt-aa-state"
+/* written by the HMI plugin: gear (2 = reverse) and parking assistant (1 = on screen) */
+#define GEAR_FILE "/fs/ram3/nbt-aa-gear"
+#define PDC_FILE "/fs/ram3/nbt-aa-pdc"
+#define GEAR_REVERSE 2
+#define PDC_ON 1
 #define LAYER_VIDEO 1052
 #define STREAM_ID (-28)   /* -> layer 1024, EARLYVIDEO */
 
@@ -146,7 +151,7 @@ static struct {
     void* nv;
     void* stream;
     void* buffers[BUFFERS];
-    int w, h, out_h, ready;
+    int w, h, buf_w, out_h, ready;
     void* wal;
     wal_place_fn place;
     wal_order_fn order;
@@ -166,10 +171,14 @@ struct picture {
 static struct {
     struct picture pic[3];
     int writing, newest, showing, fresh;
+    int pause_req, paused, clear_have;
     pthread_mutex_t lock;
     pthread_cond_t posted;
+    pthread_cond_t state;
 } g_box = {.writing = 0, .newest = 1, .showing = 2, .lock = PTHREAD_MUTEX_INITIALIZER,
-           .posted = PTHREAD_COND_INITIALIZER};
+           .state = PTHREAD_COND_INITIALIZER};
+/* g_box.posted is made in main(): it waits on CLOCK_MONOTONIC (the display thread's timed wait) */
+static clockid_t g_wait_clock = CLOCK_MONOTONIC;   /* the clock that wait really counts on (main()) */
 
 static struct {
     volatile int shown;   /* -1 not set yet */
@@ -188,8 +197,10 @@ static struct {
     unsigned long total;
 } g_stat;
 
-/* pictures shown since the start (repeats not counted), for the frame rate overlay (decoder.showfps); under g_box.lock */
+/* pictures shown since the start (repeats not counted) and decoded stream size, for the frame rate overlay
+ * (decoder.showfps); under g_box.lock */
 static unsigned long g_fps_shown;
+static int g_fps_w, g_fps_h;
 
 static AVCodecContext* g_dec;
 static AVFrame* g_frame;
@@ -197,6 +208,7 @@ static AVFrame* g_frame;
 static struct {
     int active;                       /* this stream is decoded by the car */
     int failed;                       /* not for this program any more: the CPU path */
+    int reconf_first;                 /* log the first picture decoded after an in-place stream reconfigure */
     AVVDPAUContext* ctx;
     void* surf[HW_HANDLES + 1];       /* the car's surface for each handle, 0 = none yet */
     void* table[2 * (HW_HANDLES + 1)];/* reference table for VideoDecode: row = handle */
@@ -284,8 +296,11 @@ static int car_open(void)
 }
 
 static void panel_open(void);
-static void sub_mixer(int w, int h, int out_h);
+static void panel_reset_for_reconfigure(void);
+static void sub_mixer(int w, int h, int buf_w, int out_h);
 static void vol_base(int muted, int type);
+static void display_pause(void);
+static void display_resume(void);
 
 /* the stream, sized like the first picture: decoder 0 = pictures from VideoFrame, DECODER_H264 = from VideoDecode;
  * source = the part of the picture shown, destination = where it goes in the stream's buffers (both 0 = the whole
@@ -312,7 +327,7 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         car_release(0);
         return -1;
     }
-    sub_mixer(w, h, out_h);
+    sub_mixer(w, h, w, out_h);
     for (int i = 0; i < BUFFERS; ++i) {
         r = ((nv_buffer_fn)nv_method(nv, NV_BUFFER))(nv, &g_car.buffers[i], (uint32_t)w, (uint32_t)out_h, 0.0f, 0);
         if (r < 0) {
@@ -332,6 +347,7 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
     ((nv_rect_fn)nv_method(nv, NV_DEST))(nv, g_car.stream, destination ? destination : &all);
     g_car.w = w;
     g_car.h = h;
+    g_car.buf_w = w;
     g_car.out_h = out_h;
     g_car.ready = 1;
     {   /* for native_service: a car stream was set up in this boot (another nbt_decoder would need a reboot) */
@@ -1007,37 +1023,37 @@ static struct {
 } g_vol = {-1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 /* the frame rate overlay's state (fps_policy) */
-enum { FPS_W = 104, FPS_H = 34, FPS_X = 12, FPS_Y = 12, FPS_RADIUS = 8 };
+enum { FPS_W = 232, FPS_H = 34, FPS_X = 12, FPS_Y = 12, FPS_RADIUS = 8 };
 static struct {
     int on;               /* decoder.showfps */
     int value;            /* the number in the frame, -1 none */
+    int w, h;             /* the resolution in the frame */
     unsigned long last;   /* g_fps_shown at the last second */
     long long at;
-} g_fps = {0, -1, 0, 0};
+} g_fps = {0, -1, 0, 0, 0, 0};
 
 /* ---- where the overlays go (2026-12-03, not car-tested) ----
  * CarPlay's dock and Android Auto's rail, the phone's navigation bar, run down the driver's side of the picture
  * (/fs/ram3/nbt-aa-drive-side, written by native_service: "left" or "right"; none = left). Every overlay drawn into
  * the subpicture (the trip box, the volume popup, the frame rate box) stays clear of it:
- *   default: the volume popup centred as before, pushed past the bar only if it would reach it; the trip box at the
- *     edge away from the bar (the right edge as before; the left one for a bar on the right); the frame rate box in the
- *     top corner, past the bar's width when the bar is on its side
- *   "Alternative overlay position" (Advanced, decoder.altoverlay in the package, off by default): the trip box only
- *     (car 2026-12-03: the user wants the volume popup and the frame rate box where they are by default). It goes
- *     next to the bar, ALT_TRIP_INTO_BAR px into the bar's assumed width (the user's place, seen in the car: 33 px
- *     left of the bar's edge with CarPlay's 140) and ALT_TRIP_DROP px below its default height; mirrored with the
- *     bar on the right
+ *   the volume popup centred as before, pushed past the bar only if it would reach it; the frame rate box in the top
+ *     corner, past the bar's width when the bar is on its side
+ *   the trip box (user 2026-12-06: "Trip / Vehicle overlay: Right / Left" in Advanced, decoder.altoverlay in the
+ *     package, none = right; the side is the driver's choice, the steering wheel's side does not move it): at the right
+ *     or left edge as always; when the bar runs down that side, next to it instead, ALT_TRIP_INTO_BAR px into the bar's
+ *     assumed width and ALT_TRIP_DROP px below its default height (the user's place, seen in the car on 2026-12-03:
+ *     33 px left of the bar's edge with CarPlay's 140). Until 2026-12-06 the default was the edge away from the bar
+ *     and the setting ("Alternative overlay position") the place next to it
  * decoder.panelx / decoder.panely still place the trip box exactly when they exist. The bar's width differs:
  * CAR-INPUT(cp-navbar-width) / CAR-INPUT(aa-navbar-width): provisional, a little wider than it looks to be, so the
  * overlays rather keep away too far; decoder.cpbar / decoder.aabar (pixels, in the package) override them while they
  * are measured. Which phone it is: kind= in STATE_FILE (none yet: CarPlay's width, the wider). All of it is read
- * once a second (settings_poll) and applies at once: what is in the picture moves. The alternative place is the user's
- * (2026-12-03, the user's final values: 128 px lower than its default place, 33 px into the bar). */
+ * once a second (settings_poll) and applies at once: what is in the picture moves. */
 enum { CP_NAVBAR_W = 140, AA_NAVBAR_W = 110, ALT_TRIP_DROP = 128, ALT_TRIP_INTO_BAR = 33 };
 static struct {
     int right;   /* the bar is on the right (right-hand drive) */
     int bar;     /* its width now (CarPlay's or Android Auto's) */
-    int alt;     /* decoder.altoverlay */
+    int left;    /* the trip box on the left (decoder.altoverlay), else on the right */
 } g_lay = {0, CP_NAVBAR_W, 0};
 
 /* a palette entry as OnSubPicturePalette reads it: Y, Cr, Cb (BT.601 video range), each colour channel truncated and
@@ -1121,10 +1137,10 @@ static int panel_possible(int w, int out_h)
     return g_opt.width >= PANEL_X + PANEL_W && w == g_opt.width && out_h == g_opt.height;
 }
 
-static void sub_mixer(int w, int h, int out_h)
+static void sub_mixer(int w, int h, int buf_w, int out_h)
 {
     g_sub_mixer = 0;
-    if (!panel_possible(w, out_h))
+    if (!panel_possible(buf_w, out_h))
         return;
     nvva_mixer_create_fn create = (nvva_mixer_create_fn)dlsym(g_car.lib, "NVVAVideoMixerCreate");
     nvva_destroy_fn destroy = (nvva_destroy_fn)dlsym(g_car.lib, "NVVADeviceObjectDestroy");
@@ -1163,16 +1179,29 @@ static void panel_geometry(void)
     g_panel.h = g_panel.paged ? PANEL_PAGED_H : PANEL_H;
     {   /* clear of the navigation bar (g_lay); decoder.panelx / decoder.panely win when they exist */
         const int fw = g_opt.width, edge = fw - (PANEL_X + PANEL_W);   /* 21 px from the right edge, as always */
-        int x = g_lay.right ? edge : PANEL_X + PANEL_W - g_panel.w, y = PANEL_Y;
-        if (g_lay.alt) {   /* the trip box only: next to the bar, partly into its assumed width */
+        int x = g_lay.left ? edge : PANEL_X + PANEL_W - g_panel.w, y = PANEL_Y;
+        if (g_lay.left != g_lay.right) {   /* the bar runs down the chosen side: next to it, partly into its width */
             const int in = g_lay.bar > ALT_TRIP_INTO_BAR ? g_lay.bar - ALT_TRIP_INTO_BAR : 0;
-            x = g_lay.right ? fw - in - g_panel.w : in;
+            x = g_lay.left ? in : fw - in - g_panel.w;
             y = PANEL_Y + ALT_TRIP_DROP;
         }
         g_sub.x = (int)read_number(RT_DIR "/decoder.panelx", x);
         g_sub.y = (int)read_number(RT_DIR "/decoder.panely", y);
     }
     corner_mask();
+}
+
+static void panel_reset_for_reconfigure(void)
+{
+    if (g_sub.live) {
+        const int r = ((nv_sub_abort_fn)nv_method(g_car.nv, NV_SUB_ABORT))(g_car.nv, g_car.stream);
+        say("panel: aborting subpicture for reconfigure (0x%08x)", r);
+    }
+    g_sub.stream = 0;
+    g_sub.live = 0;
+    g_sub_live = 0;
+    g_panel.ok = 0;
+    g_panel.shown = 0;
 }
 
 /* after a stream is set up: the subpicture as large as its buffers, the palette, the box's settings */
@@ -1186,14 +1215,16 @@ static void panel_open(void)
     g_sub_live = g_sub_failed = 0;
     g_sub.box_in = g_sub.vol_in = g_sub.fps_in = g_sub.live = g_sub.upload = 0;
     g_fps.on = 0;
+    g_fps.at = 0;
     g_fps.value = -1;
+    g_fps.w = g_fps.h = 0;
     g_vol.seq = -1;
     if (g_opt.width < PANEL_X + PANEL_W) {
         say("panel: window only %d wide (split screen), no box", g_opt.width);
         return;
     }
-    if (!panel_possible(g_car.w, g_car.out_h)) {   /* the box would be scaled with the picture */
-        say("panel: stream buffers %dx%d, window %dx%d: no box", g_car.w, g_car.out_h, g_opt.width, g_opt.height);
+    if (!panel_possible(g_car.buf_w, g_car.out_h)) {   /* the box would be scaled with the picture */
+        say("panel: stream buffers %dx%d, window %dx%d: no box", g_car.buf_w, g_car.out_h, g_opt.width, g_opt.height);
         return;
     }
     if (!g_sub_mixer)
@@ -1214,7 +1245,7 @@ static void panel_open(void)
         }
     }
     free(g_sub.frame);
-    g_sub.fw = g_car.w;
+    g_sub.fw = g_car.buf_w;
     g_sub.fh = g_car.out_h;
     g_sub.frame = (uint8_t*)calloc((size_t)g_sub.fw * g_sub.fh, 1);
     if (!g_sub.frame) {
@@ -1519,6 +1550,9 @@ static void vol_policy(long long now)
             if (!fgets(line, sizeof(line), f))
                 line[0] = 0;
             fclose(f);
+        } else if (g_vol.seq == -1) {
+            /* No volume file yet at startup: the first user volume change (seq 1) should show the popup. */
+            g_vol.seq = 0;
         }
         if (sscanf(line, "%ld %d %d %d %d", &seq, &level, &max, &muted, &type) >= 3 && seq != g_vol.seq) {
             const int first = g_vol.seq == -1;
@@ -1584,10 +1618,13 @@ static int round_cover(int col, int row, int w, int h, double r0, double inset)
     return in;
 }
 
-static void fps_draw(int value)
+static void fps_draw(int value, int w, int h)
 {
-    char text[16];
-    snprintf(text, sizeof(text), "%d fps", value);
+    char text[32];
+    if (w > 0 && h > 0)
+        snprintf(text, sizeof(text), "%dx%d  %d fps", w, h, value);
+    else
+        snprintf(text, sizeof(text), "%d fps", value);
     static uint8_t cov[FPS_W * FPS_H];
     memset(cov, 0, sizeof(cov));
     int x = 0;
@@ -1634,11 +1671,12 @@ static int fps_y(void)
     return FPS_Y;
 }
 
-/* once a second: the frame rate into the overlay while it is on and the window is shown */
+/* once a second: the resolution and frame rate into the overlay while it is on and the window is shown */
 static void fps_policy(long long now)
 {
     pthread_mutex_lock(&g_box.lock);
     const unsigned long shown = g_fps_shown;
+    const int w = g_fps_w, h = g_fps_h;
     pthread_mutex_unlock(&g_box.lock);
     const long long dt = g_fps.at ? now - g_fps.at : 0;
     const int value = dt > 0 ? (int)((shown - g_fps.last) * 1000 / dt) : -1;
@@ -1650,15 +1688,18 @@ static void fps_policy(long long now)
             sub_put(fps_x(), fps_y(), FPS_W, FPS_H, 0);
             g_sub.fps_in = 0;
             g_fps.value = -1;
+            g_fps.w = g_fps.h = 0;
         }
         return;
     }
-    if (g_sub.fps_in && value == g_fps.value)
+    if (g_sub.fps_in && value == g_fps.value && w == g_fps.w && h == g_fps.h)
         return;
-    fps_draw(value);
+    fps_draw(value, w, h);
     sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
     g_sub.fps_in = 1;
     g_fps.value = value;
+    g_fps.w = w;
+    g_fps.h = h;
 }
 
 /* the first word of a small file: "left" / "right" -> 0 / 1; -1 neither or no file */
@@ -1695,8 +1736,8 @@ static void layout_poll(void)
     const long wanted = carplay ? read_number(RT_DIR "/decoder.cpbar", CP_NAVBAR_W)
                                 : read_number(RT_DIR "/decoder.aabar", AA_NAVBAR_W);
     const int bar = wanted < 0 ? 0 : wanted > g_sub.fw / 2 ? g_sub.fw / 2 : (int)wanted;
-    const int alt = access(RT_DIR "/decoder.altoverlay", F_OK) == 0;
-    if (right == g_lay.right && bar == g_lay.bar && alt == g_lay.alt)
+    const int left = access(RT_DIR "/decoder.altoverlay", F_OK) == 0;
+    if (right == g_lay.right && bar == g_lay.bar && left == g_lay.left)
         return;
     /* out of the picture at the old places, back in at the new ones */
     const int vol_in = g_sub.vol_in && !g_vol.fade, fps_in = g_sub.fps_in;
@@ -1710,7 +1751,7 @@ static void layout_poll(void)
     box_take();
     g_lay.right = right;
     g_lay.bar = bar;
-    g_lay.alt = alt;
+    g_lay.left = left;
     panel_geometry();
     g_sub.dirty = 1;   /* the box back at its new place (panel_policy) */
     if (vol_in) {
@@ -1719,9 +1760,10 @@ static void layout_poll(void)
     }
     if (fps_in)
         sub_put(fps_x(), fps_y(), FPS_W, FPS_H, g_fps_px);
-    say("overlays: %s's navigation bar on the %s, %d px; %s position (box at %d,%d, volume at %d,%d, frame rate at "
-        "%d,%d)", carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
-        alt ? "alternative" : "default", g_sub.x, g_sub.y, vol_x(), vol_y(), fps_x(), fps_y());
+    say("overlays: %s's navigation bar on the %s, %d px; trip box on the %s%s (box at %d,%d, volume at %d,%d, frame "
+        "rate at %d,%d)", carplay ? "CarPlay" : "Android Auto", right ? "right" : "left", g_lay.bar,
+        left ? "left" : "right", left != right ? ", next to the bar" : "", g_sub.x, g_sub.y, vol_x(), vol_y(), fps_x(),
+        fps_y());
 }
 
 /* once a second: the settings iDrive's menu changes while we run (aa_entry_plugin): the box's size, the volume popup,
@@ -1809,6 +1851,30 @@ static void panel_policy(void)
 /* the newest picture; with nothing new for repeat_ms while the window is shown, the last one again: the car fades the
  * window out when no picture comes for a short while (car 2026-11-19: YouTube Music, ~6 pictures/s, the picture and
  * iDrive's page alternating about twice a second; Waze at ~30/s was steady) */
+static void display_pause(void)
+{
+    if (!g_display_started)
+        return;
+    pthread_mutex_lock(&g_box.lock);
+    g_box.pause_req = 1;
+    g_box.clear_have = 1;
+    g_box.fresh = 0;
+    pthread_cond_broadcast(&g_box.posted);
+    while (!g_box.paused && !g_quit)
+        pthread_cond_wait(&g_box.state, &g_box.lock);
+    pthread_mutex_unlock(&g_box.lock);
+}
+
+static void display_resume(void)
+{
+    if (!g_display_started)
+        return;
+    pthread_mutex_lock(&g_box.lock);
+    g_box.pause_req = 0;
+    pthread_cond_broadcast(&g_box.posted);
+    pthread_mutex_unlock(&g_box.lock);
+}
+
 static void* display_thread(void* arg)
 {
     (void)arg;
@@ -1816,22 +1882,40 @@ static void* display_thread(void* arg)
     for (;;) {
         pthread_mutex_lock(&g_box.lock);
         int repeat = 0;
-        while (!g_box.fresh && !g_quit && !repeat) {
+        for (;;) {
+            if (g_quit) {
+                pthread_cond_broadcast(&g_box.state);
+                pthread_mutex_unlock(&g_box.lock);
+                return 0;
+            }
+            if (g_box.clear_have) {
+                have = 0;
+                g_box.clear_have = 0;
+            }
+            if (g_box.pause_req) {
+                g_box.paused = 1;
+                pthread_cond_broadcast(&g_box.state);
+                pthread_cond_wait(&g_box.posted, &g_box.lock);
+                continue;
+            }
+            g_box.paused = 0;
+            if (g_box.fresh || repeat)
+                break;
             if (!have || g_win.shown != 1 || g_opt.repeat_ms <= 0) {
                 pthread_cond_wait(&g_box.posted, &g_box.lock);
                 continue;
             }
+            /* on the clock g_box.posted waits on (main()): the car sets its calendar clock while it runs, and a
+             * wait against that one ends far too early or, after a step back, that much too late: no repeats then,
+             * and the car fades a window that gets no picture */
             struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until);
+            clock_gettime(g_wait_clock, &until);
             until.tv_nsec += g_opt.repeat_ms % 1000 * 1000000;
             until.tv_sec += g_opt.repeat_ms / 1000 + until.tv_nsec / 1000000000;
             until.tv_nsec %= 1000000000;
-            if (pthread_cond_timedwait(&g_box.posted, &g_box.lock, &until) == ETIMEDOUT && !g_box.fresh)
+            if (pthread_cond_timedwait(&g_box.posted, &g_box.lock, &until) == ETIMEDOUT && !g_box.fresh &&
+                !g_box.pause_req)
                 repeat = 1;
-        }
-        if (g_quit) {
-            pthread_mutex_unlock(&g_box.lock);
-            return 0;
         }
         if (!repeat) {
             const int take = g_box.newest;
@@ -1849,7 +1933,7 @@ static void* display_thread(void* arg)
     }
 }
 
-static void post_picture(void)
+static void post_picture(int w, int h)
 {
     static int started;
     pthread_mutex_lock(&g_box.lock);
@@ -1859,6 +1943,10 @@ static void post_picture(void)
     if (g_box.fresh)
         ++g_stat.replaced;
     g_box.fresh = 1;
+    if (w > 0 && h > 0) {
+        g_fps_w = w;
+        g_fps_h = h;
+    }
     pthread_cond_signal(&g_box.posted);
     pthread_mutex_unlock(&g_box.lock);
     if (!started) {
@@ -1923,11 +2011,51 @@ static int debug_interaction(long long now)
     return on;
 }
 
+/* first number in the file ('{"gear":2}'), -1 if none */
+static int car_value(const char* path)
+{
+    char text[64];
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    const ssize_t n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = 0;
+    const char* d = text;
+    while (*d && (*d < '0' || *d > '9'))
+        ++d;
+    return *d ? atoi(d) : -1;
+}
+
+/* 2: reverse just engaged (for 1 s), 1: parking assistant on, 0: neither.
+ * Our picture has to stop at once: the window server needs about 0.25 s of silence from our stream before the
+ * camera's stream starts, otherwise it asserts when the camera closes and the head unit resets (DECODER.md). */
+static int camera_coming(long long now)
+{
+    static long long read_at, reverse_until;
+    static int gear = -1, pdc = -1;
+    if (now >= read_at) {
+        read_at = now + 20;
+        /* the plugin empties the file before writing: no number keeps the last value */
+        const int g = car_value(GEAR_FILE), p = car_value(PDC_FILE);
+        if (g >= 0) {
+            if (g == GEAR_REVERSE && gear != GEAR_REVERSE)
+                reverse_until = now + 1000;
+            gear = g;
+        }
+        if (p >= 0)
+            pdc = p;
+    }
+    return now < reverse_until ? 2 : pdc == PDC_ON;
+}
+
 static void window_policy(void)
 {
     const long long now = now_ms();
+    const int camera = camera_coming(now);   /* 2: reverse just engaged, 1: parking assistant on */
     /* a picture of this session first: the stream still holds the previous session's last one */
-    int show = g_win.last_picture && access(HIDDEN_FILE, F_OK) != 0 && session_running(now) && !debug_interaction(now);
+    int show = g_win.last_picture && access(HIDDEN_FILE, F_OK) != 0 && session_running(now) && !debug_interaction(now) &&
+               camera != 2;
     if (show && g_opt.stale_ms && now - g_win.last_picture >= g_opt.stale_ms) {
         if (!g_win.stale_said)
             say("window: no picture for %ld ms, hidden", g_opt.stale_ms);
@@ -1939,7 +2067,7 @@ static void window_policy(void)
     else {
         if (!g_win.hide_from)
             g_win.hide_from = now + 400;
-        if (g_win.shown == 1 && now < g_win.hide_from)
+        if (g_win.shown == 1 && now < g_win.hide_from && !camera)
             show = 1;   /* not yet */
     }
     if (!g_car.ready || (show == g_win.shown && now < g_win.refresh_at)) {
@@ -1947,7 +2075,8 @@ static void window_policy(void)
         return;
     }
     if (show != g_win.shown)
-        say("window: %s", show ? "shown" : "hidden");
+        say("window: %s%s", show ? "shown" : "hidden",
+            show || !camera ? "" : camera == 2 ? " at once (reverse)" : " at once (parking assistant)");
     window_set(show);
     g_win.shown = show;
     g_win.refresh_at = now + 2000;
@@ -2058,9 +2187,12 @@ static VdpStatus hw_render(VdpDecoder decoder, VdpVideoSurface target, VdpPictur
                 dt / 1000, g_hw.pictures, (unsigned)target, (unsigned)count, (int)pic->slice_count);
         return hw_failed(VDP_STATUS_ERROR);
     }
-    if (!g_hw.pictures)
-        say("hw: first picture decoded by the car in %lld ms (surface %p, %d slices, frame_num %u, %s)", dt / 1000,
-            surface, (int)pic->slice_count, (unsigned)pic->frame_num, pic->is_reference ? "reference" : "not a reference");
+    if (!g_hw.pictures || g_hw.reconf_first) {
+        say("hw: first picture%s decoded by the car in %lld ms (surface %p, %d slices, frame_num %u, %s)",
+            g_hw.reconf_first ? " after reconfigure" : "", dt / 1000, surface, (int)pic->slice_count,
+            (unsigned)pic->frame_num, pic->is_reference ? "reference" : "not a reference");
+        g_hw.reconf_first = 0;
+    }
     if (!g_hw.surf[target])
         say("hw: handle %u = surface %p", (unsigned)target, surface);
     g_hw.surf[target] = surface;
@@ -2093,6 +2225,70 @@ static int hw_get_buffer(AVCodecContext* avctx, AVFrame* frame, int flags)
     return AVERROR(ENOMEM);
 }
 
+/* Reconfigure the already-open hardware INvVideo stream in-place for a new coded resolution (e.g. CarPlay 1280x480
+ * <-> Android Auto 1280x720) without touching the KD/WAL stream or its RGB output buffers.
+ * Verified in libnmsdk.so (2014): CNvVideoKDWM::OnVideoConfigure calls CVideo::Destroy() when already configured,
+ * cleanly freeing the old NVVADecoder, mixer, 20 NV24 surfaces and subpicture surface while leaving the KD stream
+ * (CVideo + 0x130), buffer map (+0x140), m_streamCreated (+0x158) and output buffers intact. OnVideoConfigure resets
+ * the 8-bit KD frame sequence counter at CVideo + 0x15c (used by OnVideoRenderFrame's _NVVAOffsetAcquireRelease), so
+ * we preserve it around VideoConfigure to avoid "buffer increment mismatch" in nvkdserver. */
+enum { CVIDEO_SEQ_AT = 0x15c };
+
+static int car_reconfigure_hw(int w, int h, int pic_w, int pic_h)
+{
+    const int rows = shown_rows(pic_h);
+    const struct rect source = {0, 0, (uint32_t)pic_w, (uint32_t)rows};
+    const struct rect destination = {0, 0, (uint32_t)g_car.buf_w, (uint32_t)g_car.out_h};
+    const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)g_opt.fps, 0, DECODER_H264, 0, 0, 0,
+                                    50000000u, 0, HW_HANDLES, STREAM_ID};
+    void* nv = g_car.nv;
+    uint32_t* const seq_slot = (uint32_t*)((uint8_t*)g_car.stream + CVIDEO_SEQ_AT);
+
+    display_pause();
+    for (int i = 0; i < 3; ++i) {
+        if (g_box.pic[i].hw)
+            av_frame_unref(g_box.pic[i].hw);
+        g_box.pic[i].surface = 0;
+    }
+    memset(g_hw.surf, 0, sizeof(g_hw.surf));
+    memset(g_hw.table, 0, sizeof(g_hw.table));
+    g_hw.in_a_row = 0;
+    {
+        int busy = 0;
+        for (int i = 1; i <= HW_HANDLES; ++i)
+            busy += g_hw.in_use[i] != 0;
+        if (busy)
+            say("hw: note: %d handle(s) still marked in_use before reconfigure", busy);
+    }
+
+    panel_reset_for_reconfigure();
+
+    const uint32_t saved_seq = *seq_slot;
+    say("hw: reconfiguring stream %dx%d -> %dx%d (picture %dx%d, %d rows shown, buffers %dx%d, seq %u)", g_car.w,
+        g_car.h, w, h, pic_w, pic_h, rows, g_car.buf_w, g_car.out_h, (unsigned)saved_seq);
+
+    const int r = ((nv_configure_fn)nv_method(nv, NV_CONFIGURE))(nv, g_car.stream, &conf);
+    *seq_slot = saved_seq;
+    if (r < 0) {
+        say("hw: VideoConfigure reconfigure %dx%d -> %dx%d failed 0x%08x", g_car.w, g_car.h, w, h, r);
+        g_car.ready = 0;
+        g_hw.active = 0;
+        display_resume();
+        return -1;
+    }
+    sub_mixer(w, h, g_car.buf_w, g_car.out_h);
+    const int rs = ((nv_rect_fn)nv_method(nv, NV_SOURCE))(nv, g_car.stream, &source);
+    const int rd = ((nv_rect_fn)nv_method(nv, NV_DEST))(nv, g_car.stream, &destination);
+    g_car.w = w;
+    g_car.h = h;
+    panel_open();
+    g_hw.reconf_first = 1;
+    display_resume();
+    say("hw: stream reconfigured to %dx%d (buffers %dx%d, src 0x%08x, dst 0x%08x, seq %u restored)", w, h, g_car.buf_w,
+        g_car.out_h, rs, rd, (unsigned)*seq_slot);
+    return 0;
+}
+
 /* FFmpeg asks for the output format once it knows the stream (SPS): the car decodes it if it takes the decoder */
 static enum AVPixelFormat hw_get_format(AVCodecContext* avctx, const enum AVPixelFormat* formats)
 {
@@ -2102,8 +2298,8 @@ static enum AVPixelFormat hw_get_format(AVCodecContext* avctx, const enum AVPixe
     if (*f == AV_PIX_FMT_VDPAU && !g_hw.failed && !g_opt.bench) {
         const int w = avctx->coded_width, h = avctx->coded_height;
         if (g_car.ready && g_hw.active && (w != g_car.w || h != g_car.h)) {
-            say("hw: the stream changed to %dx%d (the car decodes %dx%d)", w, h, g_car.w, g_car.h);
-            hw_give_up("picture size changed");
+            if (car_reconfigure_hw(w, h, avctx->width, avctx->height) != 0)
+                return AV_PIX_FMT_NONE;
         }
         if (!g_car.ready) {
             const int rows = shown_rows(avctx->height);
@@ -2157,7 +2353,7 @@ static int decoder_open(void)
         g_dec->get_buffer2 = hw_get_buffer;
         g_dec->refcounted_frames = 1;   /* the frames we hold keep their surface (decode() unrefs g_frame) */
         for (int i = 0; i < 3; ++i)
-            if (!(g_box.pic[i].hw = av_frame_alloc()))
+            if (!g_box.pic[i].hw && !(g_box.pic[i].hw = av_frame_alloc()))
                 return -1;
     }
     if (avcodec_open2(g_dec, codec, 0) < 0)
@@ -2166,6 +2362,23 @@ static int decoder_open(void)
     say("decoder: FFmpeg %s H.264, SIMD%s%s%s", av_version_info(), cpu & AV_CPU_FLAG_SSE2 ? " SSE2" : "",
         cpu & AV_CPU_FLAG_SSSE3 ? " SSSE3" : "", cpu & AV_CPU_FLAG_SSE4 ? " SSE4.1" : "");
     return 0;
+}
+
+static void decoder_reset(void)
+{
+    /* Reopen only FFmpeg's H.264 parser between sessions so switching between CarPlay (Apple VideoToolbox) and
+     * Android Auto (MediaCodec) starts with clean SPS/PPS/DPB state while keeping the car's INvVideo stream and
+     * hardware surfaces alive for the whole boot. */
+    if (g_dec)
+        avcodec_free_context(&g_dec);
+    if (g_frame)
+        av_frame_free(&g_frame);
+    if (g_hw.ctx)
+        av_freep(&g_hw.ctx);
+    g_hw.in_a_row = 0;
+    pthread_mutex_lock(&g_box.lock);
+    g_fps_w = g_fps_h = 0;
+    pthread_mutex_unlock(&g_box.lock);
 }
 
 /* I420 -> NV12 into the picture being written */
@@ -2245,7 +2458,7 @@ static void picture_out(const AVFrame* f)
         }
         p->surface = g_hw.surf[handle];
         p->number = g_stat.total;
-        post_picture();
+        post_picture(f->width > 0 ? f->width : g_car.w, f->height > 0 ? f->height : g_car.h);
         return;
     }
     if (f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P) {
@@ -2280,7 +2493,7 @@ static void picture_out(const AVFrame* f)
     struct picture* p = &g_box.pic[g_box.writing];
     to_nv12(f, p);
     p->number = g_stat.total;
-    post_picture();
+    post_picture(f->width, f->height);
 }
 
 /* ---- Annex B -> access units ---- */
@@ -2332,7 +2545,8 @@ static int read_session(int fd)
             fd_set in;
             FD_ZERO(&in);
             FD_SET(fd, &in);
-            struct timeval wait = {0, 100000};
+            /* 20 ms: reverse has to be seen quickly (camera_coming) */
+            struct timeval wait = {0, 20000};
             if (select(fd + 1, &in, 0, 0, &wait) <= 0)
                 continue;
         }
@@ -2445,8 +2659,7 @@ static int run(void)
         g_win.shown = 0;
         g_win.last_picture = 0;
         g_win.stale_said = 0;
-        if (g_dec)
-            avcodec_flush_buffers(g_dec);
+        decoder_reset();
     }
     say("stopping: window hidden, stream closed");
     car_close();
@@ -2500,6 +2713,23 @@ int main(int argc, char** argv)
     }
     if (!g_opt.input)
         return usage();
+    {   /* as nbt_carplay's cond_init_mono() (cp_clock.h), which runs on the same head unit */
+        pthread_condattr_t a;
+        int made = 0;
+        if (pthread_condattr_init(&a) == 0) {
+            if (pthread_condattr_setclock(&a, CLOCK_MONOTONIC) == 0)
+                made = pthread_cond_init(&g_box.posted, &a) == 0;
+            pthread_condattr_destroy(&a);
+        }
+        if (!made) {   /* as it was before: the calendar clock, for the wait and for its end alike */
+            g_wait_clock = CLOCK_REALTIME;
+            say("nbt_decoder: no condition variable on CLOCK_MONOTONIC: the repeat timer counts on the calendar clock");
+            if (pthread_cond_init(&g_box.posted, 0) != 0) {
+                say("nbt_decoder: no condition variable");
+                return 2;
+            }
+        }
+    }
     g_opt.stale_ms = read_number("decoder.stale", 5000);
     g_opt.repeat_ms = read_number(RT_DIR "/decoder.repeat", 50);
     signal(SIGTERM, on_signal);

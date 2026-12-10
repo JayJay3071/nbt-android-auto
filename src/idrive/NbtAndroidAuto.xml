@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- "CarPlay / Android Auto" under ConnectedDrive: applicationType "OnlineServices" (application 7 in HmiMain3D's
-     hmigen_generationrules.pbg, the menu of BMW's online apps; user 2026-12-04). Under Multimedia (application 1) until
-     then: there, after the parking screen, iDrive returned to the screen of the current audio source, which ours does
-     not have, and stayed on the parking screen (docs/PARKING-RETURN.md). Every id in this file
+<!-- "CarPlay / Android Auto": applicationType "CarSharing" (user 2026-12-06: no menu entry anywhere, and ConnectedDrive
+     left alone; the page is opened by a long BACK and "Open when connected"). Application 16 in
+     HmiMain3D's hmigen_generationrules.pbg, whose main-menu row only exists with car sharing coded, so no row of iDrive's
+     leads to our page. Earlier the same day "TerminalUI" (application 7, as OnlineServices, the ConnectedDrive menu,
+     2026-12-04 to 12-06): no entry either, but iDrive's ConnectedDrive row reopened our page (it reopens application 7's
+     last screen). Emulator 2026-12-06 with CarSharing: start at boot and a long BACK open the page, ConnectedDrive opens
+     its own screen, the main menu is unchanged. Car 2026-12-04 (application 7): after the parking screen iDrive came back
+     into our app by itself (docs/PARKING-RETURN.md); for application 16 that is still to be tried in the car. Under Multimedia (application 1) until 2026-12-04: there, after the parking screen, iDrive
+     returned to the screen of the current audio source, which ours does not have, and stayed on the parking screen. Every id in this file
      is unique across actions, models, components, states and events (car 2026-11-12: a model with an action's id broke
      that action). Checkboxes are raActions with an raBoolModel, as in the NBT-AAD reference's NbtAad.xml; the plugin
      handles the action and sets the model. The main page: hold state 13 (iDrive's TerminalUI page type, nothing
-     selectable), opened by the entry, start at boot and the plugin's focus events (user 2026-12-04: the menu page 10 and
-     the status page 14 are gone; Connect automatically and Listen to ... are on page 40, reached with OPTION). -->
+     selectable), opened by the entry and by the plugin's actionEvent 785 (start at boot, show requests; user
+     2026-12-06: no focus events any more) (user 2026-12-04: the menu page 10 and the status page 14 are gone; Connect
+     automatically and Listen to ... are on page 40, reached with OPTION). -->
 <pluginApps>
-  <pluginApp applicationType="OnlineServices" applicationWeight="200" text="CarPlay / Android Auto">
+  <pluginApp applicationType="CarSharing" applicationWeight="200" text="CarPlay / Android Auto">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="13"/>
@@ -29,9 +35,11 @@
       <raAction id="725"/>
       <!-- "Restore audio source" (Advanced, 2026-11-29): on by default, flag restore-source-off when unticked, used by nbt_knob -->
       <raAction id="733"/>
-      <!-- "Alternative overlay position" (Advanced, 2026-12-03): off by default, flag decoder.altoverlay, used by
-           nbt_decoder (its trip box next to the phone's navigation bar, lower; the other overlays stay) -->
-      <raAction id="735"/>
+      <!-- the trip box's side (Advanced, page 51, 2026-12-06; a checkbox, action 735, until then): decoder.altoverlay
+           "left", none = right, used by nbt_decoder -->
+      <hmiAction id="1012" target="51"/>
+      <raAction id="1018"/>
+      <raAction id="1019"/>
       <!-- "Prefer rounded corners" (Advanced, 2026-12-03): off by default (square corners), flag carplay.rounded, read
            by nbt_carplay at each connection (CarPlay only: Android Auto has no such request here) -->
       <raAction id="736"/>
@@ -51,13 +59,55 @@
       <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
            of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
       <raAction id="741"/>
+      <!-- "Redirect these buttons to CarPlay / Android Auto" (Advanced, 2026-12-06): its row opens page 50 with MEDIA
+           (996, flag media-to-phone), TEL (738, tel-to-carplay) and NAV (740, nav-to-phone); nbt_knob at each press -->
+      <hmiAction id="992" target="50"/>
+      <raAction id="996"/>
+      <!-- "Resume playback when connected" (Advanced, 2026-12-06): on by default, flag resume-off when unticked, used by
+           nbt_knob at each session start (the phone plays when the car's source is already its own) -->
+      <raAction id="903"/>
+      <!-- "Resume playback when coming back" (Settings, user 2026-12-08): on by default, flag resume-back-off when
+           unticked, used by nbt_knob when returning to CarPlay / Android Auto if it was playing when we left it -->
+      <raAction id="1108"/>
+      <!-- "Hold voice button for Siri / Google Assistant" (Advanced, 2026-12-06): on by default, flag voice-off when
+           unticked, used by nbt_knob at each long press; its text by the phone (model 908) -->
+      <raAction id="906"/>
+      <!-- the selection pages (Advanced, 2026-12-06): a row opens its page (46, 48, 49); a page's radiobuttons are
+           raActions, the plugin keeps one ticked, writes the package file (none for the default) and goes back to Advanced -->
+      <hmiAction id="911" target="46"/>
+      <raAction id="917"/>
+      <raAction id="918"/>
+      <raAction id="919"/>
+      <!-- "Audio gain" (Advanced, user 2026-12-08: a gauge in place of the row and its selection page 47): changeAction
+           1111 fires on every rotary step for real-time audio feedback; raAction 931 commits audio-gain in the package
+           (none for 0 dB) -->
+      <raAction id="931"/>
+      <raAction id="1111"/>
+      <!-- "Always mute audio when announcing navigation" (Advanced, user 2026-12-08): off by default, flag prompts-mute
+           when ticked, read live by aa_media_out and cp_audio (unticked: navigation prompts mix over CarPlay / Android
+           Auto music and duck it to 25%; ticked: prompts always route over b8, muting music too) -->
+      <raAction id="1115"/>
+      <!-- "Android Auto DPI" (Advanced, user 2026-12-08): a gauge as Audio gain's; the plugin writes
+           interface-dpi in the package (none for boot.sh's DPI) and the row's text, and during an Android Auto session
+           has native_service connect the phone again -->
+      <raAction id="1105"/>
+      <hmiAction id="962" target="48"/>
+      <raAction id="968"/>
+      <raAction id="969"/>
+      <raAction id="970"/>
+      <hmiAction id="975" target="49"/>
+      <raAction id="981"/>
+      <raAction id="982"/>
+      <raAction id="983"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
-      <!-- start at boot (2026-11-28): opens the main page 13 (page 10 until 2026-12-04) as if the driver had chosen the
-           entry, through actionEvent 785. With the
-           TerminalUI hold state in this app iDrive takes our focus events only once the app was opened; HmiMain3D's
+      <!-- every show request (start at boot, long BACK, NAV, calls, the parking return; user 2026-12-06):
+           opens the main page 13 as if the driver had chosen the entry, through actionEvent 785. HmiMain3D's
            CActionEvent::perform refuses a plain hmiAction ("dynamic HmiActions are no longer allowed") but performs a
-           combinedAction. The raAction only tells the plugin that it ran. -->
+           combinedAction, and unlike a focus event it has no use counter (CFocusEvent::perform refuses each focus event
+           from its 11th use on, and logs that focus events are only for restoring the HMI, not for changing screens).
+           Focus events 52, 54 and 200..699 did this until 2026-12-06 (this only for the first request after an HMI
+           start). The raAction only tells the plugin that it ran. -->
       <combinedAction id="727">
         <actions>
           <raAction id="728"/>
@@ -71,6 +121,16 @@
       <hmiAction id="80" target="33"/>
       <hmiAction id="81" target="34"/>
       <raAction id="734"/>
+      <!-- About (Settings, page 52, user 2026-12-06): "Reboot and use slot B" (or A: the slot not in use) asks on page 53,
+           Yes leads to page 34 as Reboot's does, No: the plugin has nbt_knob press BACK -->
+      <hmiAction id="1026" target="52"/>
+      <hmiAction id="1045" target="53"/>
+      <hmiAction id="1053" target="34"/>
+      <raAction id="1055"/>
+      <!-- Logging (Advanced, page 56, user 2026-12-07): the row opens the page; its checkbox (raAction 1092) writes
+           session-logs in the package (persistent logging, read by boot.sh at the next start; plugin) -->
+      <hmiAction id="1089" target="56"/>
+      <raAction id="1092"/>
     </actions>
     <models>
       <textIdModel id="3" textId="1" preinst="false"/>
@@ -82,25 +142,80 @@
       <textIdModel id="756" textId="55" preinst="false"/>
       <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
       <textIdModel id="757" textId="59" preinst="false"/>
-      <textIdModel id="760" textId="64" preinst="false"/>
       <!-- the full-screen page's status line: the status texts with leading spaces (ids 70.., make_aa_entry_resources.py
            HOLD_STATUS; user 2026-12-04: iDrive covers the line's start there) -->
       <textIdModel id="761" textId="70" preinst="false"/>
-      <!-- under it, on two lines (user 2026-12-04): "Press OPTION for" (762), then "CarPlay Settings." / Android Auto / both
-           by the phone (763, plugin; texts 68 / 69 / 79), with the same leading spaces -->
+      <!-- under it, on two lines (user 2026-12-04): "Press OPTION for" (762), then "Settings." (763, text 79), with
+           the same leading spaces -->
       <textIdModel id="762" textId="67" preinst="false"/>
       <textIdModel id="763" textId="79" preinst="false"/>
-      <!-- the page titles: "CarPlay / Android Auto" / "CarPlay" / "Android Auto" by the phone (plugin). Not the entry
+      <!-- and under those (user 2026-12-06): "Hold BACK to go to" / "previous screen in iDrive.", padded alike -->
+      <textIdModel id="988" textId="109" preinst="false"/>
+      <textIdModel id="990" textId="110" preinst="false"/>
+      <!-- the page titles: "CarPlay / Android Auto" / "Apple CarPlay" / "Android Auto" by the phone (plugin). Not the entry
            button's model 3, which stays as it is: start at boot broke with model 3 changed at run time (car 2026-11-28) -->
       <textIdModel id="759" textId="1" preinst="false"/>
-      <!-- OPTION panel: "CarPlay Settings" / "Android Auto Settings" by the phone, "Settings" without one (plugin) -->
+      <!-- OPTION panel: "Settings" (text 50) -->
       <textIdModel id="758" textId="50" preinst="false"/>
       <textIdModel id="82" textId="56" preinst="false"/>
       <textIdModel id="83" textId="22" preinst="false"/>
       <textIdModel id="85" textId="24" preinst="false"/>
+      <!-- Advanced (2026-12-06): the note at the top; the voice and TEL rows by the phone (plugin); the selection rows'
+           texts ("Driver side: Automatic", plugin) and the selection pages' titles -->
+      <textIdModel id="901" textId="80" preinst="false"/>
+      <textIdModel id="993" textId="113" preinst="false"/>
+      <textIdModel id="994" textId="112" preinst="false"/>
+      <!-- the pages opened from Advanced: their grey question (user 2026-12-06) -->
+      <textIdModel id="1002" textId="105" preinst="false"/>
+      <textIdModel id="1006" textId="107" preinst="false"/>
+      <textIdModel id="1008" textId="108" preinst="false"/>
+      <textIdModel id="1010" textId="121" preinst="false"/>
+      <textIdModel id="1024" textId="122" preinst="false"/>
+      <textIdModel id="1013" textId="140" preinst="false"/>
+      <textIdModel id="1022" textId="142" preinst="false"/>
+      <textIdModel id="1015" textId="143" preinst="false"/>
+      <textIdModel id="912" textId="82" preinst="false"/>
+      <textIdModel id="913" textId="105" preinst="false"/>
+      <!-- "Audio gain": the gauge's text ("Audio gain: +3 dB", texts 175 .. 191, plugin) and its value in dB, as the stock
+           TerminalUIApp's raGaugeModels -->
+      <textIdModel id="932" textId="183" preinst="false"/>
+      <raGaugeModel id="933" increment="3" max="24" min="-24" value="0"/>
+      <!-- "Android Auto DPI": the gauge's text ("Android Auto DPI: 150", texts 164 .. 174, plugin) and its value -->
+      <textIdModel id="1106" textId="169" preinst="false"/>
+      <raGaugeModel id="1107" increment="10" max="200" min="100" value="150"/>
+      <textIdModel id="963" textId="93" preinst="false"/>
+      <textIdModel id="964" textId="107" preinst="false"/>
+      <textIdModel id="976" textId="96" preinst="false"/>
+      <textIdModel id="977" textId="108" preinst="false"/>
+      <!-- About (2026-12-06): title, the grey header, the slot lines (raDataModel: free text from the plugin, as BMW's own
+           pages fill "BT Name:"), the button and page 53's question (the plugin sets slot A's or B's text, 150 / 151
+           and 152 / 153) -->
+      <textIdModel id="1027" textId="144" preinst="false"/>
+      <textIdModel id="1029" textId="145" preinst="false"/>
+      <textIdModel id="1031" textId="146" preinst="false"/>
+      <textIdModel id="1033" textId="147" preinst="false"/>
+      <textIdModel id="1035" textId="148" preinst="false"/>
+      <raDataModel id="1041"/>
+      <raDataModel id="1043"/>
+      <textIdModel id="1046" textId="151" preinst="false"/>
+      <textIdModel id="1051" textId="153" preinst="false"/>
+      <!-- page 13's session stage, two lines (plugin) -->
+      <raDataModel id="1086"/>
+      <raDataModel id="1087"/>
+      <!-- Logging (page 56): the row and the title, the checkbox, four grey lines (free text, English only; plugin) and
+           the note on the * -->
+      <textIdModel id="1090" textId="162" preinst="false"/>
+      <raBoolModel id="1093"/>
+      <raDataModel id="1098"/>
+      <raDataModel id="1099"/>
+      <raDataModel id="1100"/>
+      <raDataModel id="1101"/>
+      <textIdModel id="1103" textId="163" preinst="false"/>
       <raBoolModel id="789"/>
+      <raBoolModel id="1116"/>
       <raBoolModel id="786"/>
-      <raBoolModel id="787"/>
+      <raBoolModel id="1020"/>
+      <raBoolModel id="1021"/>
       <raBoolModel id="788"/>
       <raBoolModel id="780"/>
       <raBoolModel id="781"/>
@@ -117,527 +232,43 @@
       <raBoolModel id="797"/>
       <raBoolModel id="798"/>
       <raBoolModel id="799"/>
+      <raBoolModel id="997"/>
+      <raBoolModel id="904"/>
+      <raBoolModel id="1109"/>
+      <raBoolModel id="907"/>
+      <raBoolModel id="920"/>
+      <raBoolModel id="921"/>
+      <raBoolModel id="922"/>
+      <raBoolModel id="971"/>
+      <raBoolModel id="972"/>
+      <raBoolModel id="973"/>
+      <raBoolModel id="984"/>
+      <raBoolModel id="985"/>
+      <raBoolModel id="986"/>
     </models>
     <events>
       <actionEvent id="785" action="727"/>
-      <focusEvent id="52" target="13"/>
-      <focusEvent id="54" target="13"/>
-      <!-- 200..699: the pool the plugin uses to bring the picture up (car 2026-11-18, HmiMain3D CFocusEvent::perform):
-           iDrive performs each focus event at most 11 times per HMI start; the plugin uses each 10 times -->
-      <focusEvent id="200" target="13"/>
-      <focusEvent id="201" target="13"/>
-      <focusEvent id="202" target="13"/>
-      <focusEvent id="203" target="13"/>
-      <focusEvent id="204" target="13"/>
-      <focusEvent id="205" target="13"/>
-      <focusEvent id="206" target="13"/>
-      <focusEvent id="207" target="13"/>
-      <focusEvent id="208" target="13"/>
-      <focusEvent id="209" target="13"/>
-      <focusEvent id="210" target="13"/>
-      <focusEvent id="211" target="13"/>
-      <focusEvent id="212" target="13"/>
-      <focusEvent id="213" target="13"/>
-      <focusEvent id="214" target="13"/>
-      <focusEvent id="215" target="13"/>
-      <focusEvent id="216" target="13"/>
-      <focusEvent id="217" target="13"/>
-      <focusEvent id="218" target="13"/>
-      <focusEvent id="219" target="13"/>
-      <focusEvent id="220" target="13"/>
-      <focusEvent id="221" target="13"/>
-      <focusEvent id="222" target="13"/>
-      <focusEvent id="223" target="13"/>
-      <focusEvent id="224" target="13"/>
-      <focusEvent id="225" target="13"/>
-      <focusEvent id="226" target="13"/>
-      <focusEvent id="227" target="13"/>
-      <focusEvent id="228" target="13"/>
-      <focusEvent id="229" target="13"/>
-      <focusEvent id="230" target="13"/>
-      <focusEvent id="231" target="13"/>
-      <focusEvent id="232" target="13"/>
-      <focusEvent id="233" target="13"/>
-      <focusEvent id="234" target="13"/>
-      <focusEvent id="235" target="13"/>
-      <focusEvent id="236" target="13"/>
-      <focusEvent id="237" target="13"/>
-      <focusEvent id="238" target="13"/>
-      <focusEvent id="239" target="13"/>
-      <focusEvent id="240" target="13"/>
-      <focusEvent id="241" target="13"/>
-      <focusEvent id="242" target="13"/>
-      <focusEvent id="243" target="13"/>
-      <focusEvent id="244" target="13"/>
-      <focusEvent id="245" target="13"/>
-      <focusEvent id="246" target="13"/>
-      <focusEvent id="247" target="13"/>
-      <focusEvent id="248" target="13"/>
-      <focusEvent id="249" target="13"/>
-      <focusEvent id="250" target="13"/>
-      <focusEvent id="251" target="13"/>
-      <focusEvent id="252" target="13"/>
-      <focusEvent id="253" target="13"/>
-      <focusEvent id="254" target="13"/>
-      <focusEvent id="255" target="13"/>
-      <focusEvent id="256" target="13"/>
-      <focusEvent id="257" target="13"/>
-      <focusEvent id="258" target="13"/>
-      <focusEvent id="259" target="13"/>
-      <focusEvent id="260" target="13"/>
-      <focusEvent id="261" target="13"/>
-      <focusEvent id="262" target="13"/>
-      <focusEvent id="263" target="13"/>
-      <focusEvent id="264" target="13"/>
-      <focusEvent id="265" target="13"/>
-      <focusEvent id="266" target="13"/>
-      <focusEvent id="267" target="13"/>
-      <focusEvent id="268" target="13"/>
-      <focusEvent id="269" target="13"/>
-      <focusEvent id="270" target="13"/>
-      <focusEvent id="271" target="13"/>
-      <focusEvent id="272" target="13"/>
-      <focusEvent id="273" target="13"/>
-      <focusEvent id="274" target="13"/>
-      <focusEvent id="275" target="13"/>
-      <focusEvent id="276" target="13"/>
-      <focusEvent id="277" target="13"/>
-      <focusEvent id="278" target="13"/>
-      <focusEvent id="279" target="13"/>
-      <focusEvent id="280" target="13"/>
-      <focusEvent id="281" target="13"/>
-      <focusEvent id="282" target="13"/>
-      <focusEvent id="283" target="13"/>
-      <focusEvent id="284" target="13"/>
-      <focusEvent id="285" target="13"/>
-      <focusEvent id="286" target="13"/>
-      <focusEvent id="287" target="13"/>
-      <focusEvent id="288" target="13"/>
-      <focusEvent id="289" target="13"/>
-      <focusEvent id="290" target="13"/>
-      <focusEvent id="291" target="13"/>
-      <focusEvent id="292" target="13"/>
-      <focusEvent id="293" target="13"/>
-      <focusEvent id="294" target="13"/>
-      <focusEvent id="295" target="13"/>
-      <focusEvent id="296" target="13"/>
-      <focusEvent id="297" target="13"/>
-      <focusEvent id="298" target="13"/>
-      <focusEvent id="299" target="13"/>
-      <focusEvent id="300" target="13"/>
-      <focusEvent id="301" target="13"/>
-      <focusEvent id="302" target="13"/>
-      <focusEvent id="303" target="13"/>
-      <focusEvent id="304" target="13"/>
-      <focusEvent id="305" target="13"/>
-      <focusEvent id="306" target="13"/>
-      <focusEvent id="307" target="13"/>
-      <focusEvent id="308" target="13"/>
-      <focusEvent id="309" target="13"/>
-      <focusEvent id="310" target="13"/>
-      <focusEvent id="311" target="13"/>
-      <focusEvent id="312" target="13"/>
-      <focusEvent id="313" target="13"/>
-      <focusEvent id="314" target="13"/>
-      <focusEvent id="315" target="13"/>
-      <focusEvent id="316" target="13"/>
-      <focusEvent id="317" target="13"/>
-      <focusEvent id="318" target="13"/>
-      <focusEvent id="319" target="13"/>
-      <focusEvent id="320" target="13"/>
-      <focusEvent id="321" target="13"/>
-      <focusEvent id="322" target="13"/>
-      <focusEvent id="323" target="13"/>
-      <focusEvent id="324" target="13"/>
-      <focusEvent id="325" target="13"/>
-      <focusEvent id="326" target="13"/>
-      <focusEvent id="327" target="13"/>
-      <focusEvent id="328" target="13"/>
-      <focusEvent id="329" target="13"/>
-      <focusEvent id="330" target="13"/>
-      <focusEvent id="331" target="13"/>
-      <focusEvent id="332" target="13"/>
-      <focusEvent id="333" target="13"/>
-      <focusEvent id="334" target="13"/>
-      <focusEvent id="335" target="13"/>
-      <focusEvent id="336" target="13"/>
-      <focusEvent id="337" target="13"/>
-      <focusEvent id="338" target="13"/>
-      <focusEvent id="339" target="13"/>
-      <focusEvent id="340" target="13"/>
-      <focusEvent id="341" target="13"/>
-      <focusEvent id="342" target="13"/>
-      <focusEvent id="343" target="13"/>
-      <focusEvent id="344" target="13"/>
-      <focusEvent id="345" target="13"/>
-      <focusEvent id="346" target="13"/>
-      <focusEvent id="347" target="13"/>
-      <focusEvent id="348" target="13"/>
-      <focusEvent id="349" target="13"/>
-      <focusEvent id="350" target="13"/>
-      <focusEvent id="351" target="13"/>
-      <focusEvent id="352" target="13"/>
-      <focusEvent id="353" target="13"/>
-      <focusEvent id="354" target="13"/>
-      <focusEvent id="355" target="13"/>
-      <focusEvent id="356" target="13"/>
-      <focusEvent id="357" target="13"/>
-      <focusEvent id="358" target="13"/>
-      <focusEvent id="359" target="13"/>
-      <focusEvent id="360" target="13"/>
-      <focusEvent id="361" target="13"/>
-      <focusEvent id="362" target="13"/>
-      <focusEvent id="363" target="13"/>
-      <focusEvent id="364" target="13"/>
-      <focusEvent id="365" target="13"/>
-      <focusEvent id="366" target="13"/>
-      <focusEvent id="367" target="13"/>
-      <focusEvent id="368" target="13"/>
-      <focusEvent id="369" target="13"/>
-      <focusEvent id="370" target="13"/>
-      <focusEvent id="371" target="13"/>
-      <focusEvent id="372" target="13"/>
-      <focusEvent id="373" target="13"/>
-      <focusEvent id="374" target="13"/>
-      <focusEvent id="375" target="13"/>
-      <focusEvent id="376" target="13"/>
-      <focusEvent id="377" target="13"/>
-      <focusEvent id="378" target="13"/>
-      <focusEvent id="379" target="13"/>
-      <focusEvent id="380" target="13"/>
-      <focusEvent id="381" target="13"/>
-      <focusEvent id="382" target="13"/>
-      <focusEvent id="383" target="13"/>
-      <focusEvent id="384" target="13"/>
-      <focusEvent id="385" target="13"/>
-      <focusEvent id="386" target="13"/>
-      <focusEvent id="387" target="13"/>
-      <focusEvent id="388" target="13"/>
-      <focusEvent id="389" target="13"/>
-      <focusEvent id="390" target="13"/>
-      <focusEvent id="391" target="13"/>
-      <focusEvent id="392" target="13"/>
-      <focusEvent id="393" target="13"/>
-      <focusEvent id="394" target="13"/>
-      <focusEvent id="395" target="13"/>
-      <focusEvent id="396" target="13"/>
-      <focusEvent id="397" target="13"/>
-      <focusEvent id="398" target="13"/>
-      <focusEvent id="399" target="13"/>
-      <focusEvent id="400" target="13"/>
-      <focusEvent id="401" target="13"/>
-      <focusEvent id="402" target="13"/>
-      <focusEvent id="403" target="13"/>
-      <focusEvent id="404" target="13"/>
-      <focusEvent id="405" target="13"/>
-      <focusEvent id="406" target="13"/>
-      <focusEvent id="407" target="13"/>
-      <focusEvent id="408" target="13"/>
-      <focusEvent id="409" target="13"/>
-      <focusEvent id="410" target="13"/>
-      <focusEvent id="411" target="13"/>
-      <focusEvent id="412" target="13"/>
-      <focusEvent id="413" target="13"/>
-      <focusEvent id="414" target="13"/>
-      <focusEvent id="415" target="13"/>
-      <focusEvent id="416" target="13"/>
-      <focusEvent id="417" target="13"/>
-      <focusEvent id="418" target="13"/>
-      <focusEvent id="419" target="13"/>
-      <focusEvent id="420" target="13"/>
-      <focusEvent id="421" target="13"/>
-      <focusEvent id="422" target="13"/>
-      <focusEvent id="423" target="13"/>
-      <focusEvent id="424" target="13"/>
-      <focusEvent id="425" target="13"/>
-      <focusEvent id="426" target="13"/>
-      <focusEvent id="427" target="13"/>
-      <focusEvent id="428" target="13"/>
-      <focusEvent id="429" target="13"/>
-      <focusEvent id="430" target="13"/>
-      <focusEvent id="431" target="13"/>
-      <focusEvent id="432" target="13"/>
-      <focusEvent id="433" target="13"/>
-      <focusEvent id="434" target="13"/>
-      <focusEvent id="435" target="13"/>
-      <focusEvent id="436" target="13"/>
-      <focusEvent id="437" target="13"/>
-      <focusEvent id="438" target="13"/>
-      <focusEvent id="439" target="13"/>
-      <focusEvent id="440" target="13"/>
-      <focusEvent id="441" target="13"/>
-      <focusEvent id="442" target="13"/>
-      <focusEvent id="443" target="13"/>
-      <focusEvent id="444" target="13"/>
-      <focusEvent id="445" target="13"/>
-      <focusEvent id="446" target="13"/>
-      <focusEvent id="447" target="13"/>
-      <focusEvent id="448" target="13"/>
-      <focusEvent id="449" target="13"/>
-      <focusEvent id="450" target="13"/>
-      <focusEvent id="451" target="13"/>
-      <focusEvent id="452" target="13"/>
-      <focusEvent id="453" target="13"/>
-      <focusEvent id="454" target="13"/>
-      <focusEvent id="455" target="13"/>
-      <focusEvent id="456" target="13"/>
-      <focusEvent id="457" target="13"/>
-      <focusEvent id="458" target="13"/>
-      <focusEvent id="459" target="13"/>
-      <focusEvent id="460" target="13"/>
-      <focusEvent id="461" target="13"/>
-      <focusEvent id="462" target="13"/>
-      <focusEvent id="463" target="13"/>
-      <focusEvent id="464" target="13"/>
-      <focusEvent id="465" target="13"/>
-      <focusEvent id="466" target="13"/>
-      <focusEvent id="467" target="13"/>
-      <focusEvent id="468" target="13"/>
-      <focusEvent id="469" target="13"/>
-      <focusEvent id="470" target="13"/>
-      <focusEvent id="471" target="13"/>
-      <focusEvent id="472" target="13"/>
-      <focusEvent id="473" target="13"/>
-      <focusEvent id="474" target="13"/>
-      <focusEvent id="475" target="13"/>
-      <focusEvent id="476" target="13"/>
-      <focusEvent id="477" target="13"/>
-      <focusEvent id="478" target="13"/>
-      <focusEvent id="479" target="13"/>
-      <focusEvent id="480" target="13"/>
-      <focusEvent id="481" target="13"/>
-      <focusEvent id="482" target="13"/>
-      <focusEvent id="483" target="13"/>
-      <focusEvent id="484" target="13"/>
-      <focusEvent id="485" target="13"/>
-      <focusEvent id="486" target="13"/>
-      <focusEvent id="487" target="13"/>
-      <focusEvent id="488" target="13"/>
-      <focusEvent id="489" target="13"/>
-      <focusEvent id="490" target="13"/>
-      <focusEvent id="491" target="13"/>
-      <focusEvent id="492" target="13"/>
-      <focusEvent id="493" target="13"/>
-      <focusEvent id="494" target="13"/>
-      <focusEvent id="495" target="13"/>
-      <focusEvent id="496" target="13"/>
-      <focusEvent id="497" target="13"/>
-      <focusEvent id="498" target="13"/>
-      <focusEvent id="499" target="13"/>
-      <focusEvent id="500" target="13"/>
-      <focusEvent id="501" target="13"/>
-      <focusEvent id="502" target="13"/>
-      <focusEvent id="503" target="13"/>
-      <focusEvent id="504" target="13"/>
-      <focusEvent id="505" target="13"/>
-      <focusEvent id="506" target="13"/>
-      <focusEvent id="507" target="13"/>
-      <focusEvent id="508" target="13"/>
-      <focusEvent id="509" target="13"/>
-      <focusEvent id="510" target="13"/>
-      <focusEvent id="511" target="13"/>
-      <focusEvent id="512" target="13"/>
-      <focusEvent id="513" target="13"/>
-      <focusEvent id="514" target="13"/>
-      <focusEvent id="515" target="13"/>
-      <focusEvent id="516" target="13"/>
-      <focusEvent id="517" target="13"/>
-      <focusEvent id="518" target="13"/>
-      <focusEvent id="519" target="13"/>
-      <focusEvent id="520" target="13"/>
-      <focusEvent id="521" target="13"/>
-      <focusEvent id="522" target="13"/>
-      <focusEvent id="523" target="13"/>
-      <focusEvent id="524" target="13"/>
-      <focusEvent id="525" target="13"/>
-      <focusEvent id="526" target="13"/>
-      <focusEvent id="527" target="13"/>
-      <focusEvent id="528" target="13"/>
-      <focusEvent id="529" target="13"/>
-      <focusEvent id="530" target="13"/>
-      <focusEvent id="531" target="13"/>
-      <focusEvent id="532" target="13"/>
-      <focusEvent id="533" target="13"/>
-      <focusEvent id="534" target="13"/>
-      <focusEvent id="535" target="13"/>
-      <focusEvent id="536" target="13"/>
-      <focusEvent id="537" target="13"/>
-      <focusEvent id="538" target="13"/>
-      <focusEvent id="539" target="13"/>
-      <focusEvent id="540" target="13"/>
-      <focusEvent id="541" target="13"/>
-      <focusEvent id="542" target="13"/>
-      <focusEvent id="543" target="13"/>
-      <focusEvent id="544" target="13"/>
-      <focusEvent id="545" target="13"/>
-      <focusEvent id="546" target="13"/>
-      <focusEvent id="547" target="13"/>
-      <focusEvent id="548" target="13"/>
-      <focusEvent id="549" target="13"/>
-      <focusEvent id="550" target="13"/>
-      <focusEvent id="551" target="13"/>
-      <focusEvent id="552" target="13"/>
-      <focusEvent id="553" target="13"/>
-      <focusEvent id="554" target="13"/>
-      <focusEvent id="555" target="13"/>
-      <focusEvent id="556" target="13"/>
-      <focusEvent id="557" target="13"/>
-      <focusEvent id="558" target="13"/>
-      <focusEvent id="559" target="13"/>
-      <focusEvent id="560" target="13"/>
-      <focusEvent id="561" target="13"/>
-      <focusEvent id="562" target="13"/>
-      <focusEvent id="563" target="13"/>
-      <focusEvent id="564" target="13"/>
-      <focusEvent id="565" target="13"/>
-      <focusEvent id="566" target="13"/>
-      <focusEvent id="567" target="13"/>
-      <focusEvent id="568" target="13"/>
-      <focusEvent id="569" target="13"/>
-      <focusEvent id="570" target="13"/>
-      <focusEvent id="571" target="13"/>
-      <focusEvent id="572" target="13"/>
-      <focusEvent id="573" target="13"/>
-      <focusEvent id="574" target="13"/>
-      <focusEvent id="575" target="13"/>
-      <focusEvent id="576" target="13"/>
-      <focusEvent id="577" target="13"/>
-      <focusEvent id="578" target="13"/>
-      <focusEvent id="579" target="13"/>
-      <focusEvent id="580" target="13"/>
-      <focusEvent id="581" target="13"/>
-      <focusEvent id="582" target="13"/>
-      <focusEvent id="583" target="13"/>
-      <focusEvent id="584" target="13"/>
-      <focusEvent id="585" target="13"/>
-      <focusEvent id="586" target="13"/>
-      <focusEvent id="587" target="13"/>
-      <focusEvent id="588" target="13"/>
-      <focusEvent id="589" target="13"/>
-      <focusEvent id="590" target="13"/>
-      <focusEvent id="591" target="13"/>
-      <focusEvent id="592" target="13"/>
-      <focusEvent id="593" target="13"/>
-      <focusEvent id="594" target="13"/>
-      <focusEvent id="595" target="13"/>
-      <focusEvent id="596" target="13"/>
-      <focusEvent id="597" target="13"/>
-      <focusEvent id="598" target="13"/>
-      <focusEvent id="599" target="13"/>
-      <focusEvent id="600" target="13"/>
-      <focusEvent id="601" target="13"/>
-      <focusEvent id="602" target="13"/>
-      <focusEvent id="603" target="13"/>
-      <focusEvent id="604" target="13"/>
-      <focusEvent id="605" target="13"/>
-      <focusEvent id="606" target="13"/>
-      <focusEvent id="607" target="13"/>
-      <focusEvent id="608" target="13"/>
-      <focusEvent id="609" target="13"/>
-      <focusEvent id="610" target="13"/>
-      <focusEvent id="611" target="13"/>
-      <focusEvent id="612" target="13"/>
-      <focusEvent id="613" target="13"/>
-      <focusEvent id="614" target="13"/>
-      <focusEvent id="615" target="13"/>
-      <focusEvent id="616" target="13"/>
-      <focusEvent id="617" target="13"/>
-      <focusEvent id="618" target="13"/>
-      <focusEvent id="619" target="13"/>
-      <focusEvent id="620" target="13"/>
-      <focusEvent id="621" target="13"/>
-      <focusEvent id="622" target="13"/>
-      <focusEvent id="623" target="13"/>
-      <focusEvent id="624" target="13"/>
-      <focusEvent id="625" target="13"/>
-      <focusEvent id="626" target="13"/>
-      <focusEvent id="627" target="13"/>
-      <focusEvent id="628" target="13"/>
-      <focusEvent id="629" target="13"/>
-      <focusEvent id="630" target="13"/>
-      <focusEvent id="631" target="13"/>
-      <focusEvent id="632" target="13"/>
-      <focusEvent id="633" target="13"/>
-      <focusEvent id="634" target="13"/>
-      <focusEvent id="635" target="13"/>
-      <focusEvent id="636" target="13"/>
-      <focusEvent id="637" target="13"/>
-      <focusEvent id="638" target="13"/>
-      <focusEvent id="639" target="13"/>
-      <focusEvent id="640" target="13"/>
-      <focusEvent id="641" target="13"/>
-      <focusEvent id="642" target="13"/>
-      <focusEvent id="643" target="13"/>
-      <focusEvent id="644" target="13"/>
-      <focusEvent id="645" target="13"/>
-      <focusEvent id="646" target="13"/>
-      <focusEvent id="647" target="13"/>
-      <focusEvent id="648" target="13"/>
-      <focusEvent id="649" target="13"/>
-      <focusEvent id="650" target="13"/>
-      <focusEvent id="651" target="13"/>
-      <focusEvent id="652" target="13"/>
-      <focusEvent id="653" target="13"/>
-      <focusEvent id="654" target="13"/>
-      <focusEvent id="655" target="13"/>
-      <focusEvent id="656" target="13"/>
-      <focusEvent id="657" target="13"/>
-      <focusEvent id="658" target="13"/>
-      <focusEvent id="659" target="13"/>
-      <focusEvent id="660" target="13"/>
-      <focusEvent id="661" target="13"/>
-      <focusEvent id="662" target="13"/>
-      <focusEvent id="663" target="13"/>
-      <focusEvent id="664" target="13"/>
-      <focusEvent id="665" target="13"/>
-      <focusEvent id="666" target="13"/>
-      <focusEvent id="667" target="13"/>
-      <focusEvent id="668" target="13"/>
-      <focusEvent id="669" target="13"/>
-      <focusEvent id="670" target="13"/>
-      <focusEvent id="671" target="13"/>
-      <focusEvent id="672" target="13"/>
-      <focusEvent id="673" target="13"/>
-      <focusEvent id="674" target="13"/>
-      <focusEvent id="675" target="13"/>
-      <focusEvent id="676" target="13"/>
-      <focusEvent id="677" target="13"/>
-      <focusEvent id="678" target="13"/>
-      <focusEvent id="679" target="13"/>
-      <focusEvent id="680" target="13"/>
-      <focusEvent id="681" target="13"/>
-      <focusEvent id="682" target="13"/>
-      <focusEvent id="683" target="13"/>
-      <focusEvent id="684" target="13"/>
-      <focusEvent id="685" target="13"/>
-      <focusEvent id="686" target="13"/>
-      <focusEvent id="687" target="13"/>
-      <focusEvent id="688" target="13"/>
-      <focusEvent id="689" target="13"/>
-      <focusEvent id="690" target="13"/>
-      <focusEvent id="691" target="13"/>
-      <focusEvent id="692" target="13"/>
-      <focusEvent id="693" target="13"/>
-      <focusEvent id="694" target="13"/>
-      <focusEvent id="695" target="13"/>
-      <focusEvent id="696" target="13"/>
-      <focusEvent id="697" target="13"/>
-      <focusEvent id="698" target="13"/>
-      <focusEvent id="699" target="13"/>
     </events>
     <hmiStates>
       <!-- the main page, first (user 2026-12-04: the entry's and start at boot's page; iDrive's return after the parking
            screen opened the entry's page). Hold state 13 (2026-11-28: iDrive's TerminalUI page type, as the stock
            TerminalUIApp's state 3; the plugin sets its TERMINALUI_FULLSCREEN property 13 while a session runs): nothing
            selectable, so controller turns / pushes / tilts do nothing in iDrive (nbt_knob's guards keep iDrive's focus
-           here). focusEvent 52 / 54 and the pool lead here. -->
+           here). actionEvent 785 leads here. -->
       <!-- only the attributes the stock state has (action, id): an unknown one might make iDrive reject the file -->
       <!-- textModel 759: the title of iDrive's option panel (CarPlay / Android Auto; without it the panel said "CD/DVD") -->
       <terminalUI action="726" id="13" textModel="759">
         <components>
           <label id="41" model="761" text="                              Connect phone via USB"/>
+          <!-- the session's stage (user 2026-12-07, English only, free text): in place of label 41 on two lines while a
+               session is being set up (native_service, nbt_carplay, oneplus_native write /fs/ram3/nbt-aa-step); the
+               second line stays empty otherwise (plugin) -->
+          <label id="1084" model="1086" text=""><properties><property id="3" value="false"/></properties></label>
+          <label id="1085" model="1087" text=""/>
           <label id="848" model="762" text="                              Press OPTION for"/>
-          <label id="849" model="763" text="                              CarPlay / Android Auto Settings."/>
+          <label id="849" model="763" text="                              Settings."/>
+          <label id="987" model="988" text="                              Hold BACK to go to"/>
+          <label id="989" model="990" text="                              previous screen in iDrive."/>
         </components>
         <!-- OPTION in Android Auto / CarPlay (user 2026-11-28): iDrive's option panel of this state (as hmiStates'
              optionComponents in BMW's RHMI layouts), only Settings: page 40, BACK there goes back to this page -->
@@ -648,50 +279,162 @@
       <!-- * = applies after a reboot -->
       <hmiState id="40" parentId="13" textModel="751" text="Settings">
         <components>
-          <!-- Connect automatically and Listen to ... (on the menu page 10 until 2026-12-04) -->
-          <checkbox id="827" action="702" model="790" text="Connect automatically"/>
-          <checkbox id="828" action="703" model="791" textModel="757" text="Listen to audio"/>
-          <checkbox id="822" action="712" model="793" text="Hold BACK to show"/>
-          <checkbox id="823" action="713" model="794" text="Show info overlay"/>
-          <button id="826" action="716" model="753" text="Reset"/>
+          <!-- the texts: the user's (2026-12-06); a row shows about 52 characters (emulator), longer ones were shortened -->
+          <checkbox id="827" action="702" model="790" text="Connect automatically when a device is plugged in"/>
+          <!-- its text by the phone (model 757: "Listen to CarPlay" / "Listen to Android Auto"; user 2026-12-06: the only
+               setting whose text follows the phone, as it changes while the driver uses the system) -->
+          <checkbox id="828" action="703" model="791" textModel="757" text="Listen to CarPlay / Android Auto"/>
+          <!-- user 2026-12-08: resume playback when returning to CarPlay / Android Auto if it was playing when left -->
+          <checkbox id="1110" action="1108" model="1109" text="Resume playback when coming back"/>
+          <!-- also without a session (2026-12-06): with no menu entry, this is the way in -->
+          <checkbox id="822" action="712" model="793" text="Hold BACK button to open CarPlay / Android Auto"/>
+          <checkbox id="823" action="713" model="794" text="Display Trip / Vehicle overlay"/>
           <button id="825" action="715" model="752" text="Advanced"/>
+          <!-- page 52 (user 2026-12-06) -->
+          <button id="1025" action="1026" model="1027" text="About"/>
         </components>
       </hmiState>
       <hmiState id="42" parentId="40" textModel="752" text="Advanced">
         <components>
-          <checkbox id="821" action="711" model="792" text="Full screen display *"/>
-          <checkbox id="831" action="721" model="796" text="Use software decoder *"/>
-          <checkbox id="832" action="722" model="797" text="Limit frame rate *"/>
-          <checkbox id="833" action="723" model="798" text="Show frame rate"/>
-          <checkbox id="834" action="724" model="799" text="Display volume changes"/>
-          <checkbox id="824" action="714" model="795" text="Use large info overlay"/>
-          <!-- nbt_decoder's trip box next to the phone's navigation bar, lower (the other overlays stay) -->
-          <checkbox id="837" action="735" model="787" text="Alternative overlay position"/>
-          <!-- CarPlay's rounded corners; unticked square ones, from the next connection on -->
-          <checkbox id="838" action="736" model="788" text="Prefer rounded corners"/>
+          <!-- user 2026-12-06: the rows that open a page first (Logging the last of them, user 2026-12-07), then the
+               checkboxes, Android Auto DPI and Reboot last (user 2026-12-08; the first selectable row gets the focus
+               when the page opens, and the plugin XML has no attribute for another one) -->
+          <!-- grey, as page 44's question: the label disabled (RHMI property 1 = enabled) and not selectable (2) -->
+          <label id="900" model="901" text="Options marked * apply after a reboot (last entry)"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <!-- the selection rows: their text by the choice (plugin), each opens its page -->
+          <button id="910" action="911" model="912" text="Open when connected: At startup"/>
+          <!-- a gauge (user 2026-12-08): -24 .. +24 dB in 3 dB steps, live preview via changeAction 1111, text by value -->
+          <gauge action="931" changeAction="1111" id="930" model="933" textModel="932"/>
+          <button id="961" action="962" model="963" text="Driver side: Automatic"/>
+          <button id="974" action="975" model="976" text="Color scheme: Automatic"/>
+          <!-- nbt_decoder's trip box on the right (the default) or the left, clear of the phone's navigation bar -->
+          <button id="1011" action="1012" model="1013" text="Trip / Vehicle overlay position: Right"/>
+          <!-- the controller's MEDIA / TEL / NAV open the phone's own app (page 50; TEL and NAV were rows here until
+               2026-12-06); its text says which (plugin: texts 113..120) -->
+          <button id="991" action="992" model="993" text="Forward to CarPlay / Android Auto: None"/>
+          <!-- user 2026-12-07: Logging, the last row before the checkboxes -->
+          <!-- Logging (user 2026-12-07): opens page 56, persistent logging -->
+          <button id="1088" action="1089" model="1090" text="Logging"/>
+          <checkbox id="902" action="903" model="904" text="Resume playback when connected"/>
+          <checkbox id="905" action="906" model="907" text="Hold voice button for Siri / Android assistant"/>
+          <checkbox id="834" action="724" model="799" text="Show volume changes in CarPlay / Android Auto"/>
+          <checkbox id="1117" action="1115" model="1116" text="Always mute audio when announcing navigation"/>
+          <checkbox id="824" action="714" model="795" text="Use large Trip / Vehicle overlay"/>
+          <checkbox id="821" action="711" model="792" text="Use entire display width for CarPlay / Android Auto *"/>
+          <checkbox id="831" action="721" model="796" text="Decode picture from device in software *"/>
+          <checkbox id="832" action="722" model="797" text="Limit display rate to 30 FPS *"/>
+          <checkbox id="833" action="723" model="798" text="Show frame rate overlay"/>
+          <!-- CarPlay's rounded corners (Android Auto has no such request: its text names both all the same, user
+               2026-12-06); unticked square ones, from the next connection on -->
+          <checkbox id="838" action="736" model="788" text="Prefer rounded corners in CarPlay / Android Auto"/>
           <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
-          <checkbox id="839" action="737" model="780" text="Maintain Bluetooth *"/>
-          <!-- Maintain Bluetooth unticked: the controller's TEL key opens CarPlay's Phone app instead of iDrive's Telephone menu -->
-          <checkbox id="840" action="738" model="781" text="TEL to CarPlay when BT off"/>
-          <!-- Maintain Bluetooth unticked: the steering wheel's PHONE key shows the iPhone's favourites first in the cluster -->
-          <checkbox id="845" action="739" model="782" text="Favourites before Recent calls"/>
-          <!-- the controller's NAV: the picture to the front, the phone's navigation app opened -->
-          <checkbox id="846" action="740" model="783" textModel="760" text="NAV to CarPlay / Android Auto"/>
+          <checkbox id="839" action="737" model="780" text="Always keep telephone connected via Bluetooth *"/>
+          <!-- Maintain Bluetooth unticked only (greyed out while it is ticked, plugin): the steering wheel's PHONE key
+               shows the iPhone's favourites first in the cluster -->
+          <checkbox id="845" action="739" model="782" text="Steering wheel button shows Favourites first"/>
           <!-- the car's icon in CarPlay / Android Auto: favourite button 8 instead of MENU -->
-          <checkbox id="847" action="741" model="784" text="BMW to favourite 8"/>
+          <checkbox id="847" action="741" model="784" text="BMW app in CarPlay / Android Auto opens button 8"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
-          <checkbox id="836" action="733" model="786" text="Restore audio source"/>
+          <checkbox id="836" action="733" model="786" text="Restore audio source when disconnected"/>
           <!-- the picture stays hidden (nbt_decoder), to watch what iDrive does on our pages -->
-          <checkbox id="835" action="725" model="789" text="Debug interaction"/>
+          <checkbox id="835" action="725" model="789" text="Hide CarPlay / Android Auto picture (debug)"/>
+          <!-- a gauge (user 2026-12-08): Android Auto's DPI, 100 .. 200 in 10 DPI steps, 150 (the default) at the centre;
+               its text by the value (plugin); right above Reset and Reboot (user 2026-12-08) -->
+          <gauge action="1105" id="1104" model="1107" textModel="1106"/>
+          <button id="826" action="716" model="753" text="Reset"/>
           <button id="86" action="80" model="82" text="Reboot"/>
         </components>
       </hmiState>
-      <hmiState id="44" parentId="40" textModel="753" text="Reset">
+      <!-- the selection pages (2026-12-06): radiobuttons, iDrive's one-of-many look (a checkmark, no box; the checkbox
+           class underneath: the plugin keeps exactly one ticked); a pick goes back to Advanced -->
+      <hmiState id="46" parentId="42" textModel="913" text="Open when connected">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1001" model="1002" text="Open when connected"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="914" action="917" model="920" text="Never"/>
+          <radiobutton id="915" action="918" model="921" text="At startup"/>
+          <radiobutton id="916" action="919" model="922" text="Always"/>
+        </components>
+      </hmiState>
+      <hmiState id="48" parentId="42" textModel="964" text="Driver side">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1005" model="1006" text="Driver side"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="965" action="968" model="971" text="Automatic"/>
+          <radiobutton id="966" action="969" model="972" text="Left"/>
+          <radiobutton id="967" action="970" model="973" text="Right"/>
+        </components>
+      </hmiState>
+      <hmiState id="49" parentId="42" textModel="977" text="Color scheme">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1007" model="1008" text="Color scheme"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="978" action="981" model="984" text="Automatic"/>
+          <radiobutton id="979" action="982" model="985" text="Day"/>
+          <radiobutton id="980" action="983" model="986" text="Night"/>
+        </components>
+      </hmiState>
+      <!-- the trip box's side (2026-12-06): radiobuttons as the other selection pages -->
+      <hmiState id="51" parentId="42" textModel="1022" text="Overlay position">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1014" model="1015" text="Trip / Vehicle overlay position"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <radiobutton id="1016" action="1018" model="1020" text="Right"/>
+          <radiobutton id="1017" action="1019" model="1021" text="Left"/>
+        </components>
+      </hmiState>
+      <!-- the forwarded buttons (2026-12-06; renamed and described 2026-12-08): checkboxes, each its own -->
+      <hmiState id="50" parentId="42" textModel="994" text="Forward buttons">
+        <components>
+          <!-- the question of Advanced's row again, grey (user 2026-12-06) -->
+          <label id="1009" model="1010" text="When connected, forward these buttons"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1023" model="1024" text="to CarPlay / Android Auto:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <checkbox id="995" action="996" model="997" text="MEDIA opens current music app"/>
+          <checkbox id="840" action="738" model="781" text="TEL opens Phone app when no telephone in iDrive"/>
+          <checkbox id="846" action="740" model="783" text="NAV opens current navigation app"/>
+        </components>
+      </hmiState>
+      <hmiState id="44" parentId="42" textModel="753" text="Reset">
         <components>
           <!-- grey, as iDrive's own question texts: the label disabled (RHMI property 1 = enabled) and not selectable (2) -->
           <label id="841" model="754" text="Reset all values?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <button id="842" action="731" model="755" text="Yes"/>
           <button id="843" action="732" model="756" text="No"/>
+        </components>
+      </hmiState>
+      <!-- About (user 2026-12-07): the header in grey; each slot's version, the one in use marked (the plugin, at the
+           page's focus); one button for the slot not in use, greyed out while that slot is empty -->
+      <hmiState id="52" parentId="40" textModel="1027" text="About">
+        <components>
+          <label id="1028" model="1029" text="NBT AACP, CarPlay and Android Auto for BMW NBT"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1030" model="1031" text="&#169; 2026 Valentin Radu. All rights reserved."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1032" model="1033" text="https://github.com/valinet/nbt-android-auto"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1034" model="1035" text="This is free software, non-commercial use only."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1040" model="1041" text="Slot A (in use):"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1042" model="1043" text="Slot B:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="1044" action="1045" model="1046" text="Reboot and use slot B"/>
+        </components>
+      </hmiState>
+      <!-- "Reboot head unit and use slot B?" (or A): as page 33 (Yes: page 34 starts the reboot; the plugin writes the
+           slot file then), No back to About -->
+      <hmiState id="53" parentId="52" textModel="82" text="Reboot">
+        <components>
+          <label id="1050" model="1051" text="Reboot head unit and use slot B?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="1052" action="1053" model="755" text="Yes"/>
+          <button id="1054" action="1055" model="756" text="No"/>
+        </components>
+      </hmiState>
+      <!-- Logging (user 2026-12-07): the checkbox, then in grey whether logging runs this start, the sessions logged,
+           the space they take of the 20 MB kept and the storage's size (plugin, at each focus and each tick; hidden
+           while logging is off and was off at this start), then the note on the * -->
+      <hmiState id="56" parentId="42" textModel="1090" text="Logging">
+        <components>
+          <checkbox id="1091" action="1092" model="1093" text="Enable persistent logging *"/>
+          <label id="1094" model="1098" text="Logging since the last start"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
+          <label id="1095" model="1099" text="Sessions logged: 0"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
+          <label id="1096" model="1100" text="Space used: 0.0 MB of 20 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
+          <label id="1097" model="1101" text="Storage: 0 MB free of 0 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
+          <label id="1102" model="1103" text="* Applies after a reboot"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
         </components>
       </hmiState>
       <hmiState id="33" parentId="42" textModel="82" text="Reboot">
@@ -702,10 +445,11 @@
           <button id="844" action="734" model="756" text="No"/>
         </components>
       </hmiState>
-      <!-- nothing selectable: reaching it starts the restart; model 85 shows the result -->
+      <!-- nothing selectable: reaching it starts the restart; model 85 shows the result, grey and not a selectable row
+           (user 2026-12-07) -->
       <hmiState id="34" parentId="33" textModel="82" text="Reboot">
         <components>
-          <label id="89" model="85" text="Rebooting ..."/>
+          <label id="89" model="85" text="Rebooting ..."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
         </components>
       </hmiState>
     </hmiStates>
