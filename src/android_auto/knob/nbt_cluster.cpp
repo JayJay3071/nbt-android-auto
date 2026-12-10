@@ -48,7 +48,12 @@ const unsigned kLanes = 0x23, kLanesAlt = 0x24;     // flat strip at the bottom,
 const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw = 0x1f, kOther = 0x20, kBar = 0x35;
 // 6WA (extended black-panel cluster, car 2026-12-09): flat 2D arrow double-buffer (0x05/0x06, ~48..124 x 37..107),
 // big distance (0x03), small unit (0x04), overall container (0x01); no street, road shield, lanes or distance bar.
-const unsigned k6waArea = 0x01, k6waDist = 0x03, k6waUnit = 0x04, k6waDrawA = 0x05, k6waDrawB = 0x06;
+struct ClusterLayout {
+    unsigned area, dist, unit, drawA, drawB, street, bar;
+};
+const ClusterLayout k6wa = { 0x01, 0x03, 0x04, 0x05, 0x06, 0, 0 };
+// F15 windscreen HUD, captured on the car with an iDrive route active.
+const ClusterLayout kF15Hud = { 0x01, 0x10, 0x0D, 0x04, 0x05, 0x0C, 0x13 };
 bool g_6wa = false;
 // 6WA + windscreen HUD (F31, discussion 38): the factory navigation draws the HUD arrow into a second double-buffer
 // 0x07/0x08 inside the same 82/00; the iDrive "HUD navigation" setting decides which display renders: ON = HUD shows
@@ -167,8 +172,8 @@ void swapInst(unsigned oldInst, unsigned newInst) { std::vector<uint8_t> b; put1
 void clearInst(unsigned inst) { std::vector<uint8_t> b; put16(b, inst); send(0x220, b); }
 void colour(unsigned inst, uint8_t c) { std::vector<uint8_t> b; put16(b, inst); b.push_back(c); send(0x21B, b); }
 void lineWidth(unsigned inst, uint8_t w) { std::vector<uint8_t> b; put16(b, inst); b.push_back(w); send(0x219, b); }
-void bar(int value) {
-    std::vector<uint8_t> b; put16(b, kBar);
+void bar(int value, unsigned inst = kBar) {
+    std::vector<uint8_t> b; put16(b, inst);
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
@@ -192,6 +197,42 @@ void streetText(unsigned inst, const std::string& coded) {
 void hideHudTexts() {
     text(k6waHudStreet, ""); text(k6waHudDist, ""); text(k6waHudUnit, "");
     visible(k6waHudStreet, false); visible(k6waHudDist, false); visible(k6waHudUnit, false);
+}
+
+// F15 text uses MOST encoding 0 (UTF-16BE). Limit by characters, so a Cyrillic name is never cut mid-byte.
+void hudText(unsigned inst, const std::string& utf8) {
+    std::vector<uint8_t> b; put16(b, inst); b.push_back(0);
+    for (size_t i = 0, units = 0; i < utf8.size() && units < 24; ++units) {
+        const unsigned lead = static_cast<unsigned char>(utf8[i++]);
+        unsigned cp = lead;
+        size_t extra = 0;
+        if (lead >= 0xC2 && lead <= 0xDF) { cp = lead & 0x1F; extra = 1; }
+        else if (lead >= 0xE0 && lead <= 0xEF) { cp = lead & 0x0F; extra = 2; }
+        else if (lead >= 0xF0 && lead <= 0xF4) { cp = lead & 0x07; extra = 3; }
+        else if (lead >= 0x80 || lead == 0) cp = '?';
+        bool valid = true;
+        for (size_t j = 0; j < extra; ++j) {
+            if (i == utf8.size() || (static_cast<unsigned char>(utf8[i]) & 0xC0) != 0x80) {
+                valid = false; break;
+            }
+            cp = (cp << 6) | (static_cast<unsigned char>(utf8[i++]) & 0x3F);
+        }
+        if (!valid || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) ||
+            cp > 0xFFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = '?';
+        put16(b, cp);
+    }
+    put16(b, 0); send(0x210, b);
+}
+
+// everything of ours in a 6WA layout but its area (the caller hides that last, after the HUD mirror)
+void hide6wa(const ClusterLayout& layout, bool barShown) {
+    if (layout.street) {
+        hudText(layout.street, ""); hudText(layout.dist, ""); hudText(layout.unit, "");
+        visible(layout.street, false);
+    }
+    if (barShown && layout.bar) visible(layout.bar, false);
+    visible(layout.dist, false); visible(layout.unit, false);
+    clearInst(layout.drawA); clearInst(layout.drawB);
 }
 
 // ---- arrow geometry: outline of a thick path with an arrow head (plane 0x1F, y grows downwards) ----------------------
@@ -649,7 +690,7 @@ void mapDemo(long seconds, unsigned a) {
 int main(int argc, char** argv) {
     long seconds = 0;
     bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
-    int forceCluster = 0;   // 0 auto, 1 = 6WA, 2 = 6WB
+    int forceCluster = 0;   // 0 auto, 1 = 6WA, 2 = 6WB, 3 = F15 HUD
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
@@ -662,6 +703,7 @@ int main(int argc, char** argv) {
             else printf("[cluster] --hud wants S,CX,CY (e.g. 0.63,60,51), kept %.2f,%.0f,%.0f\n", g_hudScale, g_hudCx, g_hudCy);
             g_hud = true;
         }
+        else if (!strcmp(argv[i], "--f15-hud")) forceCluster = 3;
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
         else if (!strcmp(argv[i], "--bench")) doBench = true;
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
@@ -671,7 +713,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--6wa | --6wb | --f15-hud] [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
@@ -681,7 +723,10 @@ int main(int argc, char** argv) {
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
+    else if (forceCluster == 3) { g_6wa = true; printf("[cluster] forced F15 HUD\n"); }
     else detectCluster();
+    const ClusterLayout& layout = forceCluster == 3 ? kF15Hud : k6wa;
+    if (forceCluster == 3) g_hud = false;
     if (g_6wa) printf("[cluster] 6WA HUD mirror %s (scale %.2f, centre %.0f,%.0f)\n", g_hud ? "on" : "off", g_hudScale, g_hudCx, g_hudCy);
     if (doBench) { bench(); fflush(stdout); _exit(0); }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
@@ -725,7 +770,7 @@ int main(int argc, char** argv) {
 
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
-    unsigned cur6waBuf = k6waDrawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
+    unsigned cur6waBuf = layout.drawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
     unsigned curHudBuf = k6waHudB;    // 6WA HUD: the same with 0x07/0x08
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
@@ -756,13 +801,14 @@ int main(int argc, char** argv) {
         if (want && !shown) {
             printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
             if (g_6wa) {
-                clearInst(k6waDrawA); clearInst(k6waDrawB);
+                clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
                     clearInst(k6waHudA); clearInst(k6waHudB);
                     visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
                 }
-                visible(k6waArea, true); visible(k6waDist, true); visible(k6waUnit, true);   // 0x01 gates the HUD too
-                cur6waBuf = k6waDrawB; curHudBuf = k6waHudB;
+                visible(layout.area, true); visible(layout.dist, true); visible(layout.unit, true);   // 0x01 gates the HUD too
+                if (layout.street) visible(layout.street, true);
+                cur6waBuf = layout.drawB; curHudBuf = k6waHudB;
             } else {
                 visible(kOther, false); clearInst(kDraw);
                 visible(kLanesAlt, false); clearInst(kLanes);
@@ -784,7 +830,7 @@ int main(int argc, char** argv) {
                     visible(k6waHudStreet, true); visible(k6waHudDist, true); visible(k6waHudUnit, true);
                 }
                 if (changed || due) {
-                    const unsigned nextBuf = (cur6waBuf == k6waDrawA) ? k6waDrawB : k6waDrawA;
+                    const unsigned nextBuf = (cur6waBuf == layout.drawA) ? layout.drawB : layout.drawA;
                     if (changed) printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
@@ -811,11 +857,28 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
                 if (dist.size() > 4) dist = dist.substr(0, 4);
                 std::string unit = unitText(n.unit);
-                if (dist != shownDist) { text(k6waDist, dist); if (g_hud) text(k6waHudDist, dist); shownDist = dist; }
-                if (unit != shownUnit) { text(k6waUnit, unit); if (g_hud) text(k6waHudUnit, unit); shownUnit = unit; }
-                if (g_hud) {   // the street of the current step in the HUD's top line (k6waHudStreet), 21 columns
+                if (dist != shownDist) {
+                    if (layout.street) hudText(layout.dist, dist); else text(layout.dist, dist);
+                    if (g_hud) text(k6waHudDist, dist);
+                    shownDist = dist;
+                }
+                if (unit != shownUnit) {
+                    if (layout.street) hudText(layout.unit, unit); else text(layout.unit, unit);
+                    if (g_hud) text(k6waHudUnit, unit);
+                    shownUnit = unit;
+                }
+                if (layout.street) {   // F15 HUD layout: the street in its own top line
+                    if (n.road != shownStreet) { hudText(layout.street, n.road); shownStreet = n.road; }
+                } else if (g_hud) {   // the street of the current step in the HUD's top line (k6waHudStreet), 21 columns
                     const std::string street = ctext::street(n.road, k6waHudCols);
                     if (street != shownStreet) { streetText(k6waHudStreet, street); shownStreet = street; }
+                }
+                if (layout.bar) {   // F15 HUD layout: the same countdown as the 6WB's bar (carrow::barValue)
+                    const int v = carrow::barValue(n.dist);
+                    if (v >= 0) {
+                        if (lastBar < 0 || abs(v - lastBar) >= 4 || (v == 0 && lastBar != 0)) { bar(v, layout.bar); lastBar = v; }
+                        if (!barShown) { visible(layout.bar, true); barShown = true; }
+                    } else if (barShown) { visible(layout.bar, false); barShown = false; lastBar = -1; }
                 }
             } else {
                 // the arrow is redrawn only when it changes: a new lane row alone used to clear and redraw it too
@@ -869,10 +932,9 @@ int main(int argc, char** argv) {
             if (!bmw) {
                 printf("[cluster] hide\n");
                 if (g_6wa) {
-                    visible(k6waDist, false); visible(k6waUnit, false);
-                    clearInst(k6waDrawA); clearInst(k6waDrawB);
+                    hide6wa(layout, barShown);
                     if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); hideHudTexts(); }
-                    visible(k6waArea, false);
+                    visible(layout.area, false);
                 } else {
                     clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
                     visible(kIconA, false); visible(kIconB, false); clearInst(kLanes); visible(kLanes, false);
@@ -885,10 +947,9 @@ int main(int argc, char** argv) {
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
         if (g_6wa) {
-            visible(k6waDist, false); visible(k6waUnit, false);
-            clearInst(k6waDrawA); clearInst(k6waDrawB);
+            hide6wa(layout, barShown);
             if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); hideHudTexts(); }
-            visible(k6waArea, false);
+            visible(layout.area, false);
         } else {
             clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, ""); visible(kIconA, false); visible(kIconB, false);
             clearInst(kLanes); visible(kLanes, false); visible(kBar, false); visible(kArea, false);

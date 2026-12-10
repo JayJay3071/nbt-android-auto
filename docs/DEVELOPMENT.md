@@ -322,6 +322,14 @@ Release assets: the Windows .exe, the Python package ZIP (installer + payload), 
 The older test scripts `scripts/Test-QnxTls.py`, `Test-AndroidAutoCore.py` and `Test-AndroidAutoSession.py` still run
 the offline TLS and protocol tests (simulated phone) in the VM.
 
+## Testing the F15 windscreen HUD
+
+The F15 HUD tested here uses different MOST drawing areas from the standard 6WA cluster.
+For a manual test, use `nbt_cluster --f15-hud --demo --seconds 20` with the normal cluster process stopped.
+To select that layout at service startup, create the empty file
+`/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-f15-hud` before restarting the service.
+Remove the file and restart the service to return to automatic 6WA/6WB selection.
+
 ## Working on the car
 
 `tools/nbt_ssh_session.py` keeps one SSH session open (you type the root password in your own terminal; it is never
