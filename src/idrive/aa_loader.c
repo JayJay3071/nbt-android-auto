@@ -7,7 +7,8 @@
  * ("a" or "b") says which one to use. At each start of iDrive this loader:
  *   1. loads nothing when a USB stick with disable_aacp.txt is in the car (below), or NbtAndroidAutoRT/disabled is there;
  *   2. takes the selected slot when it is valid, else the other one when that is valid, else nothing. Valid: the real
- *      plugin is there and the slot has no "unproven" mark. The mark is set here before the real plugin is loaded and
+ *      plugin is there and the slot has no "unproven" mark. (Changed 2026-12-10, see create(): the mark is
+ *      removed here right after the plugin's create(). What follows describes the fork's way.) The mark is set here before the real plugin is loaded and
  *      removed by it after 2 minutes of running (and by nbt_reset before a reboot of ours), so a slot whose start
  *      crashed iDrive or the head unit once is not started again (user 2026-12-06: "if it crashes, it is broken"). The
  *      installer sets it while it writes a slot, so a slot left half written is not started either. A fallback does
@@ -118,7 +119,7 @@ static void info(char running, char sel)
 static void *create(void *dispatcher, const char *name, const void *parameters, const void *configuration)
 {
     char path[128], sel, run;
-    void *library;
+    void *library, *app;
     if (exists("/fs/usb0/" STICK) || exists("/fs/usb1/" STICK) || exists(RT "disabled")) { info(0, 0); return 0; }
     sel = selected();
     run = valid(sel) ? sel : valid(other(sel)) ? other(sel) : 0;
@@ -129,13 +130,23 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     pathmgr_unlink(LINK);
     if (pathmgr_symlink(path, LINK) != 0) return 0;
     slotPath(path, run, MARK);
-    touch(path);                                                           /* removed by the real plugin after 2 min */
+    touch(path);                                                           /* removed below, after create() */
     slotPath(path, run, MAIN);
     library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return 0;                                                /* the mark stays: the other slot next time */
     g_real = (const struct PluginAppInfo *)dlsym(library, "pluginAppInfo");
     if (!g_real || !g_real->create) { g_real = 0; return 0; }
-    return g_real->create(dispatcher, name, parameters, configuration);
+    app = g_real->create(dispatcher, name, parameters, configuration);
+    /* JayJay3071 2026-12-10 (GitHub JayJay3071/nbt-android-auto#130, valinet/nbt-aacp#12): the mark goes as soon as
+     * the plugin is loaded and its create() has returned, not after 2 minutes of running. A car that was only woken
+     * for a moment and went back to sleep within those 2 minutes kept the mark, without any crash; twice, and neither
+     * slot was loaded any more ("the menu is gone"), with nothing left to bring it back but the installer. What the
+     * mark still catches: a plugin that cannot be loaded, or whose loading or create() takes iDrive down. A head unit
+     * that resets right after a phone session starts is boot.sh's restart guard's matter. The plugin's own removal
+     * after 2 minutes (provenThread) then finds no mark. */
+    slotPath(path, run, MARK);
+    unlink(path);
+    return app;
 }
 
 static void destroy(void *app)
