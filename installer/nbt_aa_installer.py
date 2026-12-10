@@ -7,15 +7,18 @@ not find it, the address of the car's gateway); nothing is stored on the compute
 
 What it changes on the head unit (and nothing else):
   /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, gateway
-                                                (the car's gateway address for "Restart system", if found), the
+                                                (the car's gateway address for "Restart system", if given or if a
+                                                found one was confirmed), the
                                                 settings files of the iDrive page, logs/, snapshots/,
                                                 carplay/ (iPhone pairing)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
 Every file is written as <name>.tmp, read back and compared byte by byte, and only then renamed into place, so a
-running HMI never sees a half-written file. Uninstall removes exactly these two directories.
+running HMI never sees a half-written file. Afterwards every written file is read back once more and its SHA-256
+compared on this computer (a mismatch fails the install), then VERSION and the installed-manifest record
+(installed-manifest.json) are written last. Uninstall removes exactly these two directories.
 
 GUI:  python3 nbt_aa_installer.py
-CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart [--host 169.254.199.99] [--gateway 169.254.x.x]
+CLI:  python3 nbt_aa_installer.py --cli install|uninstall|logs|restart|check [--host 169.254.199.99] [--gateway 169.254.x.x]
 Needs: Python 3.8+ with tkinter (GUI) and paramiko (pip install paramiko). The release builds bundle both.
 """
 import argparse
@@ -129,6 +132,24 @@ T = {
     'busy': ('Bitte warten ...', 'Please wait ...'),
     'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "NBT neu starten"): %s',
                       'Found and stored the gateway of the car (for "Restart NBT"): %s'),
+    'gateway_confirm': ('Im Auto wurde ein Gateway gefunden: %s\nDiese Adresse auf dem NBT speichern (fuer "NBT neu '
+                        'starten" auf der Seite)? Ohne Ja wird nichts gespeichert; die Adresse kann auch von Hand ins '
+                        'Feld "Gateway" geschrieben werden.',
+                        'A gateway was found in the car: %s\nStore this address on the head unit (for "Restart NBT" '
+                        'on the page)? Without a yes nothing is stored; the address can also be typed into the '
+                        '"Gateway" field.'),
+    'gateway_not_stored': ('Gateway %s gefunden, aber nicht gespeichert (keine Bestaetigung). "NBT neu starten" auf '
+                           'der Seite geht erst, wenn die Adresse eingetragen ist.',
+                           'Gateway %s found but not stored (not confirmed). "Restart NBT" on the page only works '
+                           'once the address is set.'),
+    'gateway_write_failed': ('Die Gateway-Adresse konnte nicht sicher gespeichert werden (%s). Der vorherige Zustand '
+                             'der Datei %s wurde wiederhergestellt.',
+                             'The gateway address could not be stored safely (%s). The previous state of the file %s '
+                             'was restored.'),
+    'gateway_rollback_failed': ('Die Gateway-Adresse konnte nicht sicher gespeichert werden (%s), und die Datei %s '
+                                'konnte nicht auf den vorherigen Zustand zurueckgesetzt werden (%s). Bitte pruefen.',
+                                'The gateway address could not be stored safely (%s), and the file %s could not be '
+                                'put back to its previous state (%s). Please check it.'),
     'gateway_missing': ('Gateway des Autos nicht gefunden: "NBT neu starten" auf der Seite geht erst, wenn seine '
                         'IP-Adresse eingetragen ist. Dazu die Adresse oben ins Feld "Gateway" schreiben (zeigen z. B. '
                         'ISTA oder der SSH-Patcher an) und noch einmal installieren.',
@@ -256,18 +277,208 @@ class Nbt:
 
 
 # --------------------------------------------------------------------------------------------------------------------
-def load_manifest():
+CONTRACT_VERSION = 1                    # the distribution contract this installer understands (make_payload.py)
+RECORD_NAME = 'installed-manifest.json'  # written last into RT_DIR, next to VERSION
+_HEX64 = re.compile(r'[0-9a-f]{64}')
+_TARGET = re.compile(r'(%s|%s)/[A-Za-z0-9._-]+' % (re.escape(RT_DIR), re.escape(PLUGIN_DIR)))
+
+
+def valid_target(target):
+    """A target the installer may put into a shell command: a plain file name directly in one of the two install
+    folders (never '.', '..' or anything with quotes, spaces, separators or shell characters)."""
+    return (isinstance(target, str) and _TARGET.fullmatch(target) is not None
+            and target.rsplit('/', 1)[1] not in ('.', '..'))
+
+
+def valid_mode(mode):
+    return isinstance(mode, str) and re.fullmatch(r'[0-7]{3,4}', mode) is not None
+
+
+def distribution_digest(entries):
+    r"""SHA-256 over one line per file, sorted by target: "<target>\t<mode>\t<sha256>\n". Identifies exactly one set
+    of files; the same text as make_payload.distribution_digest()."""
+    text = ''.join('%s\t%s\t%s\n' % (e['target'], e['mode'], e['sha256'])
+                   for e in sorted(entries, key=lambda e: e['target']))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def check_contract(manifest, log):
+    """Preflight of the package on this computer, before anything is written. A manifest without "contract" is an
+    upstream-format package: unchanged behaviour, the log only says it carries no distribution contract. A manifest
+    with one must be exactly consistent, else InstallError. (The distribution digest and "required" are mandatory once
+    "contract" is there: a stripped digest would otherwise turn the check off.)"""
+    files = manifest['files']
+    if 'contract' not in manifest:
+        log('Package carries no distribution contract (upstream format): files checked one by one only.')
+        return
+    if manifest['contract'] != CONTRACT_VERSION:
+        raise InstallError('Package refused: unknown distribution contract %r (this installer knows %d).'
+                           % (manifest['contract'], CONTRACT_VERSION))
+    targets = [e['target'] for e in files]
+    if len(set(targets)) != len(targets):
+        raise InstallError('Package refused: a target appears twice in the file list.')
+    for entry in files:
+        if not isinstance(entry.get('size'), int) or entry['size'] != len(entry['data']):
+            raise InstallError('Package refused: size of %s does not match the manifest.' % entry['source'])
+        if not re.fullmatch(r'[0-7]{3,4}', str(entry['mode'])):
+            raise InstallError('Package refused: invalid mode for %s.' % entry['source'])
+    commit = manifest.get('source_commit', False)
+    if commit is not None and not (isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}', commit)):
+        raise InstallError('Package refused: "source_commit" must be a 40-digit hex commit or null.')
+    build = manifest.get('build')
+    if not isinstance(build, dict) or not isinstance(build.get('script'), str) or \
+            not (build.get('provenance') is None or isinstance(build.get('provenance'), str)):
+        raise InstallError('Package refused: "build" is missing or malformed.')
+    stored = manifest.get('distribution')
+    if not isinstance(stored, str) or not _HEX64.fullmatch(stored):
+        raise InstallError('Package refused: "distribution" is missing or malformed.')
+    if distribution_digest(files) != stored:
+        raise InstallError('Package refused: the files do not match the distribution digest of the manifest '
+                           '(files, targets or modes were changed or mixed).')
+    required = manifest.get('required')
+    if not isinstance(required, list) or not all(isinstance(t, str) for t in required):
+        raise InstallError('Package refused: "required" is missing or malformed.')
+    missing = [t for t in required if t not in targets]
+    if missing:
+        raise InstallError('Package refused: required files missing from the package: ' +
+                           ', '.join(t.split('/')[-1] for t in missing))
+    log('Package contract %d: distribution %s, source commit %s, %d required files present.'
+        % (CONTRACT_VERSION, stored[:12], commit[:12] if commit else 'unknown', len(required)))
+
+
+def load_manifest(log=print):
     directory = payload_dir()
     manifest_path = directory / 'manifest.json'
     if not manifest_path.exists():
         raise InstallError('Payload missing: ' + str(manifest_path))
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        for entry in manifest['files']:
+            entry['source'], entry['target'], entry['mode'], entry['sha256']   # all of them must be there
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise InstallError('Payload manifest unreadable: %s: %s' % (type(exc).__name__, exc))
     for entry in manifest['files']:
-        data = (directory / entry['source']).read_bytes()
+        # target and mode go into shell commands on the head unit: checked for every package, before any command
+        if not valid_target(entry['target']):
+            raise InstallError('Package refused: invalid target %r (only plain file names in the two install '
+                               'folders are allowed).' % (entry['target'],))
+        if not valid_mode(entry['mode']):
+            raise InstallError('Package refused: invalid mode %r for %s (octal digits only).'
+                               % (entry['mode'], entry['target']))
+    for entry in manifest['files']:
+        try:
+            data = (directory / entry['source']).read_bytes()
+        except OSError as exc:
+            raise InstallError('Payload file missing: %s (%s)' % (entry['source'], exc))
         if hashlib.sha256(data).hexdigest() != entry['sha256']:
             raise InstallError('Payload damaged: ' + entry['source'])
         entry['data'] = data
+    check_contract(manifest, log)
     return manifest
+
+
+def read_remote(nbt, path):
+    """Content of a file on the head unit (the exec channel's cat), None if it cannot be read. Only reads."""
+    code, out, _ = nbt.run("cat '%s'" % path, check=False)
+    return out if code == 0 else None
+
+
+def installed_record(manifest):
+    """What is written next to VERSION when everything else is written and verified."""
+    files = [{'target': e['target'], 'mode': e['mode'], 'size': len(e['data']), 'sha256': e['sha256']}
+             for e in sorted(manifest['files'], key=lambda e: e['target'])]
+    return {'record': 1, 'version': manifest.get('version', '?'), 'contract': manifest.get('contract'),
+            'source_commit': manifest.get('source_commit'), 'distribution': distribution_digest(manifest['files']),
+            'files': files}
+
+
+def parse_record(raw):
+    """The installed-manifest record as read from the head unit (untrusted: its targets go into shell commands)."""
+    try:
+        record = json.loads(raw.decode('utf-8'))
+        if record['record'] != 1 or not isinstance(record['version'], str):
+            raise ValueError('not a record of this installer')
+        for entry in record['files']:
+            if not valid_target(entry['target']) or not _HEX64.fullmatch(entry['sha256']):
+                raise ValueError('invalid entry')
+    except (ValueError, KeyError, TypeError, UnicodeDecodeError) as exc:
+        raise ValueError(str(exc))
+    return record
+
+
+def inspect_installation(nbt, log, root='', manifest=None):
+    """Reads only. Compares the files on the head unit with the installed-manifest record and reports missing,
+    modified and other-version files (a file equal to the one in `manifest` while the record says otherwise: an
+    interrupted update that left old and new files side by side). Returns a dict whose "status" is "none" (nothing
+    installed), "unrecorded" (VERSION but no record: an older installer or an install that did not finish),
+    "unreadable" (record damaged), "complete" or "damaged"."""
+    rt = root + RT_DIR
+    result = {'status': 'none', 'version': None, 'missing': [], 'modified': [], 'other_version': [], 'ok': 0,
+              'version_file': None}
+    version_raw = read_remote(nbt, rt + '/VERSION')
+    result['version_file'] = version_raw.decode('ascii', 'replace').strip() if version_raw is not None else None
+    raw = read_remote(nbt, rt + '/' + RECORD_NAME)
+    if raw is None:
+        if version_raw is not None:
+            result['status'] = 'unrecorded'
+            log('Installation check: VERSION %s but no installed-manifest record (installed by an older installer, '
+                'or an install that did not finish); the files cannot be compared.' % result['version_file'])
+        else:
+            log('Installation check: nothing installed.')
+        return result
+    try:
+        record = parse_record(raw)
+    except ValueError as exc:
+        result['status'] = 'unreadable'
+        log('Installation check: the installed-manifest record is damaged (%s).' % exc)
+        return result
+    result['version'] = record['version']
+    new = {e['target']: e['sha256'] for e in manifest['files']} if manifest else {}
+    for entry in record['files']:
+        data = read_remote(nbt, root + entry['target'])
+        if data is None:
+            result['missing'].append(entry['target'])
+        elif hashlib.sha256(data).hexdigest() == entry['sha256']:
+            result['ok'] += 1
+        elif new.get(entry['target']) == hashlib.sha256(data).hexdigest():
+            result['other_version'].append(entry['target'])
+        else:
+            result['modified'].append(entry['target'])
+    version_differs = result['version_file'] != record['version']
+    if result['missing'] or result['modified'] or result['other_version'] or version_differs:
+        result['status'] = 'damaged'
+        log('Installation check: record says %s (%d files); %d ok, %d missing, %d modified, %d from another version.'
+            % (record['version'], len(record['files']), result['ok'], len(result['missing']),
+               len(result['modified']), len(result['other_version'])))
+        if version_differs:
+            log('  VERSION says %s, the record says %s: the install did not finish.'
+                % (result['version_file'] or '(missing)', record['version']))
+        for label, key in (('missing', 'missing'), ('modified', 'modified'), ('other version', 'other_version')):
+            for target in result[key]:
+                log('  %-13s %s' % (label, target))
+    else:
+        result['status'] = 'complete'
+        log('Installation check: version %s, all %d files match the record.' % (record['version'], result['ok']))
+    return result
+
+
+def verify_written(nbt, log, root, files):
+    """After the last write: read every written target back and compare its SHA-256 on this computer. A mismatch
+    is a failed install (never success); nothing is retried."""
+    bad = []
+    for entry in files:
+        data = read_remote(nbt, root + entry['target'])
+        if data is None:
+            bad.append((entry['target'], 'cannot be read back'))
+        elif hashlib.sha256(data).hexdigest() != entry['sha256']:
+            bad.append((entry['target'], 'differs from the package after writing'))
+    if bad:
+        for target, why in bad:
+            log('  VERIFY FAILED %s: %s' % (target, why))
+        raise InstallError('Install failed: %d of %d files did not verify after writing (%s). The installation is '
+                           'incomplete; do not restart the NBT, run the installation again.'
+                           % (len(bad), len(files), ', '.join(t.split('/')[-1] for t, _ in bad)))
+    log('Verified: all %d files read back with matching SHA-256.' % len(files))
 
 
 def preflight(nbt, log, root):
@@ -384,6 +595,39 @@ def restart(host, log, gateway='', stored=None):
     log(tr('done_restart'))
 
 
+def ask_gateway_dialog(messagebox, address, answer):
+    """Runs on the window's thread: the yes/no question about storing a found gateway, default no. Always releases
+    the install thread that waits for the answer; anything but an explicit yes is a no."""
+    try:
+        answer['value'] = messagebox.askyesno(APP_NAME, tr('gateway_confirm') % address,
+                                              default=messagebox.NO) is True
+    except Exception:
+        answer['value'] = False
+    finally:
+        answer['event'].set()
+
+
+def gui_gateway_confirm(post):
+    """The confirm_gateway callback of the window: hands the question to the window's thread through post() and waits
+    for the answer."""
+    def confirm(address):
+        answer = {'event': threading.Event(), 'value': False}
+        post(('\0askgateway', address, answer))
+        answer['event'].wait()
+        return answer['value']
+    return confirm
+
+
+def cli_confirm(text):
+    """Explicit confirmation on the terminal: only yes counts. There is deliberately no option to skip it, and
+    without an answer (no terminal, end of input) the answer is no."""
+    print(text)
+    try:
+        return input('[yes/no] ').strip().lower() in ('y', 'yes', 'j', 'ja')
+    except EOFError:
+        return False
+
+
 def find_gateway(nbt_host, timeout=3.0):
     """IP address of the car's gateway (ZGW), or None: HSFZ vehicle identification, a UDP broadcast to port 6811 on
     the ENET link. The page's "Restart NBT" sends its reset through the gateway, and the head unit cannot find it
@@ -415,8 +659,60 @@ def find_gateway(nbt_host, timeout=3.0):
     return None
 
 
-def install(nbt, log, root='', gateway=''):
-    manifest = load_manifest()
+def write_gateway(nbt, log, path, address):
+    """Stores address in the gateway file with rollback: the old content is restored (a file that did not exist is
+    removed again) if the write or the read-back of the result fails. Raises InstallError in every failure case, so a
+    failed write is never reported as done; the file is never left half written."""
+    data = (address + '\n').encode('ascii')
+    existed = nbt.run("test -e '%s'" % path, check=False)[0] == 0
+    previous = nbt.run("cat '%s'" % path)[1] if existed else b''
+    try:
+        nbt.put(data, path, '644')                       # tmp file, read back, compare, rename
+        _, back, _ = nbt.run("cat '%s'" % path)          # and the file itself, after the rename
+        if back != data:
+            raise InstallError('Read-back mismatch: ' + path)
+    except (InstallError, OSError, EOFError) as exc:     # a lost connection (EOFError, OSError) is a failure too
+        problem = str(exc) or type(exc).__name__
+        try:
+            nbt.run("rm -f '%s.tmp'" % path, check=False)
+            if existed:
+                nbt.put(previous, path, '644')
+                _, back, _ = nbt.run("cat '%s'" % path)
+                if back != previous:
+                    raise InstallError('Read-back mismatch: ' + path)
+            else:
+                nbt.run("rm -f '%s'" % path)
+                if nbt.run("test -e '%s'" % path, check=False)[0] == 0:
+                    raise InstallError('still present: ' + path)
+        except (InstallError, OSError, EOFError) as again:
+            raise InstallError(tr('gateway_rollback_failed') % (problem, path, again))
+        raise InstallError(tr('gateway_write_failed') % (problem, path))
+
+
+def decide_gateway(nbt, log, gateway, confirm):
+    """The gateway address install() may store, and whether the user gave it: (address, explicit). An address typed
+    by the user (--gateway, the Gateway field) is explicit. A found address (HSFZ vehicle identification) is stored only
+    if confirm(address) answers True; without confirm, or on a no, it is shown and not stored. A stored, non-empty
+    file is kept and nothing is searched."""
+    path = RT_DIR + '/gateway'
+    if gateway:
+        return gateway, True
+    if nbt.run("test -s '%s'" % path, check=False)[0] == 0:
+        return '', False
+    found = find_gateway(nbt.client.get_transport().getpeername()[0])
+    if not found:
+        log(tr('gateway_missing'))
+        return '', False
+    if confirm is not None and confirm(found):
+        return found, False
+    log(tr('gateway_not_stored') % found)
+    return '', False
+
+
+def install(nbt, log, root='', gateway='', confirm_gateway=None):
+    """confirm_gateway(address) -> bool: asked when the search finds the car's gateway and none is stored; the address
+    is written only on True. No callback means no."""
+    manifest = load_manifest(log)
     log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
     preflight(nbt, log, root)
     versions(nbt, log, root)
@@ -426,8 +722,17 @@ def install(nbt, log, root='', gateway=''):
     if nbt.run("test -f '%s/iap.sh'" % (root + RT_DIR), check=False)[0] == 0:
         _, old, _ = nbt.run("cat '%s/VERSION'" % (root + RT_DIR), check=False)
         raise InstallError(tr('old_package') % (old.decode('ascii', 'replace').strip() or '?'))
+    # what is on the head unit now, against its own installed-manifest record (reads only; the install below
+    # rewrites every file of the package, so a mixed or incomplete installation is repaired, not refused)
+    log('Checking the installed files (read only) ...')
+    inspect_installation(nbt, log, root, manifest)
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
+    # the gateway (for "Restart NBT"): decided, with the user's answer if the address was only found, before the first
+    # file is written; an address the user typed wins (it also replaces a stored one); else a stored one stays
+    to_store, explicit = '', False
+    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
+        to_store, explicit = decide_gateway(nbt, log, gateway, confirm_gateway)
     for entry in files:
         target = root + entry['target']
         log('  write %-46s %8d bytes' % (entry['target'].split('/')[-1], len(entry['data'])))
@@ -441,23 +746,37 @@ def install(nbt, log, root='', gateway=''):
     if len(guard) == 2 and guard[1].isdigit() and int(guard[1]) > 0:
         log(tr('guard_was') % ' '.join(guard))
     nbt.run("rm -f '%s/boot.guard'" % (root + RT_DIR))
-    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
-        # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
-        gateway_file = RT_DIR + '/gateway'
-        if gateway:
-            nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-            log(tr('gateway_stored') % gateway)
-        elif nbt.run("test -s '%s'" % gateway_file, check=False)[0] != 0:
-            gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
-            if gateway:
-                nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-                log(tr('gateway_found') % gateway)
-            else:
-                log(tr('gateway_missing'))
-    nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
+    if to_store:
+        write_gateway(nbt, log, RT_DIR + '/gateway', to_store)
+        log(tr('gateway_stored' if explicit else 'gateway_found') % to_store)
+    # every written file is read back once more and compared on this computer before the version is declared; the
+    # installed-manifest record goes last, so a missing or older record always means "did not finish"
+    verify_written(nbt, log, root, files)
+    nbt.put((str(manifest.get('version', '?')) + '\n').encode('utf-8'), root + RT_DIR + '/VERSION', '644')
+    record = json.dumps(installed_record(manifest), indent=1, sort_keys=True) + '\n'
+    nbt.put(record.encode('utf-8'), root + RT_DIR + '/' + RECORD_NAME, '644')
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
     log(tr('done_install') % menu_place(files))
+
+
+def check_installation(nbt, log, root=''):
+    """CLI "check": reads only. Fails (InstallError) unless the installation is complete and matches its record."""
+    try:
+        manifest = load_manifest(log)
+    except InstallError as exc:      # no package next to the installer: the record alone is still checked
+        log('(no package to compare with: %s)' % exc)
+        manifest = None
+    result = inspect_installation(nbt, log, root, manifest)
+    if result['status'] != 'complete':
+        raise InstallError('Installation check: %s.' % {
+            'none': 'nothing is installed', 'unrecorded': 'no installed-manifest record, completeness unknown',
+            'unreadable': 'the installed-manifest record is damaged',
+            'damaged': 'missing %d, modified %d, from another version %d files%s' % (
+                len(result['missing']), len(result['modified']), len(result['other_version']),
+                '' if result['version_file'] == result['version'] else ', VERSION differs from the record')
+        }[result['status']])
+    return result
 
 
 def menu_place(files):
@@ -563,7 +882,10 @@ def run_cli(args):
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
         elif args.cli == 'install':
-            install(nbt, print, args.root, checked_gateway(args.gateway))
+            install(nbt, print, args.root, checked_gateway(args.gateway),
+                    lambda address: cli_confirm(tr('gateway_confirm') % address))
+        elif args.cli == 'check':
+            check_installation(nbt, print, args.root)
         else:
             uninstall(nbt, print, args.root)
     finally:
@@ -587,7 +909,8 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
-    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing
+    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing and asks before it
+    # stores what it found
     ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
     fields['gateway'] = tk.StringVar(value=args.gateway)
     ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
@@ -606,6 +929,9 @@ def run_gui(args):
     def pump():
         while not messages.empty():
             item = messages.get()
+            if isinstance(item, tuple):         # ('\0askgateway', address, answer)
+                ask_gateway_dialog(messagebox, item[1], item[2])
+                continue
             if item == '\0done':
                 for widget in widgets:
                     widget.configure(state='normal')
@@ -665,7 +991,7 @@ def run_gui(args):
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
                 elif action == 'install':
-                    install(nbt, log, args.root, gateway)
+                    install(nbt, log, args.root, gateway, gui_gateway_confirm(messages.put))
                     ask = '' if args.root else 'ask_restart'
                 else:
                     kept = uninstall(nbt, log, args.root)
@@ -739,7 +1065,7 @@ def run_gui(args):
 
 def main():
     parser = argparse.ArgumentParser(description=APP_NAME)
-    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart', 'credits'], help='run without a window')
+    parser.add_argument('--cli', choices=['install', 'uninstall', 'logs', 'restart', 'credits', 'check'], help='run without a window')
     parser.add_argument('--host', default=DEFAULT_HOST)
     parser.add_argument('--port', type=int, default=22)
     parser.add_argument('--user', default='root')
