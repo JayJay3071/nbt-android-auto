@@ -126,7 +126,7 @@ struct stream {
     int data, control;
     unsigned short data_port, control_port;
     pthread_t thread;
-    volatile int closing;
+    int closing;   /* g_m */
     /* resampling */
     int prev_l, prev_r;
     unsigned pos;
@@ -143,11 +143,15 @@ struct stream {
 };
 
 static struct stream g_s[3];   /* types 100, 101, 102 */
+/* audio_stream_open / audio_stream_close (and so audio_stop at the end of the program) take turns: they start and join
+ * threads and close what the stream owns, and are called from several AirPlay sessions and from main. The stream's `on`,
+ * `closing`, `started`, `rate`, `channels` and g_calls are read by other threads and are written under g_m. */
+static pthread_mutex_t g_sm = PTHREAD_MUTEX_INITIALIZER;
 /* A call over CarPlay (a telephony stream open; car 2026-12-01: music started from CarPlay sometimes went on at low
  * volume under a call made from CarPlay: the iPhone kept sending it, and prompts, the call among them, only duck music to
  * a quarter). The iPhone pauses and resumes its music for its own calls itself (user 2026-12-01: left to it); while the
  * call stream is open any music that still comes is not heard (taken from its queue, so none piles up). */
-static volatile int g_calls;
+static int g_calls;   /* g_m */
 volatile int audio_playing;
 static int g_call_on;                     /* the iPhone has a call (iAP2 call state, cp_iap2.c) */
 static int g_call_played;                 /* ... and its music played when it began */
@@ -326,6 +330,15 @@ static void resample(struct stream* s, struct queue* q, int l, int r)
     s->prev_r = r;
 }
 
+static int stream_closing(struct stream* s)
+{
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = s->closing;
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
 static void* stream_thread(void* arg)
 {
     struct stream* s = (struct stream*)arg;
@@ -334,7 +347,7 @@ static void* stream_thread(void* arg)
     short* dec = decoded[s->type - 100];
     struct net_addr from;
     long long last_log = ms_now();
-    while (!s->closing && !g_stop) {
+    while (!stream_closing(s) && !g_stop) {
         const int n = net_recvfrom(s->data, p, sizeof(p), 500, &from);
         unsigned m, i, frames;
         if (n == -2)
@@ -381,9 +394,11 @@ static void* stream_thread(void* arg)
                 say("audio %d: control packet %02x %02x, %d bytes", s->type, c[0], c[1], cn);
         }
         if (!s->started) {
-            s->started = 1;
+            pthread_mutex_lock(&g_m);
             s->first_sample = get32(p + 4);
             s->origin_ms = ms_now();
+            s->started = 1;
+            pthread_mutex_unlock(&g_m);
             say("audio %d (%s): first packet, %s %u Hz %u channel(s), %u bytes, RTP payload type %u", s->type,
                 s->audio_type, codec_name(s->codec), s->rate, s->channels, m, p[1] & 0x7fu);
         }
@@ -394,8 +409,10 @@ static void* stream_thread(void* arg)
                     say("audio %d: %s packet not decoded", s->type, codec_name(s->codec));
                 continue;
             }
+            pthread_mutex_lock(&g_m);
             s->rate = decoder_rate(s->dec);
             s->channels = decoder_channels(s->dec);
+            pthread_mutex_unlock(&g_m);
             frames = (unsigned)k;
             m = frames * 2u * (unsigned)s->channels;
         } else {
@@ -437,13 +454,15 @@ static void* stream_thread(void* arg)
     return 0;
 }
 
-int audio_stream_open(int type, const char* audio_type, unsigned long long format, unsigned long long connection,
+static void close_locked(int type);
+
+static int open_locked(int type, const char* audio_type, unsigned long long format, unsigned long long connection,
                       const unsigned char key[32], unsigned short* data_port, unsigned short* control_port)
 {
     struct stream* s;
     if (type < 100 || type > 102)
         return -1;
-    audio_stream_close(type);
+    close_locked(type);
     s = &g_s[type - 100];
     memset(s, 0, sizeof(*s));
     s->type = type;
@@ -491,7 +510,9 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
         s->dec = 0;
         return -1;
     }
+    pthread_mutex_lock(&g_m);
     s->on = 1;
+    pthread_mutex_unlock(&g_m);
     tel_stream(audio_type, 1);
     if (!strcmp(audio_type, "telephony")) {
         s->call = 1;
@@ -501,7 +522,9 @@ int audio_stream_open(int type, const char* audio_type, unsigned long long forma
             memset(g_cs->ring, 0, sizeof(g_cs->ring));
             g_cs->active = 1;
         }
+        pthread_mutex_lock(&g_m);
         ++g_calls;
+        pthread_mutex_unlock(&g_m);
     }
     *data_port = s->data_port;
     *control_port = s->control_port;
@@ -565,14 +588,16 @@ void audio_call_state(int on)
     }
 }
 
-void audio_stream_close(int type)
+static void close_locked(int type)
 {
     int i;
     for (i = 0; i < 3; ++i) {
         struct stream* s = &g_s[i];
         if (!s->on || (type >= 0 && s->type != type))
             continue;
+        pthread_mutex_lock(&g_m);
         s->closing = 1;
+        pthread_mutex_unlock(&g_m);
         pthread_join(s->thread, 0);
         net_close(s->data);
         net_close(s->control);
@@ -584,21 +609,39 @@ void audio_stream_close(int type)
         s->dec = 0;
         say("audio %d (%s): closed after %llu packets", s->type, s->audio_type, s->packets);
         tel_stream(s->audio_type, 0);
+        pthread_mutex_lock(&g_m);
         if (!strcmp(s->audio_type, "telephony") && g_calls > 0)
             --g_calls;
         if (!g_calls && g_cs)
             g_cs->active = 0;
-        pthread_mutex_lock(&g_m);
         if (g_q[s->queue].count)
             g_q[s->queue].waiting = 0;   /* the rest plays even if shorter than the reserve */
-        pthread_mutex_unlock(&g_m);
         s->on = 0;
+        pthread_mutex_unlock(&g_m);
     }
+}
+
+int audio_stream_open(int type, const char* audio_type, unsigned long long format, unsigned long long connection,
+                      const unsigned char key[32], unsigned short* data_port, unsigned short* control_port)
+{
+    int r;
+    pthread_mutex_lock(&g_sm);
+    r = open_locked(type, audio_type, format, connection, key, data_port, control_port);
+    pthread_mutex_unlock(&g_sm);
+    return r;
+}
+
+void audio_stream_close(int type)
+{
+    pthread_mutex_lock(&g_sm);
+    close_locked(type);
+    pthread_mutex_unlock(&g_sm);
 }
 
 void audio_feedback(struct bp* streams, unsigned long long ntp)
 {
     int i;
+    pthread_mutex_lock(&g_m);
     for (i = 0; i < 3; ++i) {
         const struct stream* s = &g_s[i];
         struct bp* e;
@@ -616,6 +659,7 @@ void audio_feedback(struct bp* streams, unsigned long long ntp)
                                             0xffffffffULL));
         }
     }
+    pthread_mutex_unlock(&g_m);
 }
 
 /* ---- the outputs ---- */

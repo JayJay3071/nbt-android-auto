@@ -20,6 +20,7 @@
  * "comm" are iAP2 bytes. Ours go back as the command iAPSendMessage {data} on the event connection. cp_iap2.c runs
  * the link (identification, authentication again) as long as the stream lasts.
  */
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -254,20 +255,72 @@ struct session {
     int mic_rate, mic_channels, mic_frames, mic_codec;
     int keepalive_s;
     int tunnel;                                         /* the iAP2 stream (130) is ours */
+    /* the registry and the session's state shared with other threads (g_m) */
+    struct session* next;                               /* the live sessions, newest first */
+    unsigned gen;                                       /* 1, 2, ...: the order of the connections, and its number in the log */
+    int verified;                                       /* pair-verify finished */
+    int closing;                                        /* the session is ending: its threads leave their loops */
+    int ev_dead;                                        /* a send on the event connection failed: no more sends */
+    unsigned ev_users;                                  /* sends in flight on ev_s (the event thread waits for 0) */
+    /* event sends: frames, nonce counter and CSeq in wire order. A leaf lock, never taken with g_m held. */
+    pthread_mutex_t ev_tx;
+    /* timing samples of this session (g_clock) */
+    unsigned long long t_pending;
+    double t_best_rtt, t_best_offset;
+    int t_picks;
     unsigned char raw[1 << 17], plain[1 << 18];         /* control connection: received, decrypted */
     unsigned char ev_raw[1 << 16], ev_plain[1 << 16];   /* event connection */
-    volatile int closing;
 };
 
-static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;   /* g_cur and event sends */
-/* The current session: the last one that finished pair-verify (2026-12-03; before, the last connection, also one that
- * only asked for /info). The screen, the audio streams and the microphone belong to the whole process: only the
- * current session sets them up (SETUP of streams), tears them down (TEARDOWN) or ends them with its own end; a SETUP of
- * streams from an older session is refused (403), its TEARDOWN ignored, as in the GPL fork of this code ("Modified by
- * OrpheeGT"). Before, an older session's SETUP or end closed the current one's screen and sound. */
-static struct session* g_cur;
-static int g_sessions;
+/* Locks (order: g_streams -> g_m; g_clock, a session's ev_tx and the modules' own locks are leaves; g_m is never held
+ * across a network send, a join or a call into the screen, audio or microphone code):
+ *   g_m        the live sessions, g_cur, the owners of the streams, each session's closing / verified / ev_s / ev_dead /
+ *              ev_users
+ *   g_streams  starting, stopping and handing over the screen, the audio streams, the microphone and the iAP2 tunnel
+ *              (they are joins and may take a while); one step at a time, so an owner is never looked at while another
+ *              session changes it
+ *   g_clock    the iPhone clock offset and every session's timing samples */
+static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_streams = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_ev_idle = PTHREAD_COND_INITIALIZER;   /* with g_m: a session's ev_users reached 0 */
+/* The current session: the newest one that finished pair-verify (2026-12-03; before, the last connection, also one that
+ * only asked for /info). When it ends, the newest verified one still alive takes over (none: no current session), so a
+ * second connection that verifies and ends again leaves the first one's input and status where they were.
+ * A SETUP of streams from a session that is not the current one is refused (403), as in the GPL fork of this code
+ * ("Modified by OrpheeGT").
+ * The screen, the audio streams, the microphone and the iAP2 tunnel belong to the whole process, and each has the
+ * session that set it up as its owner (g_res): only the owner tears it down (TEARDOWN) or ends it with its own end,
+ * whether or not it is the current session at that moment. Before, a second session that verified became current and,
+ * when it ended without ever setting up a stream, closed the first session's picture and sound. The owner of the
+ * screen is also the target of the input events (the iPhone whose picture is on the screen), else the current session. */
+enum { R_SCREEN, R_AUDIO, R_MIC = R_AUDIO + 3, R_TUNNEL, R_N };
+static struct session* g_res[R_N];     /* g_m (written with g_streams held too) */
+static struct session* g_cur;          /* g_m */
+static struct session* g_list;         /* g_m */
+static unsigned g_gen;                 /* g_m */
+static int g_sessions;                 /* g_m */
 static const struct iap2_carplay* g_wireless;              /* wireless: the iAP2 tunnel's CarPlay parameters */
+
+static int session_closing(struct session* s)
+{
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = s->closing;
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
+static void res_set(int res, struct session* s)
+{
+    pthread_mutex_lock(&g_m);
+    g_res[res] = s;
+    pthread_mutex_unlock(&g_m);
+}
+
+static int res_owned(int res, const struct session* s)   /* with g_streams held */
+{
+    return g_res[res] == s;
+}
 
 /* ---- encrypted frames: {u16 LE length, ciphertext, 16-byte tag}, AAD = the length, nonce = counter ---- */
 
@@ -375,6 +428,7 @@ static int parse_request(const unsigned char* buf, unsigned n, struct request* r
 struct response {
     int status;
     const char* type;
+    const char* sent_log;  /* logged when the answer was handed to the network */
     unsigned char* body;   /* malloc'ed or 0 */
     unsigned body_n;
 };
@@ -1070,6 +1124,7 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         s->have_shared = 1;
         s->encrypt_next = 1;   /* after this answer */
         pthread_mutex_lock(&g_m);
+        s->verified = 1;
         g_cur = s;             /* the current session from now on (see g_cur) */
         pthread_mutex_unlock(&g_m);
         tlv_byte(out, &at, T_STATE, 4);
@@ -1134,50 +1189,120 @@ static void auth_setup(const struct request* q, struct response* a)
     memcpy(a->body + 40 + certn, enc, sl);
     a->body_n = 40 + certn + sl;
     a->type = "application/octet-stream";
-    say("airplay: auth-setup: chip certificate and signature sent");
+    a->sent_log = "auth-setup: chip certificate and signature handed to the network";
 }
 
 /* ---- the event connection ---- */
 
-/* a command to the current session's iPhone over the event connection (any thread); takes command */
-static int event_send(struct bp* command)
+/* A send to the iPhone's event connection is never done with g_m held: an iPhone that stops reading would stall every
+ * thread that needs g_m (a new connection, the input thread, the end of a session) until TCP gave up. A session's
+ * ev_tx keeps its frames, nonces and CSeq in wire order; g_m only picks the target and pins it (ev_users), and the
+ * event thread waits for the pins to go before it closes the descriptor, so a send never meets a closed or reused
+ * number. The send gives up after EVENT_SEND_MS (lwIP checks its timeouts about every 2 s, so up to ~2 s more); a
+ * send that fails may have written half a frame, so that connection is finished (ev_dead). */
+#define EVENT_SEND_MS 3000
+
+/* g_m held: whose event connection a command goes to: the owner of the picture, else the current session */
+static struct session* event_target_locked(void)
+{
+    struct session* o = g_res[R_SCREEN];
+    if (o && o->ev_s >= 0 && !o->ev_dead)
+        return o;
+    if (g_cur && g_cur->ev_s >= 0 && !g_cur->ev_dead)
+        return g_cur;
+    return 0;
+}
+
+/* one message (plain, n bytes) sealed and sent on s's event connection c */
+static int ev_transmit(struct session* s, int c, const unsigned char* plain, unsigned n, int* err)
+{
+    unsigned char* wire;
+    unsigned wn;
+    int r = -1;
+    pthread_mutex_lock(&s->ev_tx);
+    wire = seal_frames(&s->ev, plain, n, &wn);
+    if (wire) {
+        r = net_send(c, wire, (int)wn);
+        *err = r ? errno : 0;
+        free(wire);
+    } else
+        *err = ENOMEM;
+    pthread_mutex_unlock(&s->ev_tx);
+    return r;
+}
+
+static void ev_done(struct session* s, int r, int err)   /* a send ended: unpin; a failed one ends the connection */
+{
+    int failed = 0;
+    pthread_mutex_lock(&g_m);
+    if (r && !s->ev_dead) {
+        s->ev_dead = 1;
+        failed = 1;
+    }
+    if (--s->ev_users == 0)
+        pthread_cond_broadcast(&g_ev_idle);
+    pthread_mutex_unlock(&g_m);
+    if (failed)
+        say("airplay: session %u: event send failed (%s): the event connection is given up", s->gen,
+            err ? strerror(err) : "no memory");
+}
+
+/* a command to an iPhone over the event connection (any thread); takes command. only != 0: that session's connection
+ * (a reply), else the target of event_target_locked() */
+static int event_send_to(struct session* only, struct bp* command)
 {
     char head[200];
-    unsigned char *body, *plain, *wire;
-    unsigned bn, wn;
-    int k, r = -1;
+    unsigned char *body, *plain;
+    unsigned bn;
+    int k, c, r = -1, err = 0;
     struct session* s;
+    unsigned cseq;
     body = bp_encode(command, &bn);
     bp_free(command);
     if (!body)
         return -1;
-    pthread_mutex_lock(&g_m);   /* the session is not freed while this is held (session_end) */
-    s = g_cur;
-    if (!s || s->ev_s < 0) {
+    pthread_mutex_lock(&g_m);   /* the session is not freed while it is pinned (session_end joins its event thread) */
+    s = only ? only : event_target_locked();
+    if (!s || s->ev_s < 0 || s->ev_dead) {
         pthread_mutex_unlock(&g_m);
         free(body);
         return -1;
     }
+    c = s->ev_s;
+    ++s->ev_users;
+    pthread_mutex_unlock(&g_m);
+    /* the CSeq is taken with the frame, under ev_tx, so frames and numbers stay in order */
+    pthread_mutex_lock(&s->ev_tx);
+    cseq = ++s->ev_cseq;
     k = snprintf(head, sizeof(head), "POST /command RTSP/1.0\r\nContent-Type: " PLIST
                                      "\r\nContent-Length: %u\r\nCSeq: %u\r\n\r\n",
-                 bn, ++s->ev_cseq);
+                 bn, cseq);
     plain = (unsigned char*)malloc((unsigned)k + bn);
     if (plain) {
+        unsigned char* wire;
+        unsigned wn;
         memcpy(plain, head, (unsigned)k);
         memcpy(plain + k, body, bn);
         wire = seal_frames(&s->ev, plain, (unsigned)k + bn, &wn);
         if (wire) {
-            r = net_send(s->ev_s, wire, (int)wn);
+            r = net_send(c, wire, (int)wn);
+            err = r ? errno : 0;
             free(wire);
         }
         free(plain);
     }
-    pthread_mutex_unlock(&g_m);
+    pthread_mutex_unlock(&s->ev_tx);
+    ev_done(s, r, err);
     free(body);
     return r;
 }
 
-static void handle_command(struct session* s, const struct bp* body);
+static int event_send(struct bp* command)
+{
+    return event_send_to(0, command);
+}
+
+static void handle_command(struct session* s, const struct bp* body, int from_event);
 
 static void* event_thread(void* arg)
 {
@@ -1187,7 +1312,7 @@ static void* event_thread(void* arg)
     unsigned bn = 0, pn = 0;
     struct net_addr peer;
     int c = -1;
-    while (!s->closing && !g_stop) {
+    while (!session_closing(s) && !g_stop) {
         c = net_accept(s->ev_listen, &peer, 1000);
         if (c >= 0)
             break;
@@ -1196,6 +1321,7 @@ static void* event_thread(void* arg)
     }
     if (c < 0)
         return 0;
+    net_set_send_timeout(c, EVENT_SEND_MS);
     hkdf512(s->shared, 32, "Events-Salt", "Events-Write-Encryption-Key", s->ev.key_write, 32);
     hkdf512(s->shared, 32, "Events-Salt", "Events-Read-Encryption-Key", s->ev.key_read, 32);
     s->ev.n_read = s->ev.n_write = 0;
@@ -1203,10 +1329,15 @@ static void* event_thread(void* arg)
     s->ev_s = c;
     pthread_mutex_unlock(&g_m);
     say("airplay: event connection up");
-    while (!s->closing && !g_stop) {
+    for (;;) {
         struct request q;
-        int used;
-        const int r = net_recv(c, buf + bn, (int)(sizeof(s->ev_raw) - bn), 1000);
+        int used, r, dead;
+        pthread_mutex_lock(&g_m);
+        dead = s->closing || s->ev_dead;
+        pthread_mutex_unlock(&g_m);
+        if (dead || g_stop)
+            break;
+        r = net_recv(c, buf + bn, (int)(sizeof(s->ev_raw) - bn), 1000);
         if (r == -2)
             continue;
         if (r <= 0)
@@ -1225,20 +1356,17 @@ static void* event_thread(void* arg)
                 a.status = 200;
                 if (!strcmp(q.method, "POST") && strstr(q.path, "/command")) {
                     struct bp* body = bp_decode(q.body, q.body_n);
-                    handle_command(s, body);
+                    handle_command(s, body, 1);
                     bp_free(body);
                 }
                 wire = build_response(&q, &a, &wn);
-                if (wire) {
-                    unsigned sealed_n;
-                    unsigned char* sealed;
+                if (wire) {   /* the reply goes back on the connection that asked (pinned like any send) */
+                    int err = 0, sent;
                     pthread_mutex_lock(&g_m);
-                    sealed = seal_frames(&s->ev, wire, wn, &sealed_n);
-                    if (sealed) {
-                        net_send(c, sealed, (int)sealed_n);
-                        free(sealed);
-                    }
+                    ++s->ev_users;
                     pthread_mutex_unlock(&g_m);
+                    sent = ev_transmit(s, c, wire, wn, &err);
+                    ev_done(s, sent, err);
                     free(wire);
                 }
             }
@@ -1252,7 +1380,9 @@ static void* event_thread(void* arg)
     }
     say("airplay: event connection closed");
     pthread_mutex_lock(&g_m);
-    s->ev_s = -1;
+    s->ev_s = -1;   /* no new send starts; the ones in flight are waited for */
+    while (s->ev_users)
+        pthread_cond_wait(&g_ev_idle, &g_m);
     pthread_mutex_unlock(&g_m);
     net_close(c);
     return 0;
@@ -1269,12 +1399,17 @@ void airplay_hid(unsigned uid, const unsigned char* report, unsigned n)
     event_send(c);
 }
 
-static void send_simple(const char* type, struct bp* params)
+static void send_simple_to(struct session* only, const char* type, struct bp* params)
 {
     struct bp* c = bp_dict();
     bp_set(c, "type", bp_str(type));
     bp_set(c, "params", params ? params : bp_dict());
-    event_send(c);
+    event_send_to(only, c);
+}
+
+static void send_simple(const char* type, struct bp* params)
+{
+    send_simple_to(0, type, params);
 }
 
 void airplay_siri(void)
@@ -1552,38 +1687,50 @@ static double ntp_seconds(long long d)
     return (double)d / 4294967296.0;
 }
 
-static unsigned long long g_pending_t1;
-static double g_best_rtt = 1e9, g_best_offset;
-static int g_picks;
-
-static void timing_answer(const unsigned char* m)
+/* The samples (the outstanding request, the best round trip of two, the picks) are the session's own, under g_clock like
+ * the offset they feed: two sessions no longer overwrite each other's request time, and the timing thread that sends
+ * and the one that receives no longer share unlocked variables. Only a verified session moves the clock. */
+static void timing_answer(struct session* s, const unsigned char* m)
 {
     const unsigned long long t4 = ntp_now(), t1 = get_ntp(m + 8), t2 = get_ntp(m + 16), t3 = get_ntp(m + 24);
     double offset, rtt;
-    if (t1 != g_pending_t1)
+    int verified;
+    pthread_mutex_lock(&g_m);
+    verified = s->verified;
+    pthread_mutex_unlock(&g_m);
+    pthread_mutex_lock(&g_clock);
+    if (t1 != s->t_pending) {
+        pthread_mutex_unlock(&g_clock);
         return;
-    g_pending_t1 = 0;
+    }
+    s->t_pending = 0;
     offset = (ntp_seconds((long long)(t2 - t1)) + ntp_seconds((long long)(t3 - t4))) / 2;
     rtt = ntp_seconds((long long)(t4 - t1)) - ntp_seconds((long long)(t3 - t2));
-    if (rtt < 0)
+    if (rtt < 0) {
+        pthread_mutex_unlock(&g_clock);
         return;
-    if (rtt < g_best_rtt) {
-        g_best_rtt = rtt;
-        g_best_offset = offset;
     }
-    if (++g_picks < 2)
+    if (rtt < s->t_best_rtt) {
+        s->t_best_rtt = rtt;
+        s->t_best_offset = offset;
+    }
+    if (++s->t_picks < 2) {
+        pthread_mutex_unlock(&g_clock);
         return;
-    g_picks = 0;
-    pthread_mutex_lock(&g_clock);
-    if (!g_synced || g_best_offset > 0.128 || g_best_offset < -0.128) {
-        g_offset_ns += (long long)(g_best_offset * 1e9);
-        if (!g_synced)
-            say("airplay: clock synchronised (offset %.3f s, round trip %.1f ms)", g_best_offset, g_best_rtt * 1000);
-        g_synced = 1;
-    } else
-        g_offset_ns += (long long)(g_best_offset * 1e9 / 8);
+    }
+    s->t_picks = 0;
+    if (verified) {
+        if (!g_synced || s->t_best_offset > 0.128 || s->t_best_offset < -0.128) {
+            g_offset_ns += (long long)(s->t_best_offset * 1e9);
+            if (!g_synced)
+                say("airplay: clock synchronised (offset %.3f s, round trip %.1f ms)", s->t_best_offset,
+                    s->t_best_rtt * 1000);
+            g_synced = 1;
+        } else
+            g_offset_ns += (long long)(s->t_best_offset * 1e9 / 8);
+    }
+    s->t_best_rtt = 1e9;
     pthread_mutex_unlock(&g_clock);
-    g_best_rtt = 1e9;
 }
 
 static void* timing_rx(void* arg)
@@ -1591,7 +1738,7 @@ static void* timing_rx(void* arg)
     struct session* s = (struct session*)arg;
     unsigned char m[128], a[32];
     struct net_addr from;
-    while (!s->closing && !g_stop) {
+    while (!session_closing(s) && !g_stop) {
         const int n = net_recvfrom(s->ntp_s, m, sizeof(m), 1000, &from);
         if (n == -2)
             continue;
@@ -1609,7 +1756,7 @@ static void* timing_rx(void* arg)
             put_ntp(a + 24, ntp_now());
             net_sendto(s->ntp_s, a, 32, &from);
         } else if (m[1] == 211)
-            timing_answer(m);
+            timing_answer(s, m);
     }
     return 0;
 }
@@ -1620,13 +1767,17 @@ static void* timing_tx(void* arg)
     unsigned char m[32];
     struct net_addr to = s->peer;
     to.port = s->ntp_peer_port;
-    while (!s->closing && !g_stop) {
+    while (!session_closing(s) && !g_stop) {
+        unsigned long long t1;
         memset(m, 0, sizeof(m));
         m[0] = 0x80;
         m[1] = 210;
         put16(m + 2, 7);
-        g_pending_t1 = ntp_now();
-        put_ntp(m + 24, g_pending_t1);
+        t1 = ntp_now();
+        pthread_mutex_lock(&g_clock);
+        s->t_pending = t1;
+        pthread_mutex_unlock(&g_clock);
+        put_ntp(m + 24, t1);
         net_sendto(s->ntp_s, m, 32, &to);
         sleep_ms(1000);
     }
@@ -1701,6 +1852,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
         a->status = 403;
         return;
     }
+    pthread_mutex_lock(&g_streams);
     answer = bp_dict();
     streams = bp_set(answer, "streams", bp_array());
     for (i = 0; i < list->n; ++i) {
@@ -1718,6 +1870,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
             unsigned short port = 0;
             if (screen_open(key, &port))
                 continue;
+            res_set(R_SCREEN, s);
             s->screen = 1;
             {
                 struct bp* e = bp_add(streams, bp_dict());
@@ -1732,7 +1885,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
             if (!g_opt.audio ||
                 audio_stream_open((int)type, audio_type ? audio_type : "default", fmt, connection, key, &dp, &cport))
                 continue;
-            s->audio[type - 100] = 1;
+            res_set(R_AUDIO + (int)(type - 100), s);
             {
                 struct bp* e = bp_add(streams, bp_dict());
                 bp_set(e, "type", bp_int(type));
@@ -1760,7 +1913,7 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
             unsigned short port = 0;
             if (tunnel_open(s, sv && sv->type == BP_INT ? sv->u : 0, &port))
                 continue;
-            s->tunnel = 1;
+            res_set(R_TUNNEL, s);
             {
                 struct bp* e = bp_add(streams, bp_dict());
                 bp_set(e, "type", bp_int(130));
@@ -1773,55 +1926,60 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
         } else
             say("airplay: stream type %lld not offered", type);
     }
+    pthread_mutex_unlock(&g_streams);
     log_plist("SETUP streams answer", answer);
     plist_answer(a, answer);
     if (s->screen)
         cp_reached(STOP_AIRPLAY);
 }
 
+/* g_streams held: what the session owns is ended (type < 0: everything; else that stream: 110, 100-102, 130) */
+static void streams_end(struct session* s, long long type)
+{
+    int i;
+    if ((type < 0 || type == 100) && res_owned(R_MIC, s)) {
+        mic_stop();
+        res_set(R_MIC, 0);
+    }
+    if ((type < 0 || type == 110) && res_owned(R_SCREEN, s)) {
+        screen_close();
+        res_set(R_SCREEN, 0);
+        s->screen = 0;
+    }
+    for (i = 0; i < 3; ++i)
+        if ((type < 0 || type == 100 + i) && res_owned(R_AUDIO + i, s)) {
+            audio_stream_close(100 + i);
+            res_set(R_AUDIO + i, 0);
+        }
+    if ((type < 0 || type == 130) && res_owned(R_TUNNEL, s)) {
+        tunnel_close();
+        res_set(R_TUNNEL, 0);
+    }
+}
+
 static void teardown(struct session* s, const struct bp* d)
 {
     const struct bp* list = bp_get(d, "streams");
     unsigned i;
-    if (!is_current(s)) {
-        say("airplay: TEARDOWN from a session that is not the current one: ignored");
-        return;
-    }
+    /* only the owner of a stream ends it, current or not: an older session's TEARDOWN leaves the newer one's picture */
+    pthread_mutex_lock(&g_streams);
     if (!list || list->type != BP_ARRAY || !list->n) {
-        say("airplay: TEARDOWN of everything");
-        screen_close();
-        audio_stream_close(-1);
-        mic_stop();
-        if (s->tunnel)
-            tunnel_close();
-        s->screen = s->tunnel = 0;
-        memset(s->audio, 0, sizeof(s->audio));
-        return;
-    }
-    for (i = 0; i < list->n; ++i) {
-        const long long type = bp_num_or(list->items[i], "type", -1);
-        say("airplay: TEARDOWN of stream %lld", type);
-        if (type == 110) {
-            screen_close();
-            s->screen = 0;
-        } else if (type == 130 && s->tunnel) {
-            tunnel_close();
-            s->tunnel = 0;
-        } else if (type >= 100 && type <= 102) {
-            if (type == 100)
-                mic_stop();
-            audio_stream_close((int)type);
-            s->audio[type - 100] = 0;
+        say("airplay: TEARDOWN of everything it owns");
+        streams_end(s, -1);
+    } else
+        for (i = 0; i < list->n; ++i) {
+            const long long type = bp_num_or(list->items[i], "type", -1);
+            say("airplay: TEARDOWN of stream %lld", type);
+            streams_end(s, type);
         }
-    }
+    pthread_mutex_unlock(&g_streams);
 }
 
 /* modesChanged: who owns the screen and the sound; the speech state (Siri) for nbt_knob (nbt-aa-voice) */
-static void handle_command(struct session* s, const struct bp* body)
+static void handle_command(struct session* s, const struct bp* body, int from_event)
 {
     const char* type = bp_text(body, "type");
     const struct bp* params = bp_get(body, "params");
-    (void)s;
     if (!type)
         return;
     log_plist("command", body);
@@ -1857,7 +2015,8 @@ static void handle_command(struct session* s, const struct bp* body)
         bp_set(p, "viewAreaIndex", bp_int(0));
         bp_set(p, "adjacentViewAreas", bp_array());
         bp_set(p, "animationDurationMillis", bp_int(0));
-        send_simple("updateViewArea", p);
+        /* the answer goes to the iPhone that asked, on its own event connection (when it has one) */
+        send_simple_to(from_event ? s : 0, "updateViewArea", p);
     }
 }
 
@@ -1912,7 +2071,7 @@ static void handle(struct session* s, const struct request* q, struct response* 
     }
     if (!strcmp(q->method, "POST") && strstr(q->path, "/command")) {
         struct bp* d = bp_decode(q->body, q->body_n);
-        handle_command(s, d);
+        handle_command(s, d, 0);
         bp_free(d);
         return;
     }
@@ -1930,20 +2089,28 @@ static void handle(struct session* s, const struct request* q, struct response* 
 
 static int send_answer(struct session* s, const struct request* q, struct response* a)
 {
-    unsigned n, wn;
+    unsigned n, wn = 0;
     unsigned char* wire = build_response(q, a, &n);
     int r = -1;
+    const char* sent_log = a->sent_log;
     free(a->body);
     if (!wire)
         return -1;
+    errno = 0;
     if (s->encrypted) {
         unsigned char* sealed = seal_frames(&s->c, wire, n, &wn);
         if (sealed) {
             r = net_send(s->s, sealed, (int)wn);
             free(sealed);
         }
-    } else
+    } else {
+        wn = n;
         r = net_send(s->s, wire, (int)n);
+    }
+    if (r)
+        say("airplay: sending the answer to %s %s failed (%s)", q->method, q->path, errno ? strerror(errno) : "?");
+    else if (sent_log)
+        say("airplay: %s (%u bytes)", sent_log, wn);
     free(wire);
     if (s->encrypt_next) {
         s->encrypt_next = 0;
@@ -1952,22 +2119,29 @@ static int send_answer(struct session* s, const struct request* q, struct respon
     return r;
 }
 
+/* The session leaves the registry first (the newest verified one still alive becomes current); then it ends what it
+ * owns, and only that, so a second connection that ends cannot take the first one's picture and sound with it. */
 static void session_end(struct session* s)
 {
-    int current;
-    s->closing = 1;
+    struct session** p;
+    int was_current;
     pthread_mutex_lock(&g_m);
-    current = g_cur == s;
-    if (current)
-        g_cur = 0;
-    pthread_mutex_unlock(&g_m);
-    if (current) {   /* only the session they belong to ends them (see g_cur) */
-        mic_stop();
-        screen_close();
-        audio_stream_close(-1);
+    s->closing = 1;
+    for (p = &g_list; *p && *p != s; p = &(*p)->next) {
     }
-    if (s->tunnel)
-        tunnel_close();
+    if (*p)
+        *p = s->next;
+    was_current = g_cur == s;
+    if (was_current) {
+        struct session* t;
+        for (t = g_list; t && !t->verified; t = t->next) {
+        }
+        g_cur = t;
+    }
+    pthread_mutex_unlock(&g_m);
+    pthread_mutex_lock(&g_streams);
+    streams_end(s, -1);
+    pthread_mutex_unlock(&g_streams);
     if (s->ev_thread_on)
         pthread_join(s->ev_thread, 0);
     net_close(s->ev_listen);
@@ -1979,7 +2153,8 @@ static void session_end(struct session* s)
     net_close(s->ntp_s);
     net_close(s->keepalive_s);
     net_close(s->s);
-    flag_clear("/fs/ram3/nbt-aa-voice");
+    if (was_current)
+        flag_clear("/fs/ram3/nbt-aa-voice");
 }
 
 static void* session_thread(void* arg)
@@ -1990,17 +2165,33 @@ static void* session_thread(void* arg)
     unsigned rn = 0, pn = 0;
     char peer[80];
     say("airplay: connection from %s", net_text(&s->peer, peer, sizeof(peer)));
-    pthread_mutex_lock(&g_m);
-    ++g_sessions;   /* g_cur: at pair-verify */
-    pthread_mutex_unlock(&g_m);
+    {
+        unsigned live = 0;
+        struct session* t;
+        pthread_mutex_lock(&g_m);
+        ++g_sessions;   /* g_cur: at pair-verify */
+        s->gen = ++g_gen;
+        s->next = g_list;
+        g_list = s;
+        for (t = g_list; t; t = t->next)
+            ++live;
+        pthread_mutex_unlock(&g_m);
+        say("airplay: session %u registered (%u live)%s", s->gen, live, live > 1 ? ": another control connection is still open" : "");
+    }
     while (!g_stop) {
         struct request q;
         int used;
-        const int r = net_recv(s->s, s->encrypted ? raw + rn : plain + pn,
+        int r;
+        errno = 0;
+        r = net_recv(s->s, s->encrypted ? raw + rn : plain + pn,
                                (int)(s->encrypted ? sizeof(s->raw) - rn : sizeof(s->plain) - pn), 1000);
         if (r == -2)
             continue;
-        if (r <= 0) {
+        if (r < 0) {
+            say("airplay: connection error: %s", errno ? strerror(errno) : "?");
+            break;
+        }
+        if (r == 0) {
             say("airplay: the iPhone closed the connection");
             break;
         }
@@ -2022,8 +2213,13 @@ static void* session_thread(void* arg)
                 break;
             if (s->mic_pending) {   /* after the SETUP answer, as xcertplay */
                 s->mic_pending = 0;
-                mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels, MIC_PAYLOAD_TYPE,
-                          s->mic_frames, s->mic_call);
+                pthread_mutex_lock(&g_streams);
+                if (res_owned(R_AUDIO, s)) {   /* the main stream is still this session's */
+                    mic_start(&s->mic_to, s->mic_key, s->mic_codec, s->mic_rate, s->mic_channels,
+                              MIC_PAYLOAD_TYPE, s->mic_frames, s->mic_call);
+                    res_set(R_MIC, s);
+                }
+                pthread_mutex_unlock(&g_streams);
             }
             memmove(plain, plain + used, pn - (unsigned)used);
             pn -= (unsigned)used;
@@ -2034,6 +2230,7 @@ static void* session_thread(void* arg)
         }
     }
     session_end(s);
+    pthread_mutex_destroy(&s->ev_tx);
     /* the secrets (SRP, K, the shared secret, the control / event / microphone keys) are wiped before the memory goes
      * back (2026-12-03, as the GPL fork of this code did); the buffers after them are not */
     mbedtls_platform_zeroize(s, offsetof(struct session, raw));
@@ -2067,6 +2264,8 @@ static void* listen_thread(void* arg)
         s->s = c;
         s->peer = peer;
         s->ev_listen = s->ev_s = s->ntp_s = s->keepalive_s = -1;
+        s->t_best_rtt = 1e9;
+        pthread_mutex_init(&s->ev_tx, 0);
         if (pthread_create(&t, 0, session_thread, s)) {
             net_close(c);
             free(s);

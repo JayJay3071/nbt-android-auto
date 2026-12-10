@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Valentin Radu
  */
+#include <pthread.h>
 #include <string.h>
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -42,17 +43,30 @@ static void to_sockaddr(const struct net_addr* a, struct sockaddr_in6* out)
     memcpy(&out->sin6_addr, a->ip, 16);
 }
 
+/* lwIP calls done() on its own thread once it is running; net_init() waits for it on the caller's. The flag is read and
+ * written under a mutex (not a plain volatile polled across threads), the same code on the car and in the host tests. */
+static pthread_mutex_t g_ready_m = PTHREAD_MUTEX_INITIALIZER;
+static int g_ready;
+
 static void done(void* arg)
 {
-    *(volatile int*)arg = 1;
+    (void)arg;
+    pthread_mutex_lock(&g_ready_m);
+    g_ready = 1;
+    pthread_mutex_unlock(&g_ready_m);
 }
 
 int net_init(void)
 {
-    static volatile int ready;
-    tcpip_init(done, (void*)&ready);
-    while (!ready)
-        sleep_ms(5);
+    int ready = 0;
+    tcpip_init(done, 0);
+    while (!ready) {
+        pthread_mutex_lock(&g_ready_m);
+        ready = g_ready;
+        pthread_mutex_unlock(&g_ready_m);
+        if (!ready)
+            sleep_ms(5);
+    }
     return 0;
 }
 
@@ -146,6 +160,14 @@ int net_send(int s, const void* b, int n)
         n -= r;
     }
     return 0;
+}
+
+void net_set_send_timeout(int s, int ms)
+{
+    struct timeval tv;
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    lwip_setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
 int net_udp(unsigned short port, unsigned short* bound)
