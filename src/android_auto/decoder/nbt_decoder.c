@@ -72,6 +72,7 @@
 #include "libavcodec/vdpau.h"
 #include "libavutil/cpu.h"
 #include "libavutil/pixdesc.h"
+#include "nbt_decoder_diag.h"
 #include "nbt_decoder_policy.h"
 #include "nbt_hwdec.h"
 #include "nbt_panel_font.h"
@@ -231,6 +232,76 @@ static void say(const char* fmt, ...)
     fflush(stdout);
 }
 
+/* ---- passive diagnostics (decoder.diag, off by default; nbt_decoder_diag.h) ----
+ * Only lines in the log: nothing here calls the car or changes a decision. mono = CLOCK_MONOTONIC in ms (the first
+ * column of the log), wall = CLOCK_REALTIME in ms; the two are never converted into each other. The per-call state is
+ * used by one thread each: VideoFrame and VideoRenderFrame by the display thread, VideoDecode by the main thread. */
+static int g_diag;
+static struct diag_run g_diag_run[DIAG_CALLS];
+
+static long long wall_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void diag_line(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void diag_line(const char* fmt, ...)
+{
+    char line[300];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(line, sizeof(line), fmt, a);
+    va_end(a);
+    say("diag: mono=%lld wall=%lld %s", now_ms(), wall_ms(), line);
+}
+
+/* one result of a video call: written when diag_sample() says so (failures, transitions, every 100th success) */
+static void diag_call(int call, int failed, int code, long long dur_us, const char* details)
+{
+    long ended;
+    const int what = diag_sample(&g_diag_run[call], failed, &ended);
+    char line[300];
+    if (what == DIAG_QUIET)
+        return;
+    if (diag_format(line, sizeof(line), now_ms(), wall_ms(), call, failed, code, dur_us, what == DIAG_LOG_TRANSITION, ended,
+                    details) == 0)
+        say("%s", line);
+}
+
+/* owner annotations: the file decoder.note in the current folder (RAM), echo "camera_on" > decoder.note; looked at
+ * twice a second while diagnostics are on. The decoder notices a note when its main thread gets there (a blocked
+ * VideoDecode delays that), so the shell's own time stamp is the reference for when the owner wrote it. */
+static void diag_notes(long long now)
+{
+    static long long at;
+    static char last[100];
+    static time_t last_mtime;
+    struct stat st;
+    if (now < at)
+        return;
+    at = now + 500;
+    if (stat("decoder.note", &st) != 0)
+        return;
+    char text[100];
+    int fd = open("decoder.note", O_RDONLY);
+    ssize_t n = 0;
+    if (fd >= 0) {
+        n = read(fd, text, sizeof(text) - 1);
+        close(fd);
+    }
+    text[n > 0 ? n : 0] = 0;
+    for (char* c = text; *c; ++c)
+        if (*c < 0x20 || *c > 0x7e)
+            *c = ' ';
+    if (st.st_mtime == last_mtime && !strcmp(text, last))
+        return;
+    last_mtime = st.st_mtime;
+    snprintf(last, sizeof(last), "%s", text);
+    diag_line("note %c%s%c", 0x22, text, 0x22);
+}
+
 static long read_number(const char* path, long fallback)
 {
     long v = fallback;
@@ -355,6 +426,10 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
     say("video: stream %dx%d (buffers %dx%d) at %d fps, id %d, %s (window %lu, %dx%d on the display)", w, h, w, out_h,
         g_opt.fps, STREAM_ID, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
         g_opt.height);
+    if (g_diag)
+        diag_line("stream identity: window=%lu id=%d handle=%p buffers=%p,%p,%p surfaces=%u decoder=%u pid=%ld",
+                  g_car.window, STREAM_ID, g_car.stream, g_car.buffers[0], g_car.buffers[1], g_car.buffers[2],
+                  (unsigned)surfaces, (unsigned)decoder, (long)getpid());
     panel_open();
     return 0;
 }
@@ -436,6 +511,12 @@ static void car_present_surface(const struct picture* p, int repeat)
     const int r = ((nv_render_fn)nv_method(g_car.nv, NV_RENDER))(g_car.nv, g_car.buffers[g_turn++ % BUFFERS], g_car.stream,
                                                                 params);
     const long long dt = now_us() - t0;
+    if (g_diag) {
+        char d[120];
+        snprintf(d, sizeof(d), "window=%lu stream=%p surface=%p picture=%lu", g_car.window, g_car.stream, p->surface,
+                 p->number);
+        diag_call(DIAG_RENDERFRAME, r < 0, r, dt, d);
+    }
     if (r < 0)
         say("video: VideoRenderFrame failed 0x%08x (picture %lu, surface %p)", r, p->number, p->surface);
     if (r < 0 && g_sub_live)
@@ -470,6 +551,11 @@ static void car_present(const struct picture* p, int repeat)
     int r = ((nv_frame_fn)nv_method(g_car.nv, NV_FRAME))(g_car.nv, g_car.stream, FORMAT_NV12, planes, pitches, pts,
                                                          PICTURE_FRAME, 0);
     const long long dt = now_us() - t0;
+    if (g_diag) {
+        char d[120];
+        snprintf(d, sizeof(d), "window=%lu stream=%p picture=%lu", g_car.window, g_car.stream, p->number);
+        diag_call(DIAG_VIDEOFRAME, r < 0, r, dt, d);
+    }
     if (r < 0) {
         say("video: VideoFrame failed 0x%08x after %lld ms (picture %lu)", r, dt / 1000, p->number);
         pthread_mutex_lock(&g_box.lock);
@@ -481,7 +567,14 @@ static void car_present(const struct picture* p, int repeat)
     memset(params, 0, sizeof(params));
     params[0] = PICTURE_FRAME;
     params[0x14] = 1;   /* set on the car since the first working picture; its meaning is not traced in the library */
-    r = ((nv_render_fn)nv_method(g_car.nv, NV_RENDER))(g_car.nv, g_car.buffers[g_turn++ % BUFFERS], g_car.stream, params);
+    const long long t1 = g_diag ? now_us() : 0;
+    void* const buffer = g_car.buffers[g_turn++ % BUFFERS];
+    r = ((nv_render_fn)nv_method(g_car.nv, NV_RENDER))(g_car.nv, buffer, g_car.stream, params);
+    if (g_diag) {
+        char d[120];
+        snprintf(d, sizeof(d), "window=%lu stream=%p buffer=%p picture=%lu", g_car.window, g_car.stream, buffer, p->number);
+        diag_call(DIAG_RENDERFRAME, r < 0, r, now_us() - t1, d);
+    }
     if (r < 0)
         say("video: VideoRenderFrame failed 0x%08x (picture %lu)", r, p->number);
     if (r < 0 && g_sub_live)
@@ -1939,6 +2032,8 @@ static int debug_interaction(long long now)
 static void window_policy(void)
 {
     const long long now = now_ms();
+    if (g_diag)
+        diag_notes(now);
     /* a picture of this session first: the stream still holds the previous session's last one */
     int show = g_win.last_picture && access(HIDDEN_FILE, F_OK) != 0 && session_running(now) && !debug_interaction(now);
     if (show && g_opt.stale_ms && now - g_win.last_picture >= g_opt.stale_ms) {
@@ -1961,6 +2056,9 @@ static void window_policy(void)
     }
     if (show != g_win.shown)
         say("window: %s", show ? "shown" : "hidden");
+    if (g_diag)   /* why, and whether this is a change or the 2 s re-set; the same inputs as above, read again for the log */
+        diag_line("window %s %s: hidden-file=%d session=%d window=%lu", show != g_win.shown ? "change to" : "re-set",
+                  show ? "shown" : "hidden", access(HIDDEN_FILE, F_OK) == 0, g_win.running, g_car.window);
     window_set(show);
     g_win.shown = show;
     g_win.refresh_at = now + 2000;
@@ -2065,6 +2163,12 @@ static VdpStatus hw_render(VdpDecoder decoder, VdpVideoSurface target, VdpPictur
     const int r = ((nv_decode_fn)nv_method(g_car.nv, NV_DECODE))(g_car.nv, g_car.stream, list, count, g_hw.pts, 0,
                                                                 g_hw.bsp, g_hw.table, HW_HANDLES + 1, &surface);
     const long long dt = now_us() - t0;
+    if (g_diag) {
+        char d[120];
+        snprintf(d, sizeof(d), "stream=%p handle=%u slices=%d picture=%lu", g_car.stream, (unsigned)target,
+                 (int)pic->slice_count, g_hw.pictures);
+        diag_call(DIAG_VIDEODECODE, r < 0 || !surface || surface == (void*)-1, r, dt, d);
+    }
     if (r < 0 || !surface || surface == (void*)-1) {
         if (g_hw.in_a_row < 3 || g_hw.in_a_row % 50 == 0)
             say("hw: VideoDecode failed 0x%08x after %lld ms (picture %lu, handle %u, %u buffers, %d slices)", r,
@@ -2521,6 +2625,9 @@ int main(int argc, char** argv)
     char timeout[16];
     snprintf(timeout, sizeof(timeout), "%ld", read_number(RT_DIR "/decoder.timeout", 3000));
     setenv("NV_NMSDK_TASK_TIMEOUT_MS", timeout, 0);
+    g_diag = !g_opt.bench && access(RT_DIR "/decoder.diag", F_OK) == 0;
+    if (g_diag)
+        say("nbt_decoder: passive diagnostics (decoder.diag): extra lines starting 'diag:', no change to any call");
     say("nbt_decoder: %s %s, window %dx%d, %d fps, stale %ld ms, repeat after %ld ms%s%s", g_opt.bench ? "bench" : "input",
         g_opt.input, g_opt.width, g_opt.height, g_opt.fps, g_opt.stale_ms, g_opt.repeat_ms,
         g_opt.rows ? ", top rows only" : "", g_opt.hw ? ", hardware decoding (test)" : "");
