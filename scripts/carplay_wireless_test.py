@@ -196,8 +196,11 @@ def bluetooth():
         n, mid = struct.unpack(">HH", link.msgs[2:6])
         seen.append(mid)
         link.msgs = link.msgs[n:]
-    check("Bluetooth: control after authentication, no PowerSourceUpdate %s" % ["%04x" % x for x in seen],
-          seen == [0x5000, 0x5200, 0xae00, 0x4157, 0x4154, 0x6800])
+    # 4170 (StartListUpdates, the recent calls and favourites for the cluster) was added to the control start for wired
+    # and wireless alike (2a26559, 2026-12-03); ae03 (PowerSourceUpdate) is still wired only
+    check("Bluetooth: control after authentication, StartListUpdates, no PowerSourceUpdate %s" %
+          ["%04x" % x for x in seen],
+          seen == [0x5000, 0x5200, 0xae00, 0x4157, 0x4154, 0x4170, 0x6800])
     send(0x5702)
     _, w = link.message(0x5703, track)
     check("Bluetooth: 5703 SSID, passphrase, security 2, channel 36",
