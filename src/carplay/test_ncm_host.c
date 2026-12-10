@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <time.h>
 #include "lwip/sockets.h"
 #include "cp.h"
 
@@ -55,14 +56,54 @@ static void up(const unsigned char mac[6])
 
 static const unsigned char CAR[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55}, PHONE[6] = {0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
 
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* A send on a connection whose peer does not read must give up after the send timeout instead of waiting for ever (the
+ * event connection of nbt_carplay relies on it): the peer here takes the connection and never reads. */
+static int stalled_send(int l2)
+{
+    static unsigned char b[1400];
+    const int c = net_accept(l2, 0, 20000);
+    long long t0, t1 = 0;
+    unsigned long long sent = 0;
+    int r = 0;
+    if (c < 0)
+        return say("car: the stalled peer did not connect"), 1;
+    net_set_send_timeout(c, 1000);
+    t0 = now_ms();
+    while (!r && sent < (64ull << 20)) {   /* the window and the send buffer fill long before 64 MB */
+        t1 = now_ms();
+        r = net_send(c, b, sizeof(b));
+        if (!r)
+            sent += sizeof(b);
+    }
+    t1 = now_ms() - t1;   /* the call that gave up */
+    t0 = now_ms() - t0;
+    net_close(c);
+    if (!r)
+        return say("car: the send never blocked (%llu bytes)", sent), 1;
+    say("car: send to a peer that does not read gave up after %llu bytes (%lld ms in all, the last send waited %lld ms)",
+        sent, t0, t1);
+    /* the timeout is 1000 ms, but lwIP only looks at it when its connection timer runs (every 2 s) */
+    if (t1 < 900 || t1 > 8000)
+        return say("car: the send timeout did not end the wait"), 1;
+    return 0;
+}
+
 static int car(void)
 {
     unsigned short port;
-    int l, c, u, total = 0;
+    int l, l2, c, u, total = 0;
     unsigned char b[8192];
     struct net_addr from;
     up(CAR);
     l = net_tcp_listen(7000, &port);
+    l2 = net_tcp_listen(7002, 0);
     u = net_udp(7001, 0);
     c = net_accept(l, 0, 20000);
     if (c < 0)
@@ -80,6 +121,8 @@ static int car(void)
         if (n > 0)
             net_sendto(u, b, n, &from);
     }
+    if (l2 < 0 || stalled_send(l2))
+        return 1;
     sleep(1);
     return 0;
 }
@@ -135,6 +178,14 @@ static int phone(void)
         if (lwip_recv(u, b, sizeof(b), 0) != 8 || memcmp(b, "datagram", 8))
             return say("phone: no UDP echo"), 1;
         say("phone: UDP echoed");
+    }
+    {   /* connects and never reads: the car's send must time out */
+        const int h = lwip_socket(AF_INET6, SOCK_STREAM, 0);
+        a.sin6_port = lwip_htons(7002);
+        if (lwip_connect(h, (struct sockaddr*)&a, sizeof(a)) < 0)
+            return say("phone: connect (stalled) failed"), 1;
+        sleep(6);
+        lwip_close(h);
     }
     return 0;
 }

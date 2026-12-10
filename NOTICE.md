@@ -129,7 +129,7 @@ They contain no code from NBT-AAD:
 - `scripts/nbt-gpu-watch.sh` (records iDrive's graphics hang)
 - the CarPlay work: everything in `src/carplay/` (`nbt_carplay`, its parts and host tests, `lwip_port/`, the probe),
   `docs/CARPLAY.md`, `scripts/mbedtls_empty_name.py`, `scripts/carplay_deps.py`, `scripts/carplay_test.py`,
-  `scripts/carplay_wireless_test.py`
+  `scripts/carplay_wireless_test.py`, `scripts/test_airplay_session.py`
 - the wireless CarPlay bridge board: everything in `radxa/`, `docs/WIRELESS-BRIDGE.md`
 - `docs/DECODER.md`, `docs/FORK-CHANGES.md`, `docs/WORKFLOW.md`, `docs/SSH-ACCESS-SERIAL.md`, `docs/WIRELESS.md`
 - `src/android_auto/knob/kombi_list.hpp` with its host test `test_kombi_list_host.cpp` (the instrument cluster's list
