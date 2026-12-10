@@ -41,6 +41,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include "psa/crypto.h"
 #include "cp.h"
@@ -49,7 +53,86 @@
 #include "cp_usb.h"
 
 struct cp_options g_opt;
+
+/* ---- the stop flag (contract in cp.h) ---- */
+
 volatile int g_stop;
+static pthread_mutex_t g_stop_m = PTHREAD_MUTEX_INITIALIZER;
+static int g_stop_fd[2] = {-1, -1};   /* written by the handler, read by the bridge thread; set before the handler is installed */
+
+int cp_stopping(void)
+{
+    int v;
+    pthread_mutex_lock(&g_stop_m);
+    v = g_stop;
+    pthread_mutex_unlock(&g_stop_m);
+    return v;
+}
+
+void cp_stop_request(void)
+{
+    pthread_mutex_lock(&g_stop_m);
+    g_stop = 1;
+    pthread_mutex_unlock(&g_stop_m);
+}
+
+/* SIGTERM / SIGINT: one write() of one byte to a non-blocking pipe, errno kept; nothing else (no log, no lock, no
+ * allocation, no shared variable). The thread below does the rest. */
+void cp_stop_signal(int sig)
+{
+    const int saved = errno;
+    const char c = (char)sig;
+    if (g_stop_fd[1] >= 0) {
+        const ssize_t r = write(g_stop_fd[1], &c, 1);
+        (void)r;
+    }
+    errno = saved;
+}
+
+/* turns the handler's byte into the flag; leaves when the flag is set (by whoever) */
+static void* stop_bridge(void* arg)
+{
+    (void)arg;
+    while (!cp_stopping()) {
+        fd_set rf;
+        struct timeval tv;
+        FD_ZERO(&rf);
+        FD_SET(g_stop_fd[0], &rf);
+        tv.tv_sec = 0;
+        tv.tv_usec = 200000;
+        if (select(g_stop_fd[0] + 1, &rf, 0, 0, &tv) > 0 && FD_ISSET(g_stop_fd[0], &rf)) {
+            char b[16];
+            const ssize_t r = read(g_stop_fd[0], b, sizeof(b));
+            if (r > 0)
+                cp_stop_request();
+        }
+    }
+    return 0;
+}
+
+int cp_stop_init(void)
+{
+    pthread_t t;
+    int i;
+    if (g_stop_fd[0] >= 0)
+        return 0;
+    if (pipe(g_stop_fd)) {
+        g_stop_fd[0] = g_stop_fd[1] = -1;
+        return -1;
+    }
+    for (i = 0; i < 2; ++i) {
+        fcntl(g_stop_fd[i], F_SETFL, fcntl(g_stop_fd[i], F_GETFL, 0) | O_NONBLOCK);
+        fcntl(g_stop_fd[i], F_SETFD, FD_CLOEXEC);
+    }
+    if (pthread_create(&t, 0, stop_bridge, 0)) {
+        close(g_stop_fd[0]);
+        close(g_stop_fd[1]);
+        g_stop_fd[0] = g_stop_fd[1] = -1;
+        return -1;
+    }
+    pthread_detach(t);
+    return 0;
+}
 
 static volatile long long g_reached_at;
 static volatile int g_relay_up;   /* wireless: the board's relay is connected (an end of the AirPlay session ends us) */
@@ -67,17 +150,17 @@ static void* watch(void* arg)
     long long idle_since = 0;
     int seen = 0;
     (void)arg;
-    while (!g_stop) {
+    while (!CP_STOPPING()) {
         if (g_reached_at && ms_now() - g_reached_at >= g_opt.seconds * 1000LL) {
             say("nbt_carplay: --stop-after: done");
-            g_stop = 1;
+            cp_stop_request();
         }
         if (usb_gone())
-            g_stop = 1;
+            cp_stop_request();
         if (g_opt.wireless && g_relay_up && airplay_active() && screen_last_message() &&
             ms_now() - screen_last_message() > 10000) {   /* over Wi-Fi a vanished iPhone closes nothing */
             say("nbt_carplay: nothing from the iPhone for 10 s (out of range?): session over");
-            g_stop = 1;
+            cp_stop_request();
         }
         if (g_opt.wireless && g_relay_up) {   /* the session is over 5 s after the AirPlay session ended */
             if (airplay_active()) {
@@ -87,18 +170,12 @@ static void* watch(void* arg)
                 idle_since = ms_now();
             else if (seen && ms_now() - idle_since > 5000) {
                 say("nbt_carplay: the AirPlay session is over");
-                g_stop = 1;
+                cp_stop_request();
             }
         }
         sleep_ms(200);
     }
     return 0;
-}
-
-static void stopped(int s)
-{
-    (void)s;
-    g_stop = 1;
 }
 
 static struct usb g_usb;
@@ -112,7 +189,7 @@ static int ncm_send(void* ctx, const unsigned char* block, unsigned n)
     (void)ctx;
     if (rc || actual != n) {
         if (++g_send_errors <= 5)
-            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, g_usb.ncm_out.status, actual);
+            say("ncm: send of %u bytes: result %d, status %08x, %u sent", n, rc, usb_status(&g_usb.ncm_out), actual);
         return -1;
     }
     return 0;
@@ -126,7 +203,7 @@ static void* ncm_rx(void* arg)
     unsigned last_status = 0, logged = 0;
     long long next = ms_now() + 10000;
     (void)arg;
-    while (!g_stop && !usb_gone()) {
+    while (!CP_STOPPING() && !usb_gone()) {
         unsigned actual = 0;
         const int rc = usb_xfer(&g_usb.ncm_in, b, g_usb.ntb_in + 2048, 1000, &actual);
         if (actual) {
@@ -136,11 +213,11 @@ static void* ncm_rx(void* arg)
             ncm_input(b, actual);
         } else {
             ++empty;
-            if (g_usb.ncm_in.status != last_status && logged < 8) {
+            if (usb_status(&g_usb.ncm_in) != last_status && logged < 8) {
                 ++logged;
-                say("ncm: read ended without data: result %d, status %08x", rc, g_usb.ncm_in.status);
+                say("ncm: read ended without data: result %d, status %08x", rc, usb_status(&g_usb.ncm_in));
             }
-            last_status = g_usb.ncm_in.status;
+            last_status = usb_status(&g_usb.ncm_in);
             if (rc && rc != ETIMEDOUT)
                 sleep_ms(100);
         }
@@ -159,7 +236,7 @@ static void* ncm_notify(void* arg)
     unsigned char b[64];
     unsigned n = 0;
     (void)arg;
-    while (!g_stop && !usb_gone()) {
+    while (!CP_STOPPING() && !usb_gone()) {
         unsigned actual = 0;
         const int rc = usb_xfer(&g_usb.ncm_int, b, sizeof(b), 1000, &actual);
         if (actual && n++ < 10)
@@ -168,6 +245,37 @@ static void* ncm_notify(void* arg)
             sleep_ms(500);
     }
     return 0;
+}
+
+static pthread_t g_t_watch, g_t_rx, g_t_notify;
+static int g_have_watch, g_have_rx, g_have_notify;
+
+/* The workers started by main, joined AFTER usb_close: the readers leave their loops when the flag is set and their
+ * transfer has returned (usb_close ended it; a new one is refused), the watcher within 0.2 s. So none of them is running
+ * when the process ends or touches the USB side after the disconnect. */
+static void join_workers(void)
+{
+    if (g_have_rx)
+        pthread_join(g_t_rx, 0);
+    g_have_rx = 0;
+    if (g_have_notify)
+        pthread_join(g_t_notify, 0);
+    g_have_notify = 0;
+    if (g_have_watch)
+        pthread_join(g_t_watch, 0);
+    g_have_watch = 0;
+}
+
+/* A start that failed after usb_open was called: the USB side is closed before the process ends (a reader thread may have
+ * a transfer with the stack; usb_close ends it before it disconnects, and a half-open connection of a usb_open that
+ * failed is disconnected too). Nothing else of the session was started yet (carkit, audio, the call runtime). */
+static int fail_usb(void)
+{
+    cp_stop_request();
+    usb_close(&g_usb);
+    join_workers();
+    say("nbt_carplay: over");
+    return 1;
 }
 
 /* ---- wireless: the bridge board's relay ---- */
@@ -222,7 +330,7 @@ static int relay_line(char* out, unsigned size, int timeout_ms)
             g_relay.pren -= k + 1;
             return 0;
         }
-        if (g_relay.pren == sizeof(g_relay.pre) || g_stop || usb_gone() || (timeout_ms >= 0 && ms_now() > until))
+        if (g_relay.pren == sizeof(g_relay.pre) || CP_STOPPING() || usb_gone() || (timeout_ms >= 0 && ms_now() > until))
             return -1;
         r = net_recv(g_relay.s, g_relay.pre + g_relay.pren, (int)(sizeof(g_relay.pre) - g_relay.pren), 1000);
         if (r == -2)
@@ -274,7 +382,7 @@ static int wireless(struct iap2_carplay* cp)
         return 1;
     }
     say("wireless: waiting for the bridge board's relay on port %u", bound);
-    while (!g_stop && !usb_gone()) {
+    while (!CP_STOPPING() && !usb_gone()) {
         c = net_accept(ls, &peer, 1000);
         if (c >= 0)
             break;
@@ -339,13 +447,13 @@ static int wireless(struct iap2_carplay* cp)
     if (iap2_run(&RELAY_IO, cp, IAP2_BLUETOOTH) && !airplay_sessions())
         return 1;
     until = ms_now() + 30000;   /* the iPhone on its way over Wi-Fi */
-    while (!g_stop && !usb_gone() && !airplay_sessions() && ms_now() < until)
+    while (!CP_STOPPING() && !usb_gone() && !airplay_sessions() && ms_now() < until)
         sleep_ms(200);
     if (!airplay_sessions()) {
         say("wireless: the iPhone did not come over Wi-Fi");
         return 1;
     }
-    while (!g_stop && !usb_gone())   /* watch() ends us after the AirPlay session */
+    while (!CP_STOPPING() && !usb_gone())   /* watch() ends us after the AirPlay session */
         sleep_ms(200);
     return 0;
 }
@@ -374,7 +482,6 @@ int main(int argc, char** argv)
     struct iap2_carplay cp;
     struct stream* carkit;
     char mac[20];
-    pthread_t t;
     int i, r;
     setvbuf(stdout, 0, _IOLBF, 0);
     g_opt.width = 1280;
@@ -447,8 +554,12 @@ int main(int argc, char** argv)
     }
     if (g_opt.fps < 15 || g_opt.fps > 60 || g_opt.seconds < 0)
         return usage();
-    signal(SIGTERM, stopped);
-    signal(SIGINT, stopped);
+    if (cp_stop_init()) {   /* before the handlers: SIGTERM must always reach the flag */
+        say("nbt_carplay: no stop channel");
+        return 1;
+    }
+    signal(SIGTERM, cp_stop_signal);
+    signal(SIGINT, cp_stop_signal);
     signal(SIGPIPE, SIG_IGN);
     say("nbt_carplay: %dx%d at %d fps, state in %s%s%s%s", g_opt.width, g_opt.height, g_opt.fps, g_opt.state_dir,
         g_opt.wireless ? ", wireless" : "", g_opt.stop_after ? ", stop after " : "",
@@ -463,19 +574,21 @@ int main(int argc, char** argv)
         return 1;
     }
     airplay_identity();
-    if (pthread_create(&t, 0, watch, 0))
+    if (pthread_create(&g_t_watch, 0, watch, 0))
         return 1;
-    if (usb_open(&g_usb, 60))
-        return 1;
+    g_have_watch = 1;
+    if (usb_open(&g_usb, 60) || CP_STOPPING())   /* stopped (SIGTERM) meanwhile: nothing more is started */
+        return fail_usb();
     if (g_opt.pcap)
         ncm_pcap(g_opt.pcap);
-    if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&t, 0, ncm_rx, 0))
-        return 1;
+    if (net_init() || ncm_start(g_usb.mac, ncm_send, 0) || pthread_create(&g_t_rx, 0, ncm_rx, 0))
+        return fail_usb();
+    g_have_rx = 1;
     if (g_usb.have_int)
-        pthread_create(&t, 0, ncm_notify, 0);
+        g_have_notify = !pthread_create(&g_t_notify, 0, ncm_notify, 0);
     cp_reached(STOP_USB);
     if (airplay_start(AIRPLAY_PORT))
-        return 1;
+        return fail_usb();
     if (g_opt.audio)
         audio_start();
     if (g_opt.audio)
@@ -492,19 +605,20 @@ int main(int argc, char** argv)
     cp.ncm_interface = g_usb.ncm_ctrl;
     r = -1;
     if (g_opt.wireless) {
-        r = g_stop ? 1 : wireless(&cp);
-        g_stop = 1;
+        r = CP_STOPPING() ? 1 : wireless(&cp);
+        cp_stop_request();
         net_close(g_relay.s);
-    } else if (!g_stop && !carkit_connect(&g_usb, &carkit)) {
+    } else if (!CP_STOPPING() && !carkit_connect(&g_usb, &carkit)) {
         struct iap2_io io = {carkit_write, carkit_read, 0};
         io.ctx = carkit;
         r = iap2_run(&io, &cp, IAP2_WIRED);
     }
-    g_stop = 1;
+    cp_stop_request();
     carkit_close();
     tel_stop();
     audio_stop();
     usb_close(&g_usb);
+    join_workers();
     say("nbt_carplay: over");
     return r ? 1 : 0;
 }

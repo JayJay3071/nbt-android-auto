@@ -41,6 +41,8 @@ int usb_open(struct usb* u, unsigned wait_s);   /* the iPhone in its CarPlay con
 /* one transfer (the pipe's status in p->status): out = data sent; in = up to n bytes into data; *actual: bytes moved. 0 = done, ETIMEDOUT, other */
 int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* actual);
 int usb_gone(void);                             /* the iPhone was unplugged */
-void usb_close(struct usb* u);
+unsigned usb_status(struct usb_pipe* p);        /* the status of the pipe's last transfer (the stack may be writing it) */
+void usb_close(struct usb* u);                  /* ends the transfers, then disconnects; safe on a struct that usb_open left
+                                                   half open */
 
 #endif

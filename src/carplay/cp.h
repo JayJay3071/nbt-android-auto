@@ -66,7 +66,19 @@ struct cp_options {
     int rounded;                       /* "Prefer rounded corners" (carplay.rounded in the package): else square ones */
 };
 extern struct cp_options g_opt;
-extern volatile int g_stop;            /* the whole program ends */
+/* The whole program ends. One word, 0 -> 1 only, nothing is published through it.
+ *
+ * Every write goes through cp_stop_request() and the reads in nbt_carplay.c, cp_usb.c, cp_acp.c and cp_lockdown.c through
+ * cp_stopping() / CP_STOPPING(); both take one mutex, so the flag is handed between threads with plain POSIX
+ * synchronisation. The SIGTERM / SIGINT handler touches no shared variable: cp_stop_signal() only writes one byte to a pipe
+ * (write is async-signal-safe) and restores errno; a thread of its own (cp_stop_init) turns that byte into
+ * cp_stop_request(). Code elsewhere may still read g_stop directly: that is a plain load of one aligned word. */
+extern volatile int g_stop;
+int cp_stopping(void);                 /* the flag, under its mutex */
+void cp_stop_request(void);            /* set it (from threads, not from a signal handler) */
+void cp_stop_signal(int sig);          /* signal handler: async-signal-safe */
+int cp_stop_init(void);                /* the pipe and the thread behind cp_stop_signal; 0 = ready */
+#define CP_STOPPING() cp_stopping()
 void cp_reached(int step);             /* a --stop-after step is done */
 
 /* ---- cp_acp.c: the car's Apple authentication chip ---- */

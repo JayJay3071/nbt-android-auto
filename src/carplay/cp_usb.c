@@ -44,6 +44,7 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static usbd_device_instance_t g_inst[64];
 static unsigned g_count;
 static unsigned g_devno = 0xffff, g_path = 0xffff;
+static unsigned g_cfg;         /* the configuration of the session (valid once g_armed; under g_m) */
 static volatile int g_gone;
 static volatile int g_armed;   /* the iPhone is set up: from now on its removal is an unplug */
 static int g_quiet;            /* attach failures not logged (while trying again) */
@@ -59,20 +60,33 @@ static void inserted(struct usbd_connection* c, usbd_device_instance_t* d)
         (unsigned)d->ident.device, (unsigned)d->devno, (unsigned)d->config, (unsigned)d->iface);
 }
 
+/* Is a removal the unplug of the iPhone? Only that of an interface of the configuration the session runs on: after the
+ * configuration change the stack also reports the OLD configuration's interfaces gone, which can be after the session
+ * is armed (the stack's reports about the old configuration come at times of its own, seen on a car: configuration 1
+ * instances after "select configuration 6: OK"). An unplug removes the session's own interfaces too. */
 static void removed(struct usbd_connection* c, usbd_device_instance_t* d)
 {
+    int unplug = 0;
     (void)c;
+    pthread_mutex_lock(&g_m);
     /* not while setting it up: after the CarPlay request and the configuration change it re-connects (car
      * 2026-11-23: that removal was taken as an unplug and everything stopped) */
-    if (g_armed && d->devno == g_devno && d->path == g_path && !g_gone) {
+    if (g_armed && d->devno == g_devno && d->path == g_path && d->config == g_cfg && !g_gone) {
         g_gone = 1;
-        say("usb: the iPhone was unplugged");
+        unplug = 1;
     }
+    pthread_mutex_unlock(&g_m);
+    if (unplug)
+        say("usb: the iPhone was unplugged");
 }
 
 int usb_gone(void)
 {
-    return g_gone;
+    int g;
+    pthread_mutex_lock(&g_m);
+    g = g_gone;
+    pthread_mutex_unlock(&g_m);
+    return g;
 }
 
 static unsigned count(void)
@@ -116,11 +130,20 @@ static int connect_stack(struct usb* u)
     return 0;
 }
 
+/* the connection is over: its pipes go with it (usbd_disconnect), after usb_close has seen to the transfers */
+static void drop_conn(struct usb* u)
+{
+    struct usbd_connection* c = u->conn;
+    u->conn = 0;
+    if (c)
+        usbd_disconnect(c);
+}
+
 /* more than `after` instances within `seconds`, then 1 s for the rest */
 static int wait_for(unsigned after, unsigned seconds)
 {
     unsigned t;
-    for (t = 0; t < seconds * 10 && !g_stop; ++t) {
+    for (t = 0; t < seconds * 10 && !CP_STOPPING(); ++t) {
         if (count() > after) {
             sleep(1);
             return 0;
@@ -128,6 +151,51 @@ static int wait_for(unsigned after, unsigned seconds)
         usleep(100000);
     }
     return -1;
+}
+
+/* has an instance of configuration cfg, interface ifc been reported at index `first` or later? */
+static int reported(unsigned first, unsigned cfg, unsigned ifc)
+{
+    unsigned i;
+    int found = 0;
+    pthread_mutex_lock(&g_m);
+    for (i = first; i < g_count && !found; ++i)
+        found = g_inst[i].config == cfg && g_inst[i].iface == ifc;
+    pthread_mutex_unlock(&g_m);
+    return found;
+}
+
+/* like wait_for, but only for an instance of configuration cfg / interface ifc: after a configuration change the stack
+ * also reports the interfaces of the OLD configuration (seen on a car: "select configuration 6: OK",
+ * then an instance of configuration 1), which wait_for takes as the new ones. Same polling, same time budget. */
+static int wait_for_instance(unsigned first, unsigned cfg, unsigned ifc, unsigned seconds)
+{
+    unsigned t;
+    for (t = 0; t < seconds * 10 && !CP_STOPPING(); ++t) {
+        if (reported(first, cfg, ifc)) {
+            sleep(1);
+            return 0;
+        }
+        usleep(100000);
+    }
+    return -1;
+}
+
+/* one line: what was reported (configuration/interface) from index `first` on, when the expected one is missing */
+static void log_reported(unsigned first, unsigned cfg, unsigned ifc)
+{
+    char list[256];
+    size_t len = 0;
+    unsigned i, n;
+    list[0] = 0;
+    pthread_mutex_lock(&g_m);
+    n = g_count;
+    for (i = first; i < n && len + 12 < sizeof(list); ++i)
+        len += (size_t)snprintf(list + len, sizeof(list) - len, " %u/%u", (unsigned)g_inst[i].config,
+                                (unsigned)g_inst[i].iface);
+    pthread_mutex_unlock(&g_m);
+    say("usb: configuration %u interface %u not reported; reported (configuration/interface):%s", cfg, ifc,
+        list[0] ? list : " none");
 }
 
 /* the first instance (from `first` on) matching cfg / ifc (any: ~0u) we can attach to */
@@ -148,8 +216,10 @@ static struct usbd_device* attach(struct usb* u, unsigned first, unsigned cfg, u
         if (rc == EOK) {
             if (used)
                 *used = inst;
+            pthread_mutex_lock(&g_m);
             g_devno = inst.devno;
             g_path = inst.path;
+            pthread_mutex_unlock(&g_m);
             return dev;
         }
         if (!g_quiet)
@@ -345,7 +415,7 @@ static int ncm_request(struct usbd_device* dev, int in, unsigned request, unsign
     unsigned char* buf = (unsigned char*)usbd_alloc(n ? n : 1);
     _Uint32t status = 0, actual = 0;
     int rc = -1;
-    if (!d || !urb || !buf || usbd_open_pipe(dev, d, &pipe) != EOK)
+    if (CP_STOPPING() || !d || !urb || !buf || usbd_open_pipe(dev, d, &pipe) != EOK)   /* the program is ending: no more requests */
         goto out;
     if (!in && n)
         memcpy(buf, data, n);
@@ -471,7 +541,10 @@ static int ncm_open(struct usb* u)
         cp_random(u->mac, 6);
         u->mac[0] = (unsigned char)((u->mac[0] & 0xfe) | 0x02);
     }
+    pthread_mutex_lock(&g_m);
+    g_cfg = u->cfg;
     g_armed = 1;
+    pthread_mutex_unlock(&g_m);
     return 0;
 }
 
@@ -486,7 +559,7 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
         say("usb: no bridge board");
         return -1;
     }
-    for (tries = 0; tries < 30 && !g_stop && !(dev = attach(u, 0, ~0u, ~0u, &used)); ++tries)
+    for (tries = 0; tries < 30 && !CP_STOPPING() && !(dev = attach(u, 0, ~0u, ~0u, &used)); ++tries)
         usleep(200000);
     if (!dev) {
         say("usb: every interface of the bridge board is held");
@@ -502,10 +575,11 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
         before = count();
         rc = usbd_select_config(dev, (unsigned char)u->cfg);
         say("usb: select configuration %u: %s", u->cfg, rc == EOK ? "OK" : strerror(rc));
-        if (wait_for(before, 3)) {
-            usbd_disconnect(u->conn);
+        if (wait_for_instance(before, u->cfg, u->ncm_data, 3)) {   /* the NCM data interface of the new configuration */
+            log_reported(before, u->cfg, u->ncm_data);
+            drop_conn(u);
             dev = 0;
-            if (connect_stack(u) || wait_for(0, 5))
+            if (CP_STOPPING() || connect_stack(u) || wait_for_instance(0, u->cfg, u->ncm_data, 5))
                 return -1;
         }
     }
@@ -513,10 +587,14 @@ static int usb_open_bridge(struct usb* u, unsigned wait_s)
         u->ncm_dev = dev;
     else if (dev && used.config == u->cfg && used.iface == u->ncm_ctrl)
         u->ncm_ctrl_dev = dev;
-    for (tries = 0; tries < 30 && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0)); ++tries)
+    for (tries = 0; tries < 30 && !CP_STOPPING() && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0));
+         ++tries)
         usleep(200000);
     if (!u->ncm_dev) {
-        say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
+        if (CP_STOPPING())
+            say("usb: stopped while waiting for the NCM data interface");
+        else
+            say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
         return -1;
     }
     ncm_parameters(u, u->ncm_dev);
@@ -531,6 +609,8 @@ int usb_open(struct usb* u, unsigned wait_s)
     unsigned before, tries;
     int rc;
     memset(u, 0, sizeof(*u));
+    if (CP_STOPPING())   /* asked to end before anything was touched */
+        return -1;
     if (connect_stack(u))
         return -1;
     if (g_opt.wireless)
@@ -547,7 +627,7 @@ int usb_open(struct usb* u, unsigned wait_s)
         pthread_mutex_unlock(&g_m);
         g_quiet = 1;
         if (end_ipod_handlers(first.path, first.devno))
-            for (tries = 0; tries < 50 && !g_stop && !(dev = attach(u, 0, ~0u, ~0u, &used)); ++tries)
+            for (tries = 0; tries < 50 && !CP_STOPPING() && !(dev = attach(u, 0, ~0u, ~0u, &used)); ++tries)
                 usleep(100000);
         g_quiet = 0;
         if (!dev) {
@@ -572,12 +652,21 @@ int usb_open(struct usb* u, unsigned wait_s)
         before = count();
         rc = usbd_select_config(dev, (unsigned char)u->cfg);   /* dev stays attached, as in the probe */
         say("usb: select configuration %u: %s", u->cfg, rc == EOK ? "OK" : strerror(rc));
-        if (wait_for(before, 3)) {   /* not reported to this connection: a new one */
+        /* the multiplexor of the NEW configuration, not just any new instance (the stack at times reports the old
+         * configuration's interfaces here and the new ones not at all: seen on a car, "the multiplexor interface N is
+         * not there" after 6 s) */
+        if (wait_for_instance(before, u->cfg, u->mux_ifc, 3)) {   /* not reported to this connection: a new one */
+            log_reported(before, u->cfg, u->mux_ifc);
             say("usb: the new interfaces were not reported: connecting to the USB stack again");
-            usbd_disconnect(u->conn);
+            drop_conn(u);
             dev = 0;
-            if (connect_stack(u) || wait_for(0, 5))
+            if (CP_STOPPING() || connect_stack(u))
                 return -1;
+            if (wait_for_instance(0, u->cfg, u->mux_ifc, 5)) {
+                log_reported(0, u->cfg, u->mux_ifc);
+                if (!count())   /* nothing at all: as before; otherwise the attachment below tries for its own 6 s */
+                    return -1;
+            }
         }
     }
     /* the first attachment is kept; if it is already one of the interfaces we need, it is used for it */
@@ -585,18 +674,26 @@ int usb_open(struct usb* u, unsigned wait_s)
         u->mux_dev = dev;
     else if (dev && used.config == u->cfg && used.iface == u->ncm_data)
         u->ncm_dev = dev;
-    for (tries = 0; tries < 30 && !u->mux_dev && !(u->mux_dev = attach(u, 0, u->cfg, u->mux_ifc, 0)); ++tries)
+    for (tries = 0; tries < 30 && !CP_STOPPING() && !u->mux_dev && !(u->mux_dev = attach(u, 0, u->cfg, u->mux_ifc, 0));
+         ++tries)
         usleep(200000);
     if (!u->mux_dev) {
-        say("usb: the multiplexor interface %u is not there", u->mux_ifc);
+        if (CP_STOPPING())
+            say("usb: stopped while waiting for the multiplexor interface");
+        else
+            say("usb: the multiplexor interface %u is not there", u->mux_ifc);
         return -1;
     }
     if (open_bulk(u->mux_dev, u->cfg, u->mux_ifc, 0, &u->mux_in, &u->mux_out, 16384))
         return -1;
-    for (tries = 0; tries < 30 && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0)); ++tries)
+    for (tries = 0; tries < 30 && !CP_STOPPING() && !u->ncm_dev && !(u->ncm_dev = attach(u, 0, u->cfg, u->ncm_data, 0));
+         ++tries)
         usleep(200000);
     if (!u->ncm_dev) {
-        say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
+        if (CP_STOPPING())
+            say("usb: stopped while waiting for the NCM data interface");
+        else
+            say("usb: the NCM data interface %u is not there (held by another driver?)", u->ncm_data);
         return -1;
     }
     ncm_parameters(u, u->mux_dev);
@@ -640,41 +737,92 @@ static int wait_done(struct usb_pipe* p, unsigned ms)
  * 2026-11-26 17:32: io-usb core, SIGSEGV in its timer list on an unmapped transfer page). So: no timers in the
  * stack; a read that brings nothing in time stays with the stack and the next call goes on waiting for it; only a
  * write that does not finish is aborted; usb_close() ends everything that is still running before it disconnects. */
-static volatile int g_closing;
+/* g_xm: closing and the submission of a transfer (with p->pending). A call that checked g_closing has submitted
+ * (p->pending set) before usb_close can set g_closing, so usb_close sees every transfer there is, and no reader starts
+ * one after it (before, a reader between its check of the flag and the submission could hand the stack a transfer after
+ * usb_close had looked at the pipes: it was then still with the stack when the connection went). A writer aborts its
+ * own timed-out transfer under g_xm and not once the close has begun, so usbd_abort_pipe is never called on a pipe the
+ * connection has meanwhile closed. usbd_io and usbd_abort_pipe are called under g_xm; the completion callback only takes
+ * p->m, never g_xm. */
+static pthread_mutex_t g_xm = PTHREAD_MUTEX_INITIALIZER;
+static int g_closing;
+
+unsigned usb_status(struct usb_pipe* p)
+{
+    unsigned s;
+    pthread_mutex_lock(&p->m);
+    s = p->status;
+    pthread_mutex_unlock(&p->m);
+    return s;
+}
+
+static int pipe_done(struct usb_pipe* p)
+{
+    int d;
+    pthread_mutex_lock(&p->m);
+    d = p->done;
+    pthread_mutex_unlock(&p->m);
+    return d;
+}
 
 int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* actual)
 {
     int rc = EOK;
     *actual = 0;
-    if (n > p->size || g_closing || (g_gone && !p->pending))
+    pthread_mutex_lock(&g_xm);
+    if (n > p->size || g_closing || (usb_gone() && !p->pending)) {
+        pthread_mutex_unlock(&g_xm);
         return EINVAL;
+    }
+    if (p->pending && !p->in) {
+        /* an OUT transfer a failed abort left with the stack: its buffer is not ours. Until its completion has come
+         * nothing new is submitted (and its result is not the result of this call: before, the next write was
+         * reported as sent with the old transfer's byte count and its data never left); when it has come, it is over. */
+        if (!pipe_done(p)) {
+            pthread_mutex_unlock(&g_xm);
+            return EIO;
+        }
+        p->pending = 0;
+    }
     if (!p->pending) {
         if (!p->in)
             memcpy(p->buf, data, n);
+        pthread_mutex_lock(&p->m);
         p->done = 0;
+        pthread_mutex_unlock(&p->m);
         if (p->interrupt)
             usbd_setup_interrupt(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, n);
         else
             usbd_setup_bulk(p->urb, p->in ? URB_DIR_IN | URB_SHORT_XFER_OK : URB_DIR_OUT, p->buf, n);
         rc = usbd_io(p->urb, p->pipe, done, p, USBD_TIME_INFINITY);
-        if (rc != EOK)
-            return rc;
-        p->pending = 1;
+        if (rc == EOK)
+            p->pending = 1;
     }
+    pthread_mutex_unlock(&g_xm);
+    if (rc != EOK)
+        return rc;
     if (!wait_done(p, ms)) {
         if (p->in)
             return ETIMEDOUT;   /* still with the stack: the next call waits for the same transfer */
-        usbd_abort_pipe(p->pipe);
+        pthread_mutex_lock(&g_xm);
+        if (!g_closing && !pipe_done(p)) {   /* once usb_close has begun it aborts this transfer itself */
+            rc = usbd_abort_pipe(p->pipe);
+            if (rc != EOK)
+                say("usb: abort of an out pipe: %s", strerror(rc));
+        }
+        pthread_mutex_unlock(&g_xm);
         if (!wait_done(p, 2000)) {   /* the stack still owns the buffer: no further transfer on this pipe */
             say("usb: a transfer did not end after its abort");
             return EIO;
         }
         rc = ETIMEDOUT;
     }
+    pthread_mutex_lock(&g_xm);
     p->pending = 0;
+    pthread_mutex_unlock(&g_xm);
     *actual = p->actual;
     if (p->in && p->actual)
-        memcpy(data, p->buf, p->actual);
+        memcpy(data, p->buf, p->actual < n ? p->actual : n);
     if (rc == EOK && p->status && !p->actual && p->in) {
         rc = ETIMEDOUT;   /* a read that ends with a status and nothing in it: as "nothing came" */
         if (p->status & 0x0a000000u)   /* ended with an error or aborted: the callers try again at once */
@@ -683,6 +831,10 @@ int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* 
     return rc;
 }
 
+/* The end of the USB side: no new transfer is started (g_closing); every transfer still with the stack is aborted and its
+ * completion waited for, pipe after pipe, two rounds (usbd_abort_pipe is documented as "aborts all requests on the
+ * specified pipe", a time within which the completion callback runs is not); then the connection goes. What is still not
+ * complete after the two rounds is reported and the connection is disconnected as before. */
 void usb_close(struct usb* u)
 {
     struct usb_pipe* all[5];
@@ -692,14 +844,20 @@ void usb_close(struct usb* u)
     all[2] = &u->ncm_in;
     all[3] = &u->ncm_out;
     all[4] = &u->ncm_int;
+    pthread_mutex_lock(&g_xm);
     g_closing = 1;   /* no new transfers */
+    pthread_mutex_unlock(&g_xm);
     /* what is still with the stack is ended and waited for BEFORE the connection goes (see usb_xfer); twice, for a
      * reader that was just handing a transfer over */
     for (round = 0; round < 2 && u->conn; ++round) {
         left = 0;
         for (i = 0; i < 5; ++i) {
             struct usb_pipe* p = all[i];
-            if (!p->pipe || !p->pending || p->done)
+            int pending;
+            pthread_mutex_lock(&g_xm);
+            pending = p->pipe && p->pending;
+            pthread_mutex_unlock(&g_xm);
+            if (!pending || pipe_done(p))
                 continue;
             usbd_abort_pipe(p->pipe);
             if (!wait_done(p, 2000))
@@ -709,7 +867,5 @@ void usb_close(struct usb* u)
     }
     if (left)   /* without timers in the stack nothing of ours is left behind in it either way */
         say("usb: %u transfer(s) did not end before the disconnect", left);
-    if (u->conn)
-        usbd_disconnect(u->conn);
-    u->conn = 0;
+    drop_conn(u);
 }
