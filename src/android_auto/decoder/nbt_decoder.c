@@ -72,6 +72,7 @@
 #include "libavcodec/vdpau.h"
 #include "libavutil/cpu.h"
 #include "libavutil/pixdesc.h"
+#include "nbt_decoder_presented.h"
 #include "nbt_hwdec.h"
 #include "nbt_panel_font.h"
 
@@ -389,6 +390,14 @@ static void car_release(int streamed)
 /* the trip computer box is in the stream's mixer (panel code), and a VideoRenderFrame failed while it was */
 static volatile int g_sub_live, g_sub_failed;
 
+/* the first picture of a stream session that the car took: one RAM file for native_service (nbt_decoder_presented.h).
+ * Written from the display thread after a successful present, removed at the end of the session; nothing here reads it. */
+static struct dec_presented g_presented = DEC_PRESENTED_INIT;
+static void presented_note(void)
+{
+    dec_presented_note(&g_presented, DEC_PRESENTED_FILE, (long)getpid(), now_ms());
+}
+
 static pthread_t g_display;
 static int g_display_started;
 
@@ -403,6 +412,7 @@ static void car_close(void)
         pthread_join(g_display, 0);
         g_display_started = 0;
     }
+    dec_presented_reset(&g_presented, DEC_PRESENTED_FILE);
     if (!g_car.ready)
         return;
     window_set(0);
@@ -440,6 +450,8 @@ static void car_present_surface(const struct picture* p, int repeat)
     if (dt > g_stat.upload_max)
         g_stat.upload_max = dt;
     pthread_mutex_unlock(&g_box.lock);
+    if (r >= 0)
+        presented_note();
 }
 
 /* upload and present one picture; the buffer turns over with every picture the car took */
@@ -486,6 +498,8 @@ static void car_present(const struct picture* p, int repeat)
     if (dt > g_stat.upload_max)
         g_stat.upload_max = dt;
     pthread_mutex_unlock(&g_box.lock);
+    if (r >= 0)
+        presented_note();
 }
 
 
@@ -2392,6 +2406,7 @@ static int run(void)
 {
     if (!g_opt.bench && car_open() != 0)
         return 2;
+    dec_presented_reset(&g_presented, DEC_PRESENTED_FILE);   /* nothing of an earlier decoder */
 
     for (;;) {
         if (g_opt.ready) {
@@ -2428,9 +2443,11 @@ static int run(void)
                     close(off);
             }
         }
+        dec_presented_reset(&g_presented, DEC_PRESENTED_FILE);   /* this session has not shown a picture yet */
         const long long t0 = now_ms();
         const int end = read_session(fd);
         close(fd);
+        dec_presented_reset(&g_presented, DEC_PRESENTED_FILE);   /* and its picture is gone with it */
         if (g_opt.bench) {
             const double secs = (now_ms() - t0) / 1000.0;
             say("bench: %lu pictures in %.2f s, %.1f pictures/s, %lu errors", g_stat.total, secs,

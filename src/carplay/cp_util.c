@@ -16,6 +16,7 @@
 #include "mbedtls/entropy.h"
 #include "cp.h"
 #include "cp_clock.h"
+#include "cp_stage.h"
 
 static pthread_mutex_t g_log = PTHREAD_MUTEX_INITIALIZER;
 
@@ -263,4 +264,25 @@ void flag_set(const char* path, const char* text)
 void flag_clear(const char* path)
 {
     unlink(path);
+}
+
+/* The stage of the connection for native_service (cp_stage.h): a RAM file, written whole through tmp + rename, by the
+ * callers only when the stage changes. Not for signal handlers. A failed write is said once. */
+void stage_set(int stage)
+{
+    static int said;
+    char text[96];
+    const char* path = g_opt.stage_file ? g_opt.stage_file : CP_STAGE_FILE;
+    const unsigned n = cp_stage_format(text, sizeof(text), stage, (long)getpid(), ms_now());
+    if (!n || file_write(path, text, n)) {
+        if (!said++)
+            say("stage: %s could not be written", path);
+        return;
+    }
+    chmod(path, 0644);
+}
+
+void stage_clear(void)
+{
+    unlink(g_opt.stage_file ? g_opt.stage_file : CP_STAGE_FILE);
 }

@@ -9,7 +9,11 @@ screen and an audio stream, the screen stream (configuration + encrypted frames 
 audio stream (encrypted RTP -> WAV), the event connection (a key line in the input FIFO -> HID report), timing,
 feedback and TEARDOWN. Needs Python 3.8+ with "cryptography".
 
-  python3 scripts/carplay_test.py DUMP_FILE INPUT_FIFO AUDIO_DIR
+  python3 scripts/carplay_test.py DUMP_FILE INPUT_FIFO AUDIO_DIR [STAGE_FILE]
+
+With STAGE_FILE (test_airplay_host's state folder + /carplay.stage) it also follows the stage file the receiver writes for
+native_service (cp_stage.h): airplay-connected, pair-verify-done, setup-done, screen-connected / streaming, back to
+setup-done when the screen stream ends, closed when the connection ends.
 """
 import hashlib
 import os
@@ -163,6 +167,23 @@ def check(what, cond):
         sys.exit(1)
 
 
+def stage_file_is(path, name, seconds=4.0):
+    """True when the stage file says `name` (stage, pid and ms lines present) within `seconds`."""
+    import re
+    end = time.time() + seconds
+    text = ""
+    while time.time() < end:
+        try:
+            text = open(path).read()
+        except OSError:
+            text = ""
+        if re.match(r"stage=%s\npid=[0-9]+\nms=[0-9]+\n\Z" % re.escape(name), text):
+            return True
+        time.sleep(0.05)
+    print("stage file: wanted %s, found %r" % (name, text), flush=True)
+    return False
+
+
 def pair(r):
     """pair-setup (PIN 3939) and pair-verify over r; the control connection is encrypted afterwards. The shared
     secret."""
@@ -223,6 +244,11 @@ def pair(r):
 
 def main():
     dump, input_fifo, audio_dir = sys.argv[1:4]
+    stage_path = sys.argv[4] if len(sys.argv) > 4 else None
+
+    def stage(name):
+        if stage_path:
+            check("stage file: %s" % name, stage_file_is(stage_path, name))
     s = socket.create_connection(("127.0.0.1", 7000))
     r = Rtsp(s)
 
@@ -234,7 +260,9 @@ def main():
     check("/info: audio formats without type 102", all(f["type"] != 102 for f in info["audioFormats"]))
     check("/info: speechMode -1 as a real (xcertplay)", info["modes"]["appStates"][1]["speechMode"] == -1)
 
+    stage("airplay-connected")   # the control connection is open, nothing verified yet
     shared = pair(r)
+    stage("pair-verify-done")
 
     # auth-setup (fake chip: the signature is the digest, padded with a5)
     peer = X25519PrivateKey.generate()
@@ -288,6 +316,7 @@ def main():
     streams = plistlib.loads(body)["streams"]
     types = [x["type"] for x in streams]
     check("SETUP streams: screen and LPCM audio taken, AAC-ELD refused %s" % types, types == [110, 100])
+    stage("setup-done")
     audio = streams[1]
     check("SETUP streams: 64-bit connection ID echoed unsigned", audio["streamConnectionID"] == conn_audio)
     status, _ = r.request("RECORD", "/1")
@@ -304,6 +333,7 @@ def main():
     struct.pack_into("<I", head, 0, len(cfg))
     head[4] = 1
     sc.sendall(bytes(head) + cfg)
+    stage("screen-connected")   # the iPhone connected to the screen stream, no picture yet
     frames = [b"\x65" + os.urandom(300), b"\x41" + os.urandom(200)]
     for i, nal in enumerate(frames):
         payload = struct.pack(">I", len(nal)) + nal
@@ -312,6 +342,7 @@ def main():
         head[4] = 0
         sealed = ChaCha20Poly1305(skey).encrypt(nonce_counter(i), payload, bytes(head))
         sc.sendall(bytes(head) + sealed)
+    stage("streaming")
 
     # audio: 10 packets of 352 stereo frames, big-endian
     akey = hkdf(shared, "DataStream-Salt%d" % conn_audio, "DataStream-Output-Encryption-Key")
@@ -366,6 +397,7 @@ def main():
                                                              fmt=plistlib.FMT_BINARY))
     check("TEARDOWN", status == 200)
     time.sleep(0.5)
+    stage("setup-done")   # the screen stream ended, the session lives
     data = open(dump, "rb").read()
     expect = b"\0\0\0\1" + sps + b"\0\0\0\1" + pps + b"\0\0\0\1" + sps + b"\0\0\0\1" + pps + b"\0\0\0\1" + \
         frames[0] + bytes([0, 0, 0, 1, 9, 0xf0]) + b"\0\0\0\1" + frames[1] + bytes([0, 0, 0, 1, 9, 0xf0])
@@ -375,6 +407,7 @@ def main():
     check("audio: WAV of 3520 frames, first samples 1000 / -1000",
           len(wavs) == 1 and len(wav) == 44 + 3520 * 4 and struct.unpack("<hh", wav[44:48]) == (1000, -1000))
     s.close()
+    stage("closed")   # the connection ended and none is left
     print("ALL OK")
 
 

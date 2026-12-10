@@ -269,6 +269,59 @@ the keys come from nbt_knob's `input.fifo`, as for Android Auto. One run = one i
 | `cp_audio.c`, `cp_mic.c` | LPCM streams -> 48 kHz stereo -> media `input_stereo_1`; prompts on it too or, while another source plays, `input_stereo_3` over b8 (as for Android Auto); microphone `/output_multich_0` -> the iPhone |
 | `cp_input.c` | Knob turns -> knob wheel, tilts -> knob x / y, push -> select, BACK -> back, media keys -> media HID, voice -> Siri, the steering wheel phone button (79) -> the telephony HID: hook switch while a call rings or is held, drop while one is dialled or active (`call ringing` / `call active` lines from the iPhone's CallStateUpdate in the log). `NBT_KNOB_INVERT=1` turns the wheel around |
 
+### Status text: when the page says "Device connected"
+
+`state=running` in `/fs/ram3/nbt-aa-state` only means that the session's process (`nbt_carplay`, or `oneplus_native` for
+Android Auto) was started and has not ended. For CarPlay that was the whole basis of the old text: in one car log the iPhone
+closed its AirPlay session and the page went on saying "Device connected" for more than a minute. The text now follows how
+far the session has really come; `state=running` itself, and what reads it (nbt_decoder's window, the plugin's idea of "a
+session is there"), is unchanged.
+
+| Evidence | Written by | Where | Passive? |
+| --- | --- | --- | --- |
+| stage: `attached`, `iap2-authenticated`, `session-requested`, `airplay-connected`, `pair-verify-done`, `setup-done`, `screen-connected`, `streaming`, `closed` | `nbt_carplay` (`cp_airplay.c`, `cp_stage.h`), on a change, `tmp` + `rename` | `/fs/ram3/nbt-aa-native/carplay.stage` (stage, pid, monotonic ms) | yes: nothing in `nbt_carplay` reads it |
+| picture: the car took the first picture of this stream session | `nbt_decoder` (display thread, after a successful VideoFrame / VideoRenderFrame; `nbt_decoder_presented.h`) | `/fs/ram3/nbt-aa-presented` (pid, monotonic ms) | yes: no window, stream or start decision reads it |
+
+`nbt_carplay` only receives frames; whether any of them was decoded and shown is known to `nbt_decoder` alone, so only its
+file can say "connected". Only the current AirPlay session (`g_cur`, the last one that finished pair-verify) writes the
+stage; a second or never-verified connection keeps its own stage and does not overwrite the file. When the current
+session ends and none takes over the stage is `closed` while `nbt_carplay` still lives. `native_service` accepts the files
+only if they carry the pid of the `nbt_carplay` / `nbt_decoder` it started and are newer than that session, and adds lines
+after `kind=` to the page's state file:
+
+```
+state=running  phone=1  session=7  reboot=0  kind=carplay
+carplay=<stage>          carplay_age=<s> (only with closed)          picture=presented | waiting
+```
+
+Android Auto has no stage (its process ends with the session) but the same "running before any picture" defect: in decoder
+mode it gets `picture=` only; the older modes have no evidence and no line, and the page behaves as before.
+
+| Service lines | Page text (id) |
+| --- | --- |
+| no `carplay=` / `picture=` line (older service, old modes) | Device connected (5), as before |
+| CarPlay `starting` .. `setup-done` | Connecting ... (47) |
+| CarPlay `screen-connected` / `streaming`, picture waiting | Starting picture ... (48) |
+| CarPlay `screen-connected` / `streaming`, `picture=presented` | Device connected (5) |
+| CarPlay `closed`, less than 10 s | Connecting ... (47) |
+| CarPlay `closed`, 10 s or more | Reconnect the phone (6) |
+| Android Auto `picture=waiting` / `presented` | Starting picture ... (48) / Device connected (5) |
+| `reboot=1` | Please restart the system (46), over everything above |
+
+**No circular dependency.** The picture can only be presented while the window is shown, and the window is shown when the
+page is in front (`/fs/ram3/nbt-aa-hidden` absent, which the plugin's hold state arranges when `*running` is true),
+`state=running` is fresh and a picture of the session was decoded (`nbt_decoder.c`, `window_policy`). None of that reads the
+new information: `*running` in `aaStatusText` is set from `state=running` alone before any other line is looked at, the
+decoder's window code does not mention the marker, and the service decides nothing from the lines. The new information
+changes the text and nothing else; `scripts/test_status_isolation.py` fails if a new use appears in those places. Limits: a
+picture hidden on purpose (`decoder.debuginteraction`) or a page that was never entered shows no `presented`, so the text
+stays "Starting picture ..." there; `presented` means the car's call succeeded for a window that was set to shown, it is not
+a measurement of what the screen shows. The texts are untested on a real head unit.
+
+Host tests: `scripts/carplay_test.py` with a stage file (the stages), `src/android_auto/decoder/test_decoder_presented.c` (the marker),
+`src/android_auto/test_native_status.c` (the lines), `src/idrive/test_aa_status_text.cpp` (the text),
+`scripts/test_status_isolation.py` (nothing waits for any of it).
+
 ## Debugging
 
 Run by hand with native_service stopped (or `carplay.off`) and the iPhone plugged in:

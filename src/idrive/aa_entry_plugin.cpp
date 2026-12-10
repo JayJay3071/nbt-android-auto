@@ -23,6 +23,7 @@
 // Checked in this car's libraries: PluginApp::triggerEvent(unsigned), updateModel(unsigned, TextID const&),
 // TextID(unsigned) = ID(id, 0x28) (libCoreFramework.A.so); focusEvent/parentId are known to this HmiMain3D.
 #include "nbt_image_abi.hpp"
+#include "aa_status_text.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -114,6 +115,8 @@ const unsigned kHoldStatusModel=761, kHoldPadFirst=70, kHintModel=763;
 const unsigned kHoldPadOf[]={2,3,4,5,6,7,8,9,46};
 unsigned holdText(unsigned text) {
     for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
+    if(text==kTxtConnecting)return kHoldPadConnecting;   // the two newer lines have ids of their own (79 is a hint line)
+    if(text==kTxtPicture)return kHoldPadPicture;
     return text;
 }
 // --- the pages (user 2026-12-04; the menu page 10 of 2026-11-27 and the status page 14 are gone): ConnectedDrive ->
@@ -197,9 +200,8 @@ const unsigned kEvHoldAlt=54;                        // focus event to hold stat
 // to hold state 13); hold() uses each 10 times, then the next, and moves on at once after an ignored one.
 const unsigned kEvPoolFirst=200, kEvPoolCount=500, kEvPoolUses=10;   // 500 (user 2026-11-18: long drives), was 100
 // text ids in NbtAndroidAuto_ALL_Texts.zip (make_aa_entry_resources.py)
-enum { kTxtConnectUsb=2, kTxtNoPhone=3, kTxtStarting=4, kTxtRunning=5, kTxtReplug=6, kTxtUnsupported=7,
-       kTxtServiceDown=8, kTxtSeveral=9, kTxt169=11, kTxtWide=12, kTxt169On=16, kTxtWideOn=17,
-       kTxtReboot=46,
+// the status lines kTxtConnectUsb .. kTxtSeveral, kTxtReboot, kTxtConnecting, kTxtPicture: aa_status_text.h
+enum { kTxt169=11, kTxtWide=12, kTxt169On=16, kTxtWideOn=17,
        kTxtTitleAny=1, kTxtTitleCarPlay=57, kTxtTitleAndroid=58,
        kTxtListenAny=59, kTxtListenCarPlay=60, kTxtListenAndroid=61,
        kTxtSettings=50, kTxtSettingsCarPlay=62, kTxtSettingsAndroid=63,
@@ -255,27 +257,15 @@ void plog(const char* what,int a=0) {
     if(n>0)write(fd,line,(size_t)n);
     close(fd);
 }
-// the status text for native_service's state file
-static unsigned statusText(const char* buf, bool* running) {
-    const bool phone=strstr(buf,"phone=1")!=0;
-    if(strstr(buf,"state=running")){*running=true;return kTxtRunning;}
-    if(strstr(buf,"state=connecting")||strstr(buf,"state=starting_decoder")||strstr(buf,"state=draining")) return kTxtStarting;
-    if(strstr(buf,"state=replug_required")) return kTxtReplug;
-    if(strstr(buf,"state=unsupported_device")) return kTxtUnsupported;
-    if(strstr(buf,"state=several_devices")) return kTxtSeveral;
-    if(strstr(buf,"state=waiting_for_hmi")) return phone?kTxtStarting:kTxtNoPhone;   // request just written
-    if(strstr(buf,"state=waiting_for_phone")) return kTxtNoPhone;
-    return kTxtConnectUsb;
-}
 // reads native_service's public status; returns the text to show, *running = Android Auto session active
 int g_phoneKind=0;   // native_service's kind=: 0 unknown, 1 Android, 2 CarPlay
 unsigned readStatus(bool* running) {
     *running=false;
     struct stat st;
     if(stat(kState,&st)!=0||time(0)-st.st_mtime>8) return kTxtServiceDown;   // rewritten every 2 s while alive
-    char buf[160]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
+    char buf[256]; int fd=open(kState,O_RDONLY); if(fd<0) return kTxtServiceDown;
     ssize_t n=read(fd,buf,sizeof(buf)-1); close(fd); if(n<=0) return kTxtServiceDown; buf[n]=0;
-    const unsigned text=statusText(buf,running);
+    const unsigned text=aaStatusText(buf,running);   // aa_status_text.h: *running = state=running only; the text also needs the picture
     g_phoneKind=strstr(buf,"kind=carplay")?2:strstr(buf,"kind=android")?1:0;
     // 2026-11-24: a setting change started nbt_decoder again, its picture comes back only after a reboot ("Restart
     // system" below on the same page)

@@ -1,6 +1,6 @@
 """Build the local NbtAndroidAuto plugin package (XML, manifest, text/image zips). Never installs anything.
 Usage: python make_aa_entry_resources.py <output-dir>   (libNbtAndroidAuto.so is built separately in the QNX VM)
-Text ids 2..9 are the status lines (50..56: the settings pages; checkbox texts are in the XML) the plugin switches between (aa_entry_plugin.cpp kTxt*)."""
+Text ids 2..9, 46..48 are the status lines (50..56: the settings pages; checkbox texts are in the XML) the plugin switches between (aa_entry_plugin.cpp kTxt*)."""
 from pathlib import Path
 import shutil
 import sys
@@ -61,6 +61,8 @@ GERMAN = {
     44: 'Widget size: Car only',
     45: 'Widget size',
     46: 'Bitte System neu starten',
+    47: 'Verbinde ...',   # the session is being built up, or ended and may come back (aa_status_text.h kTxtConnecting)
+    48: 'Bild startet ...',   # streaming, the picture is not on the car's screen yet (kTxtPicture)
     50: 'Einstellungen',
     51: 'Erweitert',
     52: 'Zuruecksetzen',
@@ -130,6 +132,8 @@ ENGLISH = {
     44: 'Widget size: Car only',
     45: 'Widget size',
     46: 'Please restart the system',
+    47: 'Connecting ...',
+    48: 'Starting picture ...',
     50: 'Settings',
     51: 'Advanced',
     52: 'Reset',
@@ -158,9 +162,14 @@ ENGLISH = {
 HOLD_PAD = 30   # 20 until 2026-12-04 (car: "Device connected" lost its "Devi")
 HOLD_FIRST = 70
 HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
+# The two status lines added later (47, 48) have padded copies at ids of their own: 79 is a hint line, so they cannot follow
+# HOLD_STATUS (aa_status_text.h kHoldPadConnecting / kHoldPadPicture). Existing ids stay as they are.
+HOLD_EXTRA = {47: 80, 48: 81}
 for texts in (GERMAN, ENGLISH):
     for i, base in enumerate(HOLD_STATUS):
         texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
+    for base, pad_id in sorted(HOLD_EXTRA.items()):
+        texts[pad_id] = ' ' * HOLD_PAD + texts[base].strip()
     # the two lines under the status, where the settings are (user 2026-12-04; aa_entry_plugin.cpp kTxtHint*): "Press
     # OPTION for" (67), then "CarPlay Settings." / Android Auto / both (68 / 69 / 79, by the phone); padded alike
     for i in (67, 68, 69, 79):

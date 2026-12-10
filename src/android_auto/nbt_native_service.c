@@ -41,6 +41,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "native_status.h"
+
 #define RUNTIME_DIR "/fs/ram3/nbt-aa-native"
 #define HMI_STATE_FILE "/fs/ram3/nbt-aa-state"
 #define HMI_REQUEST_FILE "/fs/ram3/nbt-aa-request"
@@ -161,9 +163,16 @@ static int g_phone_kind; /* the found phone: 0 none / several, 1 Android, 2 iPho
 static int g_reboot; /* reboot.required: the picture comes back only after a reboot (decoder_ready) */
 static long long g_last_report;
 static char g_last_state[32];
+/* the running session, for the lines native_status.h adds to the HMI file (not read back, nothing is decided by them) */
+static struct ns_session g_ns;
+static char g_last_lines[160];
 
 static void report(const char* state, unsigned session)
 {
+    char lines[sizeof(g_last_lines)];
+    lines[0] = 0;
+    if (!strcmp(state, "running"))   /* how far the session has come: only while it runs, only for the page's text */
+        ns_lines(lines, sizeof(lines), &g_ns, ms(), CP_STAGE_FILE, DEC_PRESENTED_FILE);
     FILE* f = fopen("status.tmp", "w");
     if (f) {
         fprintf(f, "pid=%d\nstate=%s\nsession=%u\nphone=%d\nreboot=%d\n", (int)getpid(), state, session,
@@ -175,11 +184,13 @@ static void report(const char* state, unsigned session)
     if (f) {
         fprintf(f, "state=%s\nphone=%d\nsession=%u\nreboot=%d\nkind=%s\n", state, g_phone_present, session, g_reboot,
                 g_phone_kind == 2 ? "carplay" : g_phone_kind == 1 ? "android" : "none");
+        fputs(lines, f);
         fclose(f);
         chmod(HMI_STATE_FILE ".tmp", 0644);
         rename(HMI_STATE_FILE ".tmp", HMI_STATE_FILE);
     }
     snprintf(g_last_state, sizeof(g_last_state), "%s", state);
+    snprintf(g_last_lines, sizeof(g_last_lines), "%s", lines);
     g_last_report = ms();
 }
 
@@ -187,6 +198,18 @@ static void keep_reported(unsigned session)
 {
     if (ms() - g_last_report >= 2000)
         report(g_last_state, session);
+}
+
+/* the running loops, every pass (200 ms): the file is rewritten at once when the session's stage or its picture changed, else as
+ * before every 2 s. Reading two small RAM files per pass is all it costs. */
+static void status_poll(unsigned session)
+{
+    char lines[sizeof(g_last_lines)];
+    ns_lines(lines, sizeof(lines), &g_ns, ms(), CP_STAGE_FILE, DEC_PRESENTED_FILE);
+    if (!strcmp(g_last_state, "running") && strcmp(lines, g_last_lines))
+        report("running", session);
+    else
+        keep_reported(session);
 }
 
 /* ---- phone detection --------------------------------------------------------------------------------------------- */
@@ -1002,16 +1025,25 @@ int main(int argc, char** argv)
             unlink("/fs/ram3/nbt-aa-nowplaying");   /* an Android Auto session's title (nbt_knob's track list) */
             drive_side();
             setenv("LD_LIBRARY_PATH", SYSTEM_LIBRARY_PATH, 1);
+            remove(CP_STAGE_FILE);   /* no stage of an earlier run */
+            memset(&g_ns, 0, sizeof(g_ns));   /* the lines of the page's text are about this nbt_carplay and this decoder */
+            g_ns.carplay = g_ns.decoder_mode = 1;
+            g_ns.dec_pid = (long)ndec.pid;
+            g_ns.began_ms = ms();
             carplay = spawn(args, 0, cpname);
+            g_ns.cp_pid = (long)carplay.pid;
+            g_ns.on = 1;
             setenv("LD_LIBRARY_PATH", CINEMO_LIBRARY_PATH, 1);
             report("running", session);
             began = ms();
             while (!stopping && alive(&carplay) && alive(&ndec)) {
                 usleep(200000);
-                keep_reported(session);
+                status_poll(session);
             }
+            g_ns.on = 0;
             report("draining", session);
             end(&carplay);
+            remove(CP_STAGE_FILE);
             unlink("/fs/ram3/nbt-aa-bt-off");   /* nbt_knob: the NBT's Bluetooth audio for this iPhone back on */
             unlink("/fs/ram3/nbt-aa-phonecall");
             if (type == PHONE_BRIDGE) {
@@ -1159,7 +1191,12 @@ int main(int argc, char** argv)
                 unlink("/fs/ram3/nbt-aa-media"); /* the phone's media state, written anew by this session */
                 unlink("/fs/ram3/nbt-aa-nowplaying"); /* its title, likewise (patches/nbt-aad-aa_session-media-title) */
                 drive_side();
+                memset(&g_ns, 0, sizeof(g_ns));
+                g_ns.decoder_mode = dmode;   /* the old modes have no picture evidence: no line, the page behaves as before */
+                g_ns.dec_pid = (long)ndec.pid;
+                g_ns.began_ms = ms();
                 capture = spawn(args, 0, capname);
+                g_ns.on = 1;
             }
             report("running", session);
             {
@@ -1167,8 +1204,9 @@ int main(int argc, char** argv)
                 while (!stopping && alive(&capture) && (dmode ? alive(&ndec) : alive(&http)) &&
                        (live || dmode || (alive(&decoder) && (hw || alive(&frames))))) {
                     usleep(200000);
-                    keep_reported(session);
+                    status_poll(session);
                 }
+                g_ns.on = 0;
                 /* a session that ran for a minute was a good one: its end is not a failed attempt (review 2026-11-09:
                  * the counter was only reset by unplugging, so the third normal session end of a drive showed
                  * "replug the phone") */

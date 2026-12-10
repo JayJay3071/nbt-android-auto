@@ -219,6 +219,7 @@ static void* screen_thread(void* arg)
     g_conn = c;
     pthread_mutex_unlock(&g_m);
     say("screen: the iPhone connected");
+    airplay_stage_screen(AIRPLAY_SCREEN_CONNECTED);
     g_last_message = ms_now();
     while (!g_closing && !g_stop) {
         unsigned size, op;
@@ -299,6 +300,7 @@ static void* screen_thread(void* arg)
             if (!first) {
                 first = ms_now();
                 say("screen: first frame (%u bytes, %s)", on, key ? "key frame" : "not a key frame");
+                airplay_stage_screen(AIRPLAY_SCREEN_FRAME);
             }
         }
         if (ms_now() - last >= 10000) {
@@ -313,6 +315,7 @@ static void* screen_thread(void* arg)
             cp_reached(STOP_VIDEO);
     }
     say("screen: stream ended after %llu frames", g_frames);
+    airplay_stage_screen(AIRPLAY_SCREEN_ENDED);
     g_last_message = 0;
     free(body);
     free(plain);
