@@ -171,6 +171,9 @@ below:
 - the installer `installer/nbt_aa_installer.py` (this project's version: restart through the gateway, versions in
   the log, restart guard)
 - `src/android_auto/knob/nbt_cluster.cpp` (the navigation in the instrument cluster, with roundabouts and lanes)
+- the CarPlay receiver's connection stage file: `src/carplay/cp_stage.h`
+- the decoder's first-picture marker and its host test: `src/android_auto/decoder/nbt_decoder_presented.h`,
+  `test_decoder_presented.c`
 - the sound path of the versions 2026.11.24.2 to 2026.11.28 (the phone as a Bluetooth music device with title and
   cover), kept in source but not built or installed any more: `src/android_auto/nbt_a2i_play.c`, `nbt_aa_wms.c`,
   `nbt_ipod_tap.c`, `nbt_aa_ipod.c`, `nbt_bt_inject.c`, `h264_sps_timing.hpp`, `test_fifo_http.c`,
