@@ -101,6 +101,12 @@ T = {
     'restart_no_answer': ('Das Gateway %s hat den Neustart nicht bestaetigt.',
                           'The gateway %s did not confirm the restart.'),
     'done_restart': ('Das NBT startet neu.', 'The NBT is restarting.'),
+    'restart_cancelled': ('Abgebrochen: es wurde kein Neustart gesendet.', 'Cancelled: no restart was sent.'),
+    'restart_timeout': ('Das Gateway %s hat innerhalb von %d s nicht eindeutig geantwortet. Ob das NBT neu startet, '
+                        'ist unbekannt: bitte den Bildschirm beobachten und nicht erneut senden, bevor klar ist, was '
+                        'passiert ist.',
+                        'The gateway %s did not answer conclusively within %d s. Whether the NBT restarts is unknown: '
+                        'watch the screen and do not send again until it is clear what happened.'),
     'guard_was': ('HINWEIS: Der Neustart-Schutz hatte den automatischen Start abgeschaltet (%s). Das NBT war mehrmals '
                   'kurz nach dem Start des Dienstes neu gestartet. Der Schutz ist jetzt zurueckgesetzt. Tritt es wieder '
                   'auf: Telefon abstecken und die Diagnose-Logs melden.',
@@ -369,9 +375,16 @@ def stored_gateway(nbt, root=''):
         return ''
 
 
-def restart(host, log, gateway='', stored=None):
+RESTART_DEADLINE = 30.0     # seconds the caller waits for reset_head_unit() as a whole
+
+
+def restart(host, log, gateway='', stored=None, deadline=None):
     """"Restart NBT": the gateway from the field, else searched from this computer, else stored() (the address kept
-    on the head unit, which needs the login), then the reset straight to the gateway. Works with nothing installed."""
+    on the head unit, which needs the login), then the reset straight to the gateway. Works with nothing installed.
+    The caller must have the user's explicit confirmation before calling this (GUI dialog / cli_confirm()).
+    reset_head_unit() only bounds each single read, so the wait for it as a whole is bounded here; running past
+    the deadline is reported as an unknown outcome (the reset may have been accepted), never as success."""
+    deadline = RESTART_DEADLINE if deadline is None else deadline
     if not gateway:
         log(tr('gateway_searching'))
         gateway = find_gateway(host)
@@ -380,8 +393,33 @@ def restart(host, log, gateway='', stored=None):
     if not gateway:
         raise InstallError(tr('gateway_search_none'))
     log(tr('restart_sending') % gateway)
-    reset_head_unit(gateway)
+    outcome = []
+
+    def send():
+        try:
+            reset_head_unit(gateway)
+            outcome.append(None)
+        except BaseException as exc:    # handed to the caller's thread below
+            outcome.append(exc)
+
+    worker = threading.Thread(target=send, daemon=True)
+    worker.start()
+    worker.join(deadline)
+    if not outcome:
+        raise InstallError(tr('restart_timeout') % (gateway, int(deadline)))
+    if outcome[0] is not None:
+        raise outcome[0]
     log(tr('done_restart'))
+
+
+def cli_confirm(text):
+    """Explicit confirmation on the terminal: only yes counts. There is deliberately no option to skip it, and
+    without an answer (no terminal, end of input) the answer is no."""
+    print(text)
+    try:
+        return input('[yes/no] ').strip().lower() in ('y', 'yes', 'j', 'ja')
+    except EOFError:
+        return False
 
 
 def find_gateway(nbt_host, timeout=3.0):
@@ -543,6 +581,8 @@ def run_cli(args):
         print(credits_text())
         return
     if args.cli == 'restart':
+        if not cli_confirm(tr('confirm_restart')):     # as the GUI: nothing is sent without an explicit yes
+            sys.exit(tr('restart_cancelled'))
         def stored():   # only when the gateway is neither given nor found: ask the head unit, which needs the login
             if paramiko is None:
                 return ''
