@@ -30,8 +30,32 @@
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t g_thread;
 static int g_on, g_listen = -1, g_conn = -1;
-static volatile int g_closing;
-static volatile long long g_last_message;
+static pthread_mutex_t g_op = PTHREAD_MUTEX_INITIALIZER;   /* screen_open / screen_close: one at a time (several sessions, and the exit path) */
+static int g_closing;                /* g_m */
+static long long g_last_message;     /* g_m (a long long is two loads on the car's CPU) */
+
+static int closing_get(void)
+{
+    int r;
+    pthread_mutex_lock(&g_m);
+    r = g_closing;
+    pthread_mutex_unlock(&g_m);
+    return r;
+}
+
+static void closing_set(int v)
+{
+    pthread_mutex_lock(&g_m);
+    g_closing = v;
+    pthread_mutex_unlock(&g_m);
+}
+
+static void last_set(long long v)
+{
+    pthread_mutex_lock(&g_m);
+    g_last_message = v;
+    pthread_mutex_unlock(&g_m);
+}
 static int g_paused, g_wait_key;
 static long long g_hidden_since, g_hidden_check, g_key_asked;
 static unsigned char g_key[32];
@@ -184,7 +208,7 @@ static int read_all(int s, unsigned char* b, unsigned n)
     while (n) {
         const int r = net_recv(s, b, (int)n, 1000);
         if (r == -2) {
-            if (g_closing || g_stop)
+            if (closing_get() || g_stop)
                 return -1;
             continue;
         }
@@ -208,7 +232,7 @@ static void* screen_thread(void* arg)
     int c = -1;
     static const unsigned char aud[6] = {0, 0, 0, 1, 0x09, 0xf0};
     (void)arg;
-    while (!g_closing && !g_stop) {
+    while (!closing_get() && !g_stop) {
         c = net_accept(g_listen, &peer, 1000);
         if (c >= 0 || c == -1)
             break;
@@ -219,14 +243,14 @@ static void* screen_thread(void* arg)
     g_conn = c;
     pthread_mutex_unlock(&g_m);
     say("screen: the iPhone connected");
-    g_last_message = ms_now();
-    while (!g_closing && !g_stop) {
+    last_set(ms_now());
+    while (!closing_get() && !g_stop) {
         unsigned size, op;
         if (read_all(c, head, sizeof(head)))
             break;
         size = get32le(head);
         op = head[4];
-        g_last_message = ms_now();
+        last_set(ms_now());
         if (size > 8 * 1024 * 1024) {
             say("screen: message of %u bytes: stopping", size);
             break;
@@ -313,7 +337,7 @@ static void* screen_thread(void* arg)
             cp_reached(STOP_VIDEO);
     }
     say("screen: stream ended after %llu frames", g_frames);
-    g_last_message = 0;
+    last_set(0);
     free(body);
     free(plain);
     free(out);
@@ -326,12 +350,18 @@ static void* screen_thread(void* arg)
 
 long long screen_last_message(void)
 {
-    return g_last_message;
+    long long r;
+    pthread_mutex_lock(&g_m);
+    r = g_last_message;
+    pthread_mutex_unlock(&g_m);
+    return r;
 }
 
-int screen_open(const unsigned char key[32], unsigned short* port)
+static void close_locked(void);
+
+static int open_locked(const unsigned char key[32], unsigned short* port)
 {
-    screen_close();
+    close_locked();
     memcpy(g_key, key, 32);
     g_listen = net_tcp_listen(0, port);
     if (g_listen < 0) {
@@ -344,11 +374,11 @@ int screen_open(const unsigned char key[32], unsigned short* port)
             say("screen: %s: %s", g_opt.dump, strerror(errno));
     }
     signal(SIGPIPE, SIG_IGN);
-    g_closing = 0;
+    closing_set(0);
     g_paused = g_wait_key = 0;
     g_hidden_since = g_hidden_check = 0;
     g_frames = 0;
-    g_last_message = 0;
+    last_set(0);
     g_params_n = 0;
     g_nal_len = 4;
     if (pthread_create(&g_thread, 0, screen_thread, 0)) {
@@ -360,14 +390,14 @@ int screen_open(const unsigned char key[32], unsigned short* port)
     return 0;
 }
 
-void screen_close(void)
+static void close_locked(void)
 {
     if (!g_on)
         return;
-    g_closing = 1;
+    closing_set(1);
     pthread_join(g_thread, 0);
     g_on = 0;
-    g_last_message = 0;   /* no screen stream: nothing to watch */
+    last_set(0);   /* no screen stream: nothing to watch */
     net_close(g_listen);
     g_listen = -1;
     if (g_fifo >= 0) {   /* nbt_decoder sees the end of this stream and waits for the next writer */
@@ -376,4 +406,20 @@ void screen_close(void)
     }
     if (g_dump)
         fflush(g_dump);
+}
+
+int screen_open(const unsigned char key[32], unsigned short* port)
+{
+    int r;
+    pthread_mutex_lock(&g_op);
+    r = open_locked(key, port);
+    pthread_mutex_unlock(&g_op);
+    return r;
+}
+
+void screen_close(void)
+{
+    pthread_mutex_lock(&g_op);
+    close_locked();
+    pthread_mutex_unlock(&g_op);
 }

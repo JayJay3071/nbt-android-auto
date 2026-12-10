@@ -40,7 +40,25 @@
 
 static pthread_t g_thread;
 static int g_on;
-static volatile int g_closing;
+static pthread_mutex_t g_mm = PTHREAD_MUTEX_INITIALIZER;   /* g_closing */
+static pthread_mutex_t g_op = PTHREAD_MUTEX_INITIALIZER;   /* mic_start / mic_stop take turns (sessions, tel, exit) */
+static int g_closing;
+
+static int mic_closing(void)
+{
+    int r;
+    pthread_mutex_lock(&g_mm);
+    r = g_closing;
+    pthread_mutex_unlock(&g_mm);
+    return r;
+}
+
+static void closing_set(int v)
+{
+    pthread_mutex_lock(&g_mm);
+    g_closing = v;
+    pthread_mutex_unlock(&g_mm);
+}
 static struct net_addr g_to;
 static unsigned char g_key[32];
 static int g_rate, g_channels, g_frames, g_codec;
@@ -202,7 +220,7 @@ static void* mic_thread(void* arg)
     if (g_call && !tel_mode()) {   /* no shim in the CarPlay-only call mode: no natp capture to wait for */
         const long long t0 = ms_now();
         struct micshm* ms = 0;
-        while (!g_closing && !g_stop && ms_now() - t0 < 1500) {
+        while (!mic_closing() && !g_stop && ms_now() - t0 < 1500) {
             if ((ms = mic_shared()) && (uint32_t)ms_now() - ms->stamp_ms < 300)
                 break;
             ms = 0;
@@ -217,7 +235,7 @@ static void* mic_thread(void* arg)
     if (!g_call && prepro_on && !tel_mic_held()) {
         const long long t0 = ms_now();
         flag_set(SIRI_MIC_WANT, 0);
-        while (!g_closing && !g_stop && ms_now() - t0 < 800 && access(SIRI_MIC_OK, F_OK))
+        while (!mic_closing() && !g_stop && ms_now() - t0 < 800 && access(SIRI_MIC_OK, F_OK))
             sleep_ms(20);
         if (!access(SIRI_MIC_OK, F_OK)) {
             prepro = 1;
@@ -268,7 +286,7 @@ opened:
     say("mic: %s %u Hz %u ch -> %s %d Hz %d ch, %u frames per packet, gain %d", c.endpoint, cur_rate, cur_ch,
         codec_name(g_codec), g_rate, g_channels, m.per_packet, m.gain);
     last = ms_now();
-    while (!g_closing && !g_stop) {
+    while (!mic_closing() && !g_stop) {
         void* buf = 0;
         size_t size = 0;
         struct micshm* ms;
@@ -421,7 +439,7 @@ opened:
             a.close(&h);
             h = 0;
             sleep_ms(300);
-            if (g_closing || g_stop)
+            if (mic_closing() || g_stop)
                 break;
             ++reopens;
             if (a.open(&h, &c) || !h || a.start(h)) {
@@ -472,10 +490,12 @@ out:
     return 0;
 }
 
-void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
+static void stop_locked(void);
+
+static void start_locked(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
                int payload_type, int frames_per_packet, int call)
 {
-    mic_stop();
+    stop_locked();
     if ((codec != CODEC_LPCM && codec != CODEC_OPUS) || rate < 8000 || channels < 1 || channels > 2) {
         say("mic: the iPhone's format (%s %d Hz %d ch) is not taken", codec_name(codec), rate, channels);
         return;
@@ -488,15 +508,30 @@ void mic_start(const struct net_addr* to, const unsigned char key[32], int codec
     g_frames = frames_per_packet > 0 && frames_per_packet <= 4096 ? frames_per_packet : 0;
     g_payload_type = payload_type;
     g_call = call;
-    g_closing = 0;
+    closing_set(0);
     g_on = !pthread_create(&g_thread, 0, mic_thread, 0);
+}
+
+static void stop_locked(void)
+{
+    if (!g_on)
+        return;
+    closing_set(1);
+    pthread_join(g_thread, 0);
+    g_on = 0;
+}
+
+void mic_start(const struct net_addr* to, const unsigned char key[32], int codec, int rate, int channels,
+               int payload_type, int frames_per_packet, int call)
+{
+    pthread_mutex_lock(&g_op);
+    start_locked(to, key, codec, rate, channels, payload_type, frames_per_packet, call);
+    pthread_mutex_unlock(&g_op);
 }
 
 void mic_stop(void)
 {
-    if (!g_on)
-        return;
-    g_closing = 1;
-    pthread_join(g_thread, 0);
-    g_on = 0;
+    pthread_mutex_lock(&g_op);
+    stop_locked();
+    pthread_mutex_unlock(&g_op);
 }
