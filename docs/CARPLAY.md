@@ -269,6 +269,22 @@ the keys come from nbt_knob's `input.fifo`, as for Android Auto. One run = one i
 | `cp_audio.c`, `cp_mic.c` | LPCM streams -> 48 kHz stereo -> media `input_stereo_1`; prompts on it too or, while another source plays, `input_stereo_3` over b8 (as for Android Auto); microphone `/output_multich_0` -> the iPhone |
 | `cp_input.c` | Knob turns -> knob wheel, tilts -> knob x / y, push -> select, BACK -> back, media keys -> media HID, voice -> Siri, the steering wheel phone button (79) -> the telephony HID: hook switch while a call rings or is held, drop while one is dialled or active (`call ringing` / `call active` lines from the iPhone's CallStateUpdate in the log). `NBT_KNOB_INVERT=1` turns the wheel around |
 
+### AirPlay sessions that overlap
+
+The iPhone may open a new control connection before it has closed the old one, and a connection can end after pair-verify
+without ever setting up a stream. `cp_airplay.c` keeps a registry of the live sessions (log lines `session N registered
+(M live)`). The *current* session is the newest one that finished pair-verify; when it ends, the newest verified one still
+alive takes over. A SETUP of streams from a session that is not current is refused (403). The screen, each audio stream, the
+microphone and the iAP2 tunnel each have the session that set them up as their *owner*; only the owner ends them (TEARDOWN
+or its own end), whether or not it is current, so a second session that verifies and ends cannot close the first one's
+picture and sound. Input events (HID, Siri, key frames) go to the owner of the screen, else to the current session; the
+answer to a command goes back on the connection that sent it. Locks: `g_streams` (stream start/stop/hand-over) before `g_m`
+(registry, owners, event state); a send on the event connection is never done with `g_m` held (a per-session send lock, a
+3 s send timeout, a failed send ends that connection and is logged); the timing samples are per session under one lock.
+`screen`, `audio` and `mic` also serialise their own start and stop, so the end of the program and a session's end cannot
+close the same stream twice. The log tells a close from a reset (`the iPhone closed the connection` / `connection error:
+...`) and logs an answer that could not be sent.
+
 ## Debugging
 
 Run by hand with native_service stopped (or `carplay.off`) and the iPhone plugged in:
@@ -287,8 +303,8 @@ version, certificate and a test signature), `usb` (the iPhone's USB configuratio
 the vendor request), `lockdown`, `carkit`.
 
 On a PC: `src/carplay/test_ncm_host.c` (two lwIP stacks over NTB16 in random pieces: neighbour discovery, 2 MB TCP
-echo, UDP) and `src/carplay/test_airplay_host.c` with `scripts/carplay_test.py` (the iPhone's side of /info, pairing,
-encrypted control, auth-setup, SETUP, screen frames, audio packets, event connection, timing, feedback, TEARDOWN).
+echo, UDP, a send to a peer that never reads gives up after the send timeout) and `src/carplay/test_airplay_lwip.c` (the receiver itself on lwIP over the NCM link: overlapping control connections that end orderly, by reset and by half close) and `src/carplay/test_airplay_host.c` with `scripts/carplay_test.py` (the iPhone's side of /info, pairing,
+encrypted control, auth-setup, SETUP, screen frames, audio packets, event connection, timing, feedback, TEARDOWN). `scripts/test_airplay_session.py` plays several iPhones at once (ownership, input routing, a stalled event connection, the end of the program with streams open).
 `src/carplay/test_callplan_host.c` runs the call plan through the iPhone's call sequences (72 checks).
 `src/carplay/test_bplist_host.c` checks the binary property lists alone (strings with emoji both ways, a count larger
 than the data, references that expand without end); the build line is in its header.
