@@ -14,8 +14,10 @@ What it does:
   5. writes the programs to build/qnx-build-<time>/programs/ and creates the plugin's text/image files
   6. optionally compares the result with an installer payload (byte by byte, also with symbols stripped)
   7. makes the installer payload with local/pem/{cert,key,ca}.pem (installer/make_payload.py)
-  8. with --install: installs the payload on the car and reboots the head unit (installer/nbt_aa_installer.py; the
-     root password comes from local/password.txt, checked at the start, so the rest runs unattended)
+  8. with --install: installs the payload on the car (installer/nbt_aa_installer.py install(); the root password
+     comes from local/password.txt, checked at the start, so the rest runs unattended). It never restarts the head
+     unit: afterwards it prints the installer's restart command
+  --no-payload: compile only (steps 0-6): needs no PEM files and no password
   9. with --emulator <folder>: starts the BMW NBT Emulator (github.com/DAviS0d/BMW-NBT-Emulator) with the plugin in
      its image, to test the menus without a car (scripts/emulator.py)
 
@@ -23,6 +25,7 @@ Requirements: Python 3.8+; --install also paramiko 3.x. On Linux / macOS git on 
 its own git, MinGit).
 Examples:
   python scripts/build_all.py --install
+  python scripts/build_all.py --no-payload
   python scripts/build_all.py --emulator D:\\BMW-NBT-Emulator
   python scripts/build_all.py --compare installer/payload
 """
@@ -181,9 +184,13 @@ def main():
     parser.add_argument("--version", help="version of the installer payload (default: today's date)")
     parser.add_argument("-j", "--jobs", type=int, help="compiler runs at once (default: one per CPU)")
     parser.add_argument("--install", action="store_true",
-                        help="then install the payload on the car and reboot the head unit")
+                        help="then install the payload on the car (no restart: the installer's confirmed restart "
+                             "is printed afterwards)")
+    parser.add_argument("--no-payload", action="store_true",
+                        help="compile only: no installer payload, so no PEM files and no car password are needed")
     parser.add_argument("--car", default="169.254.199.99", help="--install: the head unit's IP address")
-    parser.add_argument("--force", action="store_true", help="--install: write every file, also the unchanged ones")
+    parser.add_argument("--force", action="store_true", help="--install: no effect, the installer always writes every file (kept so "
+                        "old command lines work)")
     parser.add_argument("--emulator", type=Path, nargs="?", const=os.environ.get("NBT_EMULATOR"),
                         help="then start the BMW NBT Emulator in this folder (default: NBT_EMULATOR) with the plugin, "
                              "to test the menus (scripts/emulator.py)")
@@ -192,7 +199,9 @@ def main():
 
     if (ROOT / ".local").is_dir() and not local_setup.LOCAL.exists():
         raise SystemExit("the private files folder is called local now (it was .local): ren .local local")
-    if not local_setup.checklist():
+    if args.no_payload and (args.install or args.emulator):
+        raise SystemExit("--no-payload makes no installer payload: it cannot be combined with --install or --emulator")
+    if not local_setup.checklist(need_pem=not args.no_payload, need_password=args.install):
         raise SystemExit("missing files in local (above): nothing built")
     if "--emulator" in sys.argv[1:] and not args.emulator:
         raise SystemExit("--emulator: give the emulator's folder, or set NBT_EMULATOR to it")
@@ -203,10 +212,11 @@ def main():
     fetch_nbt_aad(NBT_AAD)
     out = build(args.compare, args.jobs)
     version = [args.version] if args.version else []
-    subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
-                    "--pem-dir", str(local_setup.AA_PEM)], check=True)
+    if not args.no_payload:
+        subprocess.run([sys.executable, str(ROOT / "installer/make_payload.py"), *version, "--built", str(out),
+                        "--pem-dir", str(local_setup.AA_PEM)], check=True)
     if car:
-        install_on_car(*car, force=args.force)
+        install_on_car(*car)
     if args.emulator:
         emulator.deploy(args.emulator, ROOT / "installer/payload/plugin", local_setup.LOCAL / "emulator")
     print("done in", build_qnx.duration(time.monotonic() - started))
@@ -234,18 +244,20 @@ def car_login(host):
     return host, password
 
 
-def install_on_car(host, password, force=False):
-    """The fresh installer/payload onto the car (as installer --cli install), then the reboot."""
+def install_on_car(host, password):
+    """The fresh installer/payload onto the car (as installer --cli install). Never restarts the head unit: that is
+    left to the user, with the installer's own restart command."""
     tool = installer()
     try:
         nbt = tool.Nbt(host, 22, "root", password=password)
         try:
-            tool.install(nbt, print, force=force)
-            tool.reboot(nbt, print)
+            tool.install(nbt, print)
         finally:
             nbt.close()
     except tool.InstallError as error:
         raise SystemExit("head unit: %s" % error)
+    print("Installed. The menu entry appears after a restart of the head unit; nothing was restarted. Restart it with:")
+    print("  python installer/nbt_aa_installer.py --cli restart --host %s" % host)
 
 
 def build(compare, jobs=None):
