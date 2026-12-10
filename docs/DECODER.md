@@ -36,6 +36,7 @@ Used whenever `nbt_decoder` is installed, at 60 fps; no file is needed. Optional
 | `decoder.delay` | Seconds after iDrive's `MARKER HMIReady` before the first session at boot (default 2) |
 | `decoder.showdelay` | Seconds of uptime before Android Auto is brought to the front (start at boot, long BACK, AUX; default 40) |
 | `decoder.timeout` | `NV_NMSDK_TASK_TIMEOUT_MS` for the video calls (default 3000) |
+| `decoder.diag` | Passive diagnostics, read when `nbt_decoder` starts (so it takes a restart of the head unit): extra log lines `diag: mono=<ms> wall=<ms> ...` for stream identity, failed and sampled video calls with durations, window changes and re-sets, and owner notes written to `decoder.note` in the runtime folder. Changes no call to the car |
 | `decoder.repeat` | Milliseconds without a new picture before the last one is handed to the car again (default 50, `0` = never) |
 
 Reboot after changing them.
@@ -51,12 +52,29 @@ It also outlives service restarts (2026-11-24): a second `nbt_decoder` in the sa
 server keeps the first stream's window: "window 1024 ... already allocated", "buffer increment mismatch", and the car's
 decoder runs out of surfaces), and before the stream was closed on exit the head unit went down. `native_service`
 leaves it running when it stops and writes `decoder.pid` and `decoder.argv` into the runtime directory; the next run
-takes it over when the arguments are the same (or only `--hw` is missing, after `decoder.hwfail`; checked with
-`pidin -p <pid> arg`), otherwise it ends it and starts a new one (picture mode or Software/Hardware changed on iDrive's
-page). A new one after a car stream already existed in this boot (`decoder.streamed`, written by `nbt_decoder`) gets no
-picture: `native_service` writes `reboot.required` (RAM, until the next boot) and `reboot=1` into the state file, and
-iDrive's Android Auto page shows "Please restart the system" ("Restart system" is on the same page). `annexb.fifo` stays while it waits on it, and `boot.sh` does not replace its program file: a new `nbt_decoder`
-in the package runs after a reboot.
+takes it over when the arguments are the same (or only `--hw` is missing; checked with `pidin -p <pid> arg`). With
+other arguments (picture mode or Software/Hardware changed on iDrive's page) a decoder whose car stream may exist is
+kept, and the new arguments apply after the next restart of the head unit; one that never got as far as a stream is
+ended and replaced.
+
+No second `nbt_decoder` is started once a car stream may exist in this boot, because creating a stream again in the
+same boot has not been shown to be safe. Two empty marker files in `/fs/ram3/nbt-aa-native` (RAM, so gone at the next
+boot) say so (`decoder/nbt_decoder_policy.h`): `decoder.creating`, written before the calls that make the stream
+(before `VideoConfigure`) and removed only when `VideoConfigure` itself fails (after it succeeded the stream id is taken,
+so a later error in the buffers or `VideoStreamCreate` keeps it), and `decoder.streamed`, written right after
+`VideoStreamCreate` succeeded. If either exists and no decoder runs, `native_service` starts none, writes
+`reboot.required` and `reboot=1` into the state file, and iDrive's Android Auto page shows "Please restart the system"
+("Restart system" is on the same page); no session is started without a decoder to read the FIFO. Open risk: that `VideoOpen`, which runs before the marker, does not itself create the stream is
+an assumption, not verified in the library; the existing fallback before a stream (a refused hardware decoder falls back
+to the CPU in the same run) is kept as it was. The same rule holds when decoder mode is switched off: a healthy decoder
+that may hold a stream is kept, not ended, and the page asks for a restart. While no decoder may be started, the
+service starts no session (the phone is not switched to accessory mode) and reports state `connecting` with `reboot=1`:
+the plugin has no restart state, and `reboot=1` is what makes the page say "restart". A marker is not a
+perfect record of what the car's library did (an error return may still leave a half-made stream; other programs'
+streams are unknown), and deleting the markers by hand defeats it. Also after `decoder.hwfail`: the hardware decoder
+gives up only after the stream exists, so the CPU path starts in the next boot, not in this one (before any stream,
+`decoder.hwfail` still means a start without `--hw`). `annexb.fifo` stays while it waits on it, and `boot.sh` does not
+replace its program file: a new `nbt_decoder` in the package runs after a reboot.
 
 Inside `nbt_decoder`:
 
@@ -140,8 +158,8 @@ its parameters (offset 0x0c) without any copy on the CPU. With `--hw`:
   (`video: stream 1280x720 (buffers 1280x480)`), 1,471 pictures in 45 s, 0 errors.
 - If the car refuses the decoder at the start, the CPU path takes over in the same run. If decoding never works
   (10 pictures) or keeps failing (100 in a row), `nbt_decoder` writes `decoder.hwfail` (in `/fs/ram3/nbt-aa-native`)
-  and ends; the session ends with it, and `native_service` starts it again without `--hw`: the CPU decodes until
-  the next boot.
+  and ends; the session ends with it. `native_service` does not start another decoder in this boot (see
+  above); the page asks for a restart. Set "Use software decoder" to avoid the hardware path.
 - Not covered: streams with their own scaling matrices (High profile; the phone's encoders do not send them so far):
   `nbt_decoder` gives up as above.
 

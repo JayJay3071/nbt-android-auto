@@ -171,6 +171,11 @@ below:
 - the installer `installer/nbt_aa_installer.py` (this project's version: restart through the gateway, versions in
   the log, restart guard)
 - `src/android_auto/knob/nbt_cluster.cpp` (the navigation in the instrument cluster, with roundabouts and lanes)
+- the decoder's stream markers and passive diagnostics and their host tests:
+  `src/android_auto/decoder/nbt_decoder_policy.h`, `nbt_decoder_diag.h`, `test_decoder_policy.c`, `test_decoder_diag.c`
+- the host test of the service's decoder-spawn decisions and its extractor: `src/android_auto/test_decoder_spawn.c`,
+  `src/android_auto/extract_spawn_block.sh` (they include text of `nbt_native_service.c` only while the test is built,
+  nothing of it is stored in them)
 - the sound path of the versions 2026.11.24.2 to 2026.11.28 (the phone as a Bluetooth music device with title and
   cover), kept in source but not built or installed any more: `src/android_auto/nbt_a2i_play.c`, `nbt_aa_wms.c`,
   `nbt_ipod_tap.c`, `nbt_aa_ipod.c`, `nbt_bt_inject.c`, `h264_sps_timing.hpp`, `test_fifo_http.c`,
