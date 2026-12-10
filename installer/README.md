@@ -125,7 +125,8 @@ python3 nbt_aa_installer.py --cli install    # Terminal
 ```
 
 Der Ordner `payload/` muss neben dem Skript liegen. Weitere Befehle ohne Fenster: `--cli uninstall`, `--cli logs`,
-`--cli restart` (NBT neu starten), `--cli credits`; `--gateway <ip>` setzt die Adresse des Gateways.
+`--cli restart` (NBT neu starten, fragt zuerst „[yes/no]“; ohne Antwort oder bei „no“ wird nichts gesendet, es gibt
+keine Option, die Frage zu überspringen), `--cli credits`; `--gateway <ip>` setzt die Adresse des Gateways.
 
 ## Für Entwickler
 
