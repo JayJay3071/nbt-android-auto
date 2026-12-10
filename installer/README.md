@@ -117,6 +117,13 @@ stammen aus Valentins Fork und wurden von diesem Projekt nicht getestet:
 Jede Datei wird erst als `.tmp` geschrieben, zurückgelesen und Byte für Byte verglichen und erst dann umbenannt. Weitere
 Systemdateien werden nicht verändert.
 
+Danach liest der Installer jede geschriebene Datei noch einmal vom NBT und vergleicht ihre SHA-256 auf dem Computer. Stimmt
+eine nicht, gilt die Installation als **fehlgeschlagen** (kein „Fertig“, kein Neustart-Vorschlag, keine automatische
+Wiederholung): einfach noch einmal installieren. Erst zuletzt kommen `VERSION` und `installed-manifest.json` (die Liste
+der installierten Dateien mit SHA-256) in den Ordner. Beim nächsten Installieren und mit `--cli check` vergleicht der
+Installer die Dateien auf dem NBT damit und meldet fehlende, veränderte und Dateien einer anderen Version (z. B. nach
+einem abgebrochenen Update). `--cli check` liest nur.
+
 Nur im Arbeitsspeicher, also bis zum nächsten Neustart: Ist „Maintain Bluetooth“ angehakt, hängt `boot.sh` bei jedem
 Start die Anruf-Bibliothek des Pakets als `/opt/speech/lib/liba2i_client.so` der Freisprecheinrichtung ein
 (Verknüpfung im Prozessmanager, siehe [../docs/CARPLAY.md](../docs/CARPLAY.md)). Der Dienst hält seinen Zustand in
@@ -131,14 +138,19 @@ python3 nbt_aa_installer.py --cli install    # Terminal
 ```
 
 Der Ordner `payload/` muss neben dem Skript liegen. Weitere Befehle ohne Fenster: `--cli uninstall`, `--cli logs`,
-`--cli restart` (NBT neu starten), `--cli credits`;
+`--cli restart` (NBT neu starten), `--cli check` (prüft die Installation, ändert nichts), `--cli credits`;
 `--gateway <ip>` setzt die Adresse des Gateways (und gilt als ausdrückliche Bestätigung, sie zu speichern).
 „NBT neu starten“ vom Computer nutzt eine gefundene Adresse nur für diesen einen Neustart und speichert nichts.
 
 ## Für Entwickler
 
 - `python installer/make_payload.py [version]` sammelt die Dateien des Builds in `installer/payload/`.
-  Die Datei `manifest.json` enthält SHA-256 je Datei. Der Ordner wird nicht eingecheckt.
+  Die Datei `manifest.json` enthält SHA-256 je Datei und den Vertrag des Pakets: `contract` (1), `source_commit`
+  (`--source-commit <40 Hex>`, sonst `null`), `build` (`script`, `provenance` mit `--provenance <relativer Pfad>`),
+  `distribution` (SHA-256 über die nach Ziel sortierten Zeilen „Ziel, Tab, Modus, Tab, sha256, Zeilenende“ aller Dateien) und
+  `required` (Ziele, ohne die das Paket nicht läuft). Der Installer prüft das vor dem ersten Schreiben und weigert sich
+  bei jeder Abweichung; Pakete im Format von 2026.12.08 ohne `contract` werden wie bisher installiert (das Protokoll
+  sagt, dass sie keinen Vertrag tragen). Der Ordner wird nicht eingecheckt.
 - `installer/build_windows.ps1` baut die Windows-.exe. `installer/build_mac.sh` baut die App auf einem Mac.
 - Für Tests in einer QNX-VM gibt es versteckte Optionen: `--key <ssh-key>` und `--root <testverzeichnis>`. Damit wird
   unterhalb eines Testordners installiert statt im System.
