@@ -17,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 #include "mbedtls/base64.h"
+#include "mbedtls/entropy.h"
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/oid.h"
@@ -99,7 +100,7 @@ static int mux_frame(unsigned char* f, unsigned* n, unsigned ms)
         left = until - ms_now();
         if (left <= 0)
             return 0;
-        if (usb_gone())
+        if (usb_gone() || CP_STOPPING())   /* the program is ending: not the rest of the wait (up to 5 s) */
             return -1;
         rc = usb_xfer(&g_mux.u->mux_in, b, sizeof(b), left < 200 ? 200 : left > 1000 ? 1000 : (unsigned)left, &actual);
         if (!actual) {
@@ -550,12 +551,21 @@ static int make_cert(mbedtls_pk_context* subject, mbedtls_pk_context* root, int 
     return r ? -1 : 0;
 }
 
+/* the random numbers of the key generation, which takes 6 to 56 s on the head unit and asks for them all the time: once the
+ * program is asked to end the callback fails and the generation returns (an error, MBEDTLS_ERR_ENTROPY_SOURCE_FAILED) */
+static int rng_unless_stopped(void* ctx, unsigned char* out, size_t n)
+{
+    if (CP_STOPPING())
+        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+    return cp_rng(ctx, out, n);
+}
+
 static int gen_key(mbedtls_pk_context* k, char* pem, unsigned size)
 {
     const long long t0 = ms_now();
     int r = mbedtls_pk_setup(k, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
     if (!r)
-        r = mbedtls_rsa_gen_key(mbedtls_pk_rsa(*k), cp_rng, 0, 2048, 65537);
+        r = mbedtls_rsa_gen_key(mbedtls_pk_rsa(*k), rng_unless_stopped, 0, 2048, 65537);
     if (!r && pem)
         r = mbedtls_pk_write_key_pem(k, (unsigned char*)pem, size);
     if (r)
@@ -692,7 +702,7 @@ static int pair(void)
     say("pair: asking the iPhone (answer \"Trust\" on it, with the passcode if it asks)");
     flag_set("/fs/ram3/nbt-carplay-trust", 0);
     until = ms_now() + 120000;
-    while (ms_now() < until && !g_stop) {
+    while (ms_now() < until && !CP_STOPPING()) {
         if (lockdown_connect(&s))
             break;
         if (lockdown_request(&s, body))
