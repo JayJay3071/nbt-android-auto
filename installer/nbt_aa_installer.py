@@ -7,7 +7,8 @@ not find it, the address of the car's gateway); nothing is stored on the compute
 
 What it changes on the head unit (and nothing else):
   /var/opt/hmi/data/rw/NbtAndroidAutoRT/        service binaries, certificates, boot.sh, restart.sh, vid.dpi, gateway
-                                                (the car's gateway address for "Restart system", if found), the
+                                                (the car's gateway address for "Restart system", if given or if a
+                                                found one was confirmed), the
                                                 settings files of the iDrive page, logs/, snapshots/,
                                                 carplay/ (iPhone pairing)
   /var/opt/hmi/data/rw/Plugins/NbtAndroidAuto/  HMI plugin (menu entry)
@@ -129,6 +130,24 @@ T = {
     'busy': ('Bitte warten ...', 'Please wait ...'),
     'gateway_found': ('Gateway des Autos gefunden und gespeichert (fuer "NBT neu starten"): %s',
                       'Found and stored the gateway of the car (for "Restart NBT"): %s'),
+    'gateway_confirm': ('Im Auto wurde ein Gateway gefunden: %s\nDiese Adresse auf dem NBT speichern (fuer "NBT neu '
+                        'starten" auf der Seite)? Ohne Ja wird nichts gespeichert; die Adresse kann auch von Hand ins '
+                        'Feld "Gateway" geschrieben werden.',
+                        'A gateway was found in the car: %s\nStore this address on the head unit (for "Restart NBT" '
+                        'on the page)? Without a yes nothing is stored; the address can also be typed into the '
+                        '"Gateway" field.'),
+    'gateway_not_stored': ('Gateway %s gefunden, aber nicht gespeichert (keine Bestaetigung). "NBT neu starten" auf '
+                           'der Seite geht erst, wenn die Adresse eingetragen ist.',
+                           'Gateway %s found but not stored (not confirmed). "Restart NBT" on the page only works '
+                           'once the address is set.'),
+    'gateway_write_failed': ('Die Gateway-Adresse konnte nicht sicher gespeichert werden (%s). Der vorherige Zustand '
+                             'der Datei %s wurde wiederhergestellt.',
+                             'The gateway address could not be stored safely (%s). The previous state of the file %s '
+                             'was restored.'),
+    'gateway_rollback_failed': ('Die Gateway-Adresse konnte nicht sicher gespeichert werden (%s), und die Datei %s '
+                                'konnte nicht auf den vorherigen Zustand zurueckgesetzt werden (%s). Bitte pruefen.',
+                                'The gateway address could not be stored safely (%s), and the file %s could not be '
+                                'put back to its previous state (%s). Please check it.'),
     'gateway_missing': ('Gateway des Autos nicht gefunden: "NBT neu starten" auf der Seite geht erst, wenn seine '
                         'IP-Adresse eingetragen ist. Dazu die Adresse oben ins Feld "Gateway" schreiben (zeigen z. B. '
                         'ISTA oder der SSH-Patcher an) und noch einmal installieren.',
@@ -384,6 +403,39 @@ def restart(host, log, gateway='', stored=None):
     log(tr('done_restart'))
 
 
+def ask_gateway_dialog(messagebox, address, answer):
+    """Runs on the window's thread: the yes/no question about storing a found gateway, default no. Always releases
+    the install thread that waits for the answer; anything but an explicit yes is a no."""
+    try:
+        answer['value'] = messagebox.askyesno(APP_NAME, tr('gateway_confirm') % address,
+                                              default=messagebox.NO) is True
+    except Exception:
+        answer['value'] = False
+    finally:
+        answer['event'].set()
+
+
+def gui_gateway_confirm(post):
+    """The confirm_gateway callback of the window: hands the question to the window's thread through post() and waits
+    for the answer."""
+    def confirm(address):
+        answer = {'event': threading.Event(), 'value': False}
+        post(('\0askgateway', address, answer))
+        answer['event'].wait()
+        return answer['value']
+    return confirm
+
+
+def cli_confirm(text):
+    """Explicit confirmation on the terminal: only yes counts. There is deliberately no option to skip it, and
+    without an answer (no terminal, end of input) the answer is no."""
+    print(text)
+    try:
+        return input('[yes/no] ').strip().lower() in ('y', 'yes', 'j', 'ja')
+    except EOFError:
+        return False
+
+
 def find_gateway(nbt_host, timeout=3.0):
     """IP address of the car's gateway (ZGW), or None: HSFZ vehicle identification, a UDP broadcast to port 6811 on
     the ENET link. The page's "Restart NBT" sends its reset through the gateway, and the head unit cannot find it
@@ -415,7 +467,59 @@ def find_gateway(nbt_host, timeout=3.0):
     return None
 
 
-def install(nbt, log, root='', gateway=''):
+def write_gateway(nbt, log, path, address):
+    """Stores address in the gateway file with rollback: the old content is restored (a file that did not exist is
+    removed again) if the write or the read-back of the result fails. Raises InstallError in every failure case, so a
+    failed write is never reported as done; the file is never left half written."""
+    data = (address + '\n').encode('ascii')
+    existed = nbt.run("test -e '%s'" % path, check=False)[0] == 0
+    previous = nbt.run("cat '%s'" % path)[1] if existed else b''
+    try:
+        nbt.put(data, path, '644')                       # tmp file, read back, compare, rename
+        _, back, _ = nbt.run("cat '%s'" % path)          # and the file itself, after the rename
+        if back != data:
+            raise InstallError('Read-back mismatch: ' + path)
+    except (InstallError, OSError, EOFError) as exc:     # a lost connection (EOFError, OSError) is a failure too
+        problem = str(exc) or type(exc).__name__
+        try:
+            nbt.run("rm -f '%s.tmp'" % path, check=False)
+            if existed:
+                nbt.put(previous, path, '644')
+                _, back, _ = nbt.run("cat '%s'" % path)
+                if back != previous:
+                    raise InstallError('Read-back mismatch: ' + path)
+            else:
+                nbt.run("rm -f '%s'" % path)
+                if nbt.run("test -e '%s'" % path, check=False)[0] == 0:
+                    raise InstallError('still present: ' + path)
+        except (InstallError, OSError, EOFError) as again:
+            raise InstallError(tr('gateway_rollback_failed') % (problem, path, again))
+        raise InstallError(tr('gateway_write_failed') % (problem, path))
+
+
+def decide_gateway(nbt, log, gateway, confirm):
+    """The gateway address install() may store, and whether the user gave it: (address, explicit). An address typed
+    by the user (--gateway, the Gateway field) is explicit. A found address (HSFZ vehicle identification) is stored only
+    if confirm(address) answers True; without confirm, or on a no, it is shown and not stored. A stored, non-empty
+    file is kept and nothing is searched."""
+    path = RT_DIR + '/gateway'
+    if gateway:
+        return gateway, True
+    if nbt.run("test -s '%s'" % path, check=False)[0] == 0:
+        return '', False
+    found = find_gateway(nbt.client.get_transport().getpeername()[0])
+    if not found:
+        log(tr('gateway_missing'))
+        return '', False
+    if confirm is not None and confirm(found):
+        return found, False
+    log(tr('gateway_not_stored') % found)
+    return '', False
+
+
+def install(nbt, log, root='', gateway='', confirm_gateway=None):
+    """confirm_gateway(address) -> bool: asked when the search finds the car's gateway and none is stored; the address
+    is written only on True. No callback means no."""
     manifest = load_manifest()
     log('Package %s, %d files' % (manifest.get('version', '?'), len(manifest['files'])))
     preflight(nbt, log, root)
@@ -428,6 +532,11 @@ def install(nbt, log, root='', gateway=''):
         raise InstallError(tr('old_package') % (old.decode('ascii', 'replace').strip() or '?'))
     # the manifest of the plugin goes last: the HMI must never see a half package
     files = sorted(manifest['files'], key=lambda e: e['target'].endswith('.manifest'))
+    # the gateway (for "Restart NBT"): decided, with the user's answer if the address was only found, before the first
+    # file is written; an address the user typed wins (it also replaces a stored one); else a stored one stays
+    to_store, explicit = '', False
+    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
+        to_store, explicit = decide_gateway(nbt, log, gateway, confirm_gateway)
     for entry in files:
         target = root + entry['target']
         log('  write %-46s %8d bytes' % (entry['target'].split('/')[-1], len(entry['data'])))
@@ -441,19 +550,9 @@ def install(nbt, log, root='', gateway=''):
     if len(guard) == 2 and guard[1].isdigit() and int(guard[1]) > 0:
         log(tr('guard_was') % ' '.join(guard))
     nbt.run("rm -f '%s/boot.guard'" % (root + RT_DIR))
-    if any(e['target'].endswith('/nbt_reset') for e in files) and not root:
-        # an address the user gave wins (it also replaces a stored one); else a stored one stays; else the search
-        gateway_file = RT_DIR + '/gateway'
-        if gateway:
-            nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-            log(tr('gateway_stored') % gateway)
-        elif nbt.run("test -s '%s'" % gateway_file, check=False)[0] != 0:
-            gateway = find_gateway(nbt.client.get_transport().getpeername()[0])
-            if gateway:
-                nbt.put((gateway + '\n').encode('ascii'), gateway_file, '644')
-                log(tr('gateway_found') % gateway)
-            else:
-                log(tr('gateway_missing'))
+    if to_store:
+        write_gateway(nbt, log, RT_DIR + '/gateway', to_store)
+        log(tr('gateway_stored' if explicit else 'gateway_found') % to_store)
     nbt.run("echo '%s' > '%s/VERSION'" % (manifest.get('version', '?'), root + RT_DIR))
     _, out, _ = nbt.run("ls -l '%s' '%s'" % (root + RT_DIR, root + PLUGIN_DIR), check=False)
     log(out.decode('utf-8', 'replace').rstrip())
@@ -563,7 +662,8 @@ def run_cli(args):
             save_logs(nbt, print, args.output or 'nbt-aa-logs-%s.zip' % time.strftime('%Y%m%d-%H%M%S'),
                       args.root)
         elif args.cli == 'install':
-            install(nbt, print, args.root, checked_gateway(args.gateway))
+            install(nbt, print, args.root, checked_gateway(args.gateway),
+                    lambda address: cli_confirm(tr('gateway_confirm') % address))
         else:
             uninstall(nbt, print, args.root)
     finally:
@@ -587,7 +687,8 @@ def run_gui(args):
         var = tk.StringVar(value=default)
         ttk.Entry(frame, textvariable=var, show=show, width=32).grid(row=row, column=1, sticky='w', pady=2)
         fields[key] = var
-    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing
+    # the car's gateway for the page's "Restart NBT": empty = the installer searches while installing and asks before it
+    # stores what it found
     ttk.Label(frame, text=tr('gateway')).grid(row=5, column=0, sticky='w', pady=2)
     fields['gateway'] = tk.StringVar(value=args.gateway)
     ttk.Entry(frame, textvariable=fields['gateway'], width=32).grid(row=5, column=1, sticky='w', pady=2)
@@ -606,6 +707,9 @@ def run_gui(args):
     def pump():
         while not messages.empty():
             item = messages.get()
+            if isinstance(item, tuple):         # ('\0askgateway', address, answer)
+                ask_gateway_dialog(messagebox, item[1], item[2])
+                continue
             if item == '\0done':
                 for widget in widgets:
                     widget.configure(state='normal')
@@ -665,7 +769,7 @@ def run_gui(args):
                 if action == 'logs':
                     save_logs(nbt, log, extra, args.root)
                 elif action == 'install':
-                    install(nbt, log, args.root, gateway)
+                    install(nbt, log, args.root, gateway, gui_gateway_confirm(messages.put))
                     ask = '' if args.root else 'ask_restart'
                 else:
                     kept = uninstall(nbt, log, args.root)
