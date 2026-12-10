@@ -2,7 +2,7 @@
 
 This page explains how the pieces are built and how to work on the car safely. **One command builds every program of
 the installed package** with the QNX SDP 6.5.0 toolchain on your PC: `python scripts/build_all.py`, and with
-`--install` it also installs it on the car and reboots the head unit (see [Building everything](#building-everything)).
+`--install` it also installs it on the car, without restarting the head unit (see [Building everything](#building-everything)).
 Built from this repository, the programs are byte-identical to the ones in installer 2026.11.10.2 (details below).
 
 ## What you need
@@ -25,8 +25,8 @@ check: there, red cross: missing) and stops. CI takes the same files from `local
 | `QNX650\` | the QNX SDP 6.5.0 toolchain, unless it is installed in `C:\QNX650` |
 | `qnxconfig\` | its license, unless it is installed in `C:\Program Files (x86)\QNX Software Systems` |
 | `hmi-libs\libAppFramework.A.so`, `hmi-libs\libCoreFramework.A.so` | the two HMI libraries from your car |
-| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | the Android Auto TLS identity, for the installer payload |
-| `password.txt` | the car's SSH password, for `--install` |
+| `pem\cert.pem`, `pem\key.pem`, `pem\ca.pem` | the Android Auto TLS identity, only to make the installer payload (not for `--no-payload`) |
+| `password.txt` | the car's SSH password, only for `--install` |
 
 Set the SSH shortcut of [WORKFLOW.md](WORKFLOW.md#ssh-shortcut) (`%CAR%`) for the commands below, and run them in
 `cmd` in the repository folder.
@@ -92,7 +92,7 @@ tar -xf local\jayjay.zip -C local\pem --strip-components=3 NBT-AndroidAuto-Pytho
 
 ### `password.txt`: the car's SSH password
 
-For `--install`, which installs on the car without asking. The first line of the file is the root password
+For `--install` only (a build without it never reads the file), which installs on the car without asking. The first line of the file is the root password
 (see "Getting SSH access" in the [README](../README.md#getting-ssh-access)):
 ```
 echo YOUR-PASSWORD>local\password.txt
@@ -169,17 +169,22 @@ the secrets.
 Which program is built from which files: [src/README.md](../src/README.md).
 
 Once: fill [the local folder](#the-local-folder). Then, with the laptop on the car's ENET cable and the ignition on,
-build, install on the car and reboot the head unit in one command:
+build and install on the car in one command (the head unit is not restarted, see below):
 
 ```
 python scripts\build_all.py --install
 ```
 
 It logs in to the head unit first (root, the password from `local\password.txt`), so a wrong password or a missing
-cable stops it before the build; then it builds, makes the payload, installs it as the installer does (files with the
-same content are not written again) and reboots the head unit with `nbt_reset` (UDS 11 01 through the gateway). It needs paramiko 3.x
-(`pip install "paramiko>=3.4,<4"`). `--car <ip>`: another head unit address (default `169.254.199.99`); `--force`:
-write every file, also the unchanged ones.
+cable stops it before the build; then it builds, makes the payload and installs it as the installer does, and stops
+there: it **never restarts the head unit by itself**. It prints the command that does:
+`python installer/nbt_aa_installer.py --cli restart`. It needs paramiko 3.x
+(`pip install "paramiko>=3.4,<4"`). `--car <ip>`: another head unit address (default `169.254.199.99`); `--force`
+has no effect any more (the installer always writes every file).
+
+Compile only, without the payload step: `python scripts\build_all.py --no-payload`. It needs the toolchain, its license
+and the two HMI libraries, but neither the PEM files nor `password.txt`. It cannot be combined with `--install` or
+`--emulator`, which need the payload.
 
 Only build (no car needed):
 

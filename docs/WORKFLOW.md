@@ -24,17 +24,17 @@ The head unit's shell has no `head`: use `sed 3q` instead (`tail` exists). Its `
 git am "%USERPROFILE%\Downloads\<patch file>.patch"
 ```
 
-2. Build, install on the car and reboot the head unit, in one go (takes the root password from `local\password.txt`,
+2. Build and install on the car, in one go (takes the root password from `local\password.txt`,
    first line; then runs by itself: builds with the QNX SDP 6.5.0 toolchain, makes the
-   payload with the PEM files in `local\pem`, installs it, reboots with `nbt_reset` through the gateway):
+   payload with the PEM files in `local\pem` and installs it; it does not restart the head unit):
 ```
 python scripts\build_all.py --install
 ```
-Files already on the head unit with the same content are not written again (`same` in the output). To write
-everything anyway, add `--force`; another head unit address: `--car <ip>`.
+Another head unit address: `--car <ip>`. Every file is written (`--force` has no effect any more). To compile
+without the payload, so without the PEM files and the password: `python scripts\build_all.py --no-payload`.
 
 Separately: `python scripts\build_all.py` only builds; `python installer\nbt_aa_installer.py --cli install` installs
-the last payload; `python installer\nbt_aa_installer.py --cli reboot` reboots. Or on the car: ConnectedDrive → CarPlay /
+the last payload; `python installer\nbt_aa_installer.py --cli restart` restarts the head unit. Or on the car: ConnectedDrive → CarPlay /
 Android Auto → **Restart system**.
 
 Undo the last patch before it is pushed: `git reset --hard HEAD~1`. Undo a pushed commit: `git revert <commit>`.
