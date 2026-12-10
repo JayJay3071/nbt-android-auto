@@ -29,6 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "cp.h"
+#include "cp_stage.h"
 #include "cp_bplist.h"
 #include "cp_clock.h"
 #include "cp_crypto.h"
@@ -225,6 +226,7 @@ struct cipher {
 struct session {
     int s;
     struct net_addr peer;
+    int stage;   /* cp_stage.h: how far this session has come (forward only, but back to SETUP_DONE when its screen stream ends) */
     /* pair-setup */
     struct srp srp;
     int srp_ready;
@@ -267,6 +269,66 @@ static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER;   /* g_cur and event sen
  * OrpheeGT"). Before, an older session's SETUP or end closed the current one's screen and sound. */
 static struct session* g_cur;
 static int g_sessions;
+
+/* ---- the stage of the connection (cp_stage.h), for native_service's status text ----
+ * The file shows one stage: the current session's (g_cur), and before there is one, how far the link has come. Written
+ * under g_m, so the order in the file is the order of the changes; stage_set is one small write and a rename into RAM, with
+ * no wait on the network or on another thread. Only the owner writes it:
+ *   g_stage_owner  the current session; before any session is current, the one connection that arrived first (it only
+ *                  says AIRPLAY_CONNECTED, and CLOSED when it ends unverified)
+ *   others         keep their own stage and never write the file: a second control connection cannot take a stage back
+ *                  or end it
+ * When the owner ends the file says CLOSED (this receiver has no successor: g_cur is empty then). Before any AirPlay session
+ * the iAP2 and start-up threads publish ATTACHED .. SESSION_REQUESTED (airplay_stage_link), forward only. Nothing here is
+ * read back by this program, and no signal handler calls it. */
+static struct session* g_stage_owner;   /* g_m */
+static int g_stage_shown = -1;          /* g_m: the stage in the file, -1 none */
+
+static void stage_show_locked(int stage)
+{
+    if (stage == g_stage_shown)
+        return;
+    g_stage_shown = stage;
+    stage_set(stage);
+}
+
+/* g_m held: a new stage of the session; the file follows only if it is the owner */
+static void stage_note_locked(struct session* s, int stage)
+{
+    s->stage = stage;
+    if (s == g_stage_owner)
+        stage_show_locked(stage);
+}
+
+/* g_m held: the stages of the link may start again only after CLOSED, else they only go forward */
+static int stage_forward_locked(int stage)
+{
+    return g_stage_shown < 0 || g_stage_shown == CP_STAGE_CLOSED || stage > g_stage_shown;
+}
+
+void airplay_stage_link(int stage)
+{
+    pthread_mutex_lock(&g_m);
+    if (!g_cur && stage_forward_locked(stage))
+        stage_show_locked(stage);
+    pthread_mutex_unlock(&g_m);
+}
+
+void airplay_stage_screen(int event)
+{
+    struct session* s;
+    pthread_mutex_lock(&g_m);
+    s = g_cur;   /* only the current session sets the screen up (SETUP of streams): its stream is what the screen thread serves */
+    if (s && !s->closing) {
+        if (event == AIRPLAY_SCREEN_CONNECTED && s->stage >= CP_STAGE_SETUP_DONE && s->stage < CP_STAGE_SCREEN_CONNECTED)
+            stage_note_locked(s, CP_STAGE_SCREEN_CONNECTED);
+        else if (event == AIRPLAY_SCREEN_FRAME && s->stage >= CP_STAGE_SCREEN_CONNECTED && s->stage < CP_STAGE_STREAMING)
+            stage_note_locked(s, CP_STAGE_STREAMING);
+        else if (event == AIRPLAY_SCREEN_ENDED && s->stage > CP_STAGE_SETUP_DONE)
+            stage_note_locked(s, CP_STAGE_SETUP_DONE);
+    }
+    pthread_mutex_unlock(&g_m);
+}
 static const struct iap2_carplay* g_wireless;              /* wireless: the iAP2 tunnel's CarPlay parameters */
 
 /* ---- encrypted frames: {u16 LE length, ciphertext, 16-byte tag}, AAD = the length, nonce = counter ---- */
@@ -1071,6 +1133,8 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         s->encrypt_next = 1;   /* after this answer */
         pthread_mutex_lock(&g_m);
         g_cur = s;             /* the current session from now on (see g_cur) */
+        g_stage_owner = s;     /* and the one whose stage the file shows */
+        stage_note_locked(s, s->stage > CP_STAGE_PAIR_VERIFY_DONE ? s->stage : CP_STAGE_PAIR_VERIFY_DONE);
         pthread_mutex_unlock(&g_m);
         tlv_byte(out, &at, T_STATE, 4);
         say("airplay: pair-verify done: iPhone %s, control connection encrypted from now on", id);
@@ -1775,6 +1839,12 @@ static void setup_streams(struct session* s, const struct bp* list, struct respo
     }
     log_plist("SETUP streams answer", answer);
     plist_answer(a, answer);
+    if (s->screen) {
+        pthread_mutex_lock(&g_m);
+        if (s->stage < CP_STAGE_SETUP_DONE && !s->closing)
+            stage_note_locked(s, CP_STAGE_SETUP_DONE);
+        pthread_mutex_unlock(&g_m);
+    }
     if (s->screen)
         cp_reached(STOP_AIRPLAY);
 }
@@ -1960,6 +2030,10 @@ static void session_end(struct session* s)
     current = g_cur == s;
     if (current)
         g_cur = 0;
+    if (g_stage_owner == s || current) {   /* the owner ends: the file says closed (nobody takes over) */
+        g_stage_owner = 0;
+        stage_show_locked(CP_STAGE_CLOSED);
+    }
     pthread_mutex_unlock(&g_m);
     if (current) {   /* only the session they belong to ends them (see g_cur) */
         mic_stop();
@@ -1992,6 +2066,11 @@ static void* session_thread(void* arg)
     say("airplay: connection from %s", net_text(&s->peer, peer, sizeof(peer)));
     pthread_mutex_lock(&g_m);
     ++g_sessions;   /* g_cur: at pair-verify */
+    s->stage = CP_STAGE_AIRPLAY_CONNECTED;
+    if (!g_cur && !g_stage_owner && stage_forward_locked(CP_STAGE_AIRPLAY_CONNECTED)) {   /* the first connection, none verified yet */
+        g_stage_owner = s;
+        stage_show_locked(CP_STAGE_AIRPLAY_CONNECTED);
+    }
     pthread_mutex_unlock(&g_m);
     while (!g_stop) {
         struct request q;

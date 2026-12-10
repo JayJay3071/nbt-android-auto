@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "cp.h"
+#include "cp_stage.h"
 #include "cp_tel.h"
 
 enum { CONTROL = 10, QUEUE = 64 };
@@ -437,6 +438,7 @@ static void carplay_start(struct link* l)
         cp->wireless ? ", over Wi-Fi" : "");
     csm_send(l, 0x4301, b, at);
     l->carplay_sent++;
+    airplay_stage_link(CP_STAGE_SESSION_REQUESTED);
     cp_reached(STOP_IAP2);
 }
 
@@ -1021,6 +1023,7 @@ static void on_message(struct link* l, unsigned id, const unsigned char* p, unsi
         break;
     case 0xaa05:
         say("%s: authentication succeeded", l->name);
+        airplay_stage_link(CP_STAGE_IAP2_AUTHENTICATED);
         l->authenticated = 1;
         if (!l->started)
             start_control(l);

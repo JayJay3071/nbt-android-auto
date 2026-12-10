@@ -18,6 +18,7 @@
 
 struct cp_options g_opt;
 volatile int g_stop;
+static char g_stage_path[512];
 
 void cp_reached(int step)
 {
@@ -108,6 +109,8 @@ int main(int argc, char** argv)
     g_opt.width_mm = 243;
     g_opt.height_mm = 91;
     g_opt.state_dir = argv[1];
+    snprintf(g_stage_path, sizeof(g_stage_path), "%s/carplay.stage", argv[1]);   /* the stage file (cp_stage.h), next to the pairings */
+    g_opt.stage_file = g_stage_path;
     g_opt.dump = argv[2];
     g_opt.fifo = 0;
     g_opt.input = argv[3];

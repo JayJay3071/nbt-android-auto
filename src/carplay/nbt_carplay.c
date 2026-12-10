@@ -45,6 +45,7 @@
 #include "psa/crypto.h"
 #include "cp.h"
 #include "cp_lockdown.h"
+#include "cp_stage.h"
 #include "cp_tel.h"
 #include "cp_usb.h"
 
@@ -453,6 +454,7 @@ int main(int argc, char** argv)
     say("nbt_carplay: %dx%d at %d fps, state in %s%s%s%s", g_opt.width, g_opt.height, g_opt.fps, g_opt.state_dir,
         g_opt.wireless ? ", wireless" : "", g_opt.stop_after ? ", stop after " : "",
         g_opt.stop_after ? steps[g_opt.stop_after] : "");
+    stage_clear();   /* no stage of an earlier run; the stages are written from here on (cp_stage.h) */
     tel_init();   /* "Maintain Bluetooth" unticked: the CarPlay-only call mode (cp_tel.c); after the options (--wireless) */
     if (cp_random_init() || psa_crypto_init() != PSA_SUCCESS) {
         say("nbt_carplay: no random numbers");
@@ -474,6 +476,7 @@ int main(int argc, char** argv)
     if (g_usb.have_int)
         pthread_create(&t, 0, ncm_notify, 0);
     cp_reached(STOP_USB);
+    airplay_stage_link(CP_STAGE_ATTACHED);   /* the USB device (or the wireless bridge board) is open and the link is up */
     if (airplay_start(AIRPLAY_PORT))
         return 1;
     if (g_opt.audio)

@@ -39,6 +39,8 @@ int state_write(const char* name, const void* data, unsigned n);
 void flag_set(const char* path, const char* text);   /* a RAM flag file (text may be 0: empty) */
 void airplay_request_ui(const char* url);            /* the iPhone shows that CarPlay app (cp_airplay.c) */
 void flag_clear(const char* path);
+void stage_set(int stage);   /* the stage file (cp_stage.h): pid, time and stage, the whole file at once */
+void stage_clear(void);      /* no stage: the file is removed (start of nbt_carplay) */
 
 /* ---- options (nbt_carplay.c) ---- */
 
@@ -50,6 +52,7 @@ struct cp_options {
     int stop_after;                    /* STOP_*: debugging, step by step */
     int seconds;                       /* with stop_after: how long that step runs */
     const char* state_dir;
+    const char* stage_file;            /* the RAM file of the stage (cp_stage.h); 0 = CP_STAGE_FILE */
     const char* fifo;                  /* H.264 Annex B for nbt_decoder */
     const char* input;                 /* key lines from nbt_knob */
     const char* pcap;                  /* NCM frames */
@@ -148,6 +151,11 @@ int airplay_active(void);               /* a session is open */
 const char* airplay_pairing_id(void);
 unsigned long long airplay_features(void);
 void airplay_wireless(const struct iap2_carplay* cp);   /* wireless: the iAP2 tunnel (stream 130) runs iAP2 with cp */
+/* The stage of the connection (cp_stage.h). From AIRPLAY_CONNECTED on only the current AirPlay session writes it; a session
+ * that is not the current one, or one that has ended, never overwrites it. */
+void airplay_stage_link(int stage);     /* ATTACHED .. SESSION_REQUESTED: while no AirPlay session is current (any thread) */
+enum { AIRPLAY_SCREEN_CONNECTED, AIRPLAY_SCREEN_FRAME, AIRPLAY_SCREEN_ENDED };
+void airplay_stage_screen(int event);   /* from the screen stream's thread: the iPhone connected / the first frame / it ended */
 
 #define HID_KNOB 0x2a2a2a2bu
 #define HID_MEDIA 0x2a2a2a2cu
