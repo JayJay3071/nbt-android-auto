@@ -123,7 +123,8 @@ int acp_major(void)
     return g_version[2] ? g_version[2] : 2;
 }
 
-/* challenge length, challenge, start; the status polled until "signature ready" (0x10), up to 5 s */
+/* challenge length, challenge, start; the status polled until "signature ready" (0x10), up to 5 s or until the program
+ * is asked to end */
 int acp_sign(const unsigned char* challenge, unsigned clen, unsigned char* sig, unsigned* slen)
 {
     unsigned char b[2];
@@ -141,6 +142,10 @@ int acp_sign(const unsigned char* challenge, unsigned clen, unsigned char* sig, 
         goto out;
     for (i = 0; i < 250; ++i) {
         usleep(20000);
+        if (CP_STOPPING()) {   /* the program is ending: not the rest of the 5 s (the service gives it 5 s in all) */
+            say("acp: signing given up after %lld ms: the program is ending", ms_now() - t0);
+            goto out;
+        }
         if (reg_read(0x10, b, 1) == 0) {
             status = b[0];
             if ((status & 0x70) == 0x10 || (status & 0x80))
