@@ -1,8 +1,12 @@
-"""Collect the car-tested build outputs into installer/payload (+ manifest.json with SHA-256 per file).
+r"""Collect the car-tested build outputs into installer/payload (+ manifest.json with SHA-256 per file).
 Usage: python installer/make_payload.py [version]
        python installer/make_payload.py [version] --built build/qnx-build-<time> [--pem-dir <folder>]
 The payload contains binaries and the head-unit TLS identity; it is not committed (see .gitignore) but bundled into the
 release builds. Rebuild libNbtAndroidAuto.so in the QNX VM after any change to src/idrive/aa_entry_plugin.cpp first.
+--source-commit <40 hex> records the commit the programs were built from (default: unknown = null), --provenance
+<relative path> the build's provenance record. manifest.json carries the distribution contract: "contract", "source_commit",
+"build", "distribution" (SHA-256 over the sorted "<target>\t<mode>\t<sha256>\n" lines of all files) and "required" (targets
+the installer insists on); the installer checks them before it writes anything.
 --built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders,
 plus nbt_reset ("Restart system" on the Android Auto page);
 the PEM files (public NBT-AAD head-unit identity) then come from --pem-dir (default: rt/ of an existing payload,
@@ -11,6 +15,7 @@ e.g. unpacked from a release ZIP).
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import time
@@ -22,6 +27,10 @@ RT = '/var/opt/hmi/data/rw/NbtAndroidAutoRT'
 PLUGIN = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 ENTRY = REPO / 'build' / 'aa-entry-20261106'
 PROTO = REPO / 'build' / 'native-prototype-20261106' / 'package'
+CONTRACT_VERSION = 1
+BUILD_SCRIPT = 'scripts/build_all.py'
+# files a package may lack without losing function: the driver's own icon and the read-only parking-screen test tool
+OPTIONAL_TARGETS = (RT + '/carplay.oem-icon.png', RT + '/nbt_hmi_peek')
 # (local source, payload name, target path on the car, mode)
 FILES = [
     (ENTRY / 'native_service', 'rt/native_service', RT + '/native_service', '700'),
@@ -77,6 +86,37 @@ def built_files(built, pem_dir):
     return result
 
 
+def distribution_digest(entries):
+    r"""SHA-256 over one line per file, sorted by target: "<target>\t<mode>\t<sha256>\n". Identifies exactly one set
+    of files (same text as the installer's distribution_digest())."""
+    text = ''.join('%s\t%s\t%s\n' % (e['target'], e['mode'], e['sha256'])
+                   for e in sorted(entries, key=lambda e: e['target']))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
+def check_contract_arguments(source_commit, provenance):
+    if source_commit is not None and not re.fullmatch(r'[0-9a-f]{40}', source_commit):
+        raise ValueError('source commit must be 40 lowercase hex digits: %r' % (source_commit,))
+    if provenance is not None and (Path(provenance).is_absolute() or provenance.startswith(('/', '\\'))
+                                   or '..' in Path(provenance).parts):
+        raise ValueError('provenance must be a relative path: %r' % (provenance,))
+
+
+def build_manifest(version, entries, source_commit=None, provenance=None):
+    """manifest.json content: upstream's {version, files} plus the distribution contract (installer/README.md)."""
+    check_contract_arguments(source_commit, provenance)
+    targets = [e['target'] for e in entries]
+    if len(set(targets)) != len(targets):
+        raise ValueError('duplicate target in the file list')
+    return {'version': version,
+            'contract': CONTRACT_VERSION,
+            'source_commit': source_commit,
+            'build': {'script': BUILD_SCRIPT, 'provenance': provenance},
+            'distribution': distribution_digest(entries),
+            'required': [t for t in targets if t not in OPTIONAL_TARGETS],
+            'files': entries}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('version', nargs='?', default=time.strftime('%Y.%m.%d'))
@@ -85,7 +125,13 @@ def main():
     parser.add_argument('--decoder', type=Path,
                         help='nbt_decoder to include (decoder mode). Default: the one --built has '
                              '(src/android_auto/decoder/nbt_decoder.c)')
+    parser.add_argument('--source-commit', help='40-hex commit the programs were built from (default: unknown)')
+    parser.add_argument('--provenance', help='relative path of the build provenance record inside the release')
     args = parser.parse_args()
+    try:
+        check_contract_arguments(args.source_commit, args.provenance)   # before anything is replaced
+    except ValueError as exc:
+        sys.exit(str(exc))
     version = args.version
     if args.built:
         files = built_files(args.built.resolve(), args.pem_dir.resolve())
@@ -130,7 +176,14 @@ def main():
         entries.append({'source': name, 'target': target, 'mode': mode, 'size': len(data),
                         'sha256': hashlib.sha256(data).hexdigest()})
         print('%-42s %8d' % (name, len(data)))
-    (OUT / 'manifest.json').write_text(json.dumps({'version': version, 'files': entries}, indent=2), encoding='utf-8')
+    try:
+        manifest = build_manifest(version, entries, args.source_commit, args.provenance)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    if manifest['source_commit'] is None:
+        print('source commit unknown (developer build): recorded as null')
+    (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    print('distribution', manifest['distribution'])
     print('payload', version, '->', OUT)
 
 
