@@ -74,6 +74,10 @@ Inside `nbt_decoder`:
   (`/fs/ram3/nbt-aa-state` says `state=running` and is at most 5 s old; a stop counts after 1.5 s), the session has
   sent its first picture and pictures keep coming (`decoder.stale`). Hiding waits 400 ms so short page changes do not
   blink; position, size, z-order and visibility are set again every 2 s.
+- **Presented marker:** after the first picture of a stream session that the car took (VideoFrame / VideoRenderFrame
+  succeeded while the window was shown) the display thread writes `/fs/ram3/nbt-aa-presented` (pid, monotonic ms) for
+  native_service's status text; it is removed when the session's writer closes the FIFO and when the program ends. Nothing
+  in the window policy reads it, so it never decides whether the window is shown (`docs/CARPLAY.md`, Status text).
 - `SIGTERM` hides the window, closes the car stream (`VideoStreamDestroy`, `VideoBufferDestroy`, `VideoClose`; also
   when hardware decoding is given up) and ends the program with `_exit()`; returning through `NvKdLaunch` crashed in
   the libraries' cleanup. Without the close the stream stayed in the window server after the process ended, as it
