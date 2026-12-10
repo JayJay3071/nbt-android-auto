@@ -72,6 +72,7 @@
 #include "libavcodec/vdpau.h"
 #include "libavutil/cpu.h"
 #include "libavutil/pixdesc.h"
+#include "nbt_decoder_policy.h"
 #include "nbt_hwdec.h"
 #include "nbt_panel_font.h"
 
@@ -304,12 +305,25 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         say("video: VideoOpen failed 0x%08x", r);
         return -1;
     }
+    /* decoder.creating before the calls that make the stream (nbt_decoder_policy.h): the configuration carries the
+     * stream id and the surface count, and VideoStreamCreate follows. A process that dies inside them may have left a
+     * stream in the window server, and native_service must not start another nbt_decoder then. Without the marker the
+     * calls are not made. VideoOpen above is assumed not to create the stream (not verified in the library: open risk).
+     * The marker is removed only if VideoConfigure itself fails; after it succeeded the stream id has been taken and a
+     * later error (buffers, VideoStreamCreate) leaves it in place. A retry in this process (direct -> whole buffers,
+     * CPU path) writes it again, which is harmless. */
+    if (dec_mark_before_create() != 0) {
+        say("video: %s cannot be written, no stream is created without it", DEC_MARK_CREATING);
+        car_release(0);
+        return -1;
+    }
     const struct conf_video conf = {(uint32_t)w, (uint32_t)h, 1.0f, (float)g_opt.fps, 0, decoder, 0, 0, 0, 50000000u, 0,
                                     surfaces, STREAM_ID};
     r = ((nv_configure_fn)nv_method(nv, NV_CONFIGURE))(nv, g_car.stream, &conf);
     if (r < 0) {
         say("video: VideoConfigure failed 0x%08x", r);
         car_release(0);
+        dec_mark_create_failed();
         return -1;
     }
     sub_mixer(w, h, out_h);
@@ -317,16 +331,20 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
         r = ((nv_buffer_fn)nv_method(nv, NV_BUFFER))(nv, &g_car.buffers[i], (uint32_t)w, (uint32_t)out_h, 0.0f, 0);
         if (r < 0) {
             say("video: VideoBufferCreate failed 0x%08x", r);
-            car_release(0);
+            car_release(0);   /* VideoConfigure succeeded: decoder.creating stays (the stream id was taken there) */
             return -1;
         }
     }
     r = ((nv_stream_fn)nv_method(nv, NV_STREAM))(nv, g_car.stream, g_car.buffers, BUFFERS);
     if (r < 0) {
         say("video: VideoStreamCreate failed 0x%08x", r);
-        car_release(0);
+        car_release(0);   /* decoder.creating stays, see above */
         return -1;
     }
+    /* for native_service: a car stream exists in this boot (another nbt_decoder would need a reboot). Written at once,
+     * before anything else is done with the stream; if it cannot be written the creating marker still blocks. */
+    if (dec_mark_after_create() != 0)
+        say("video: %s cannot be written (%s blocks as well)", DEC_MARK_STREAMED, DEC_MARK_CREATING);
     const struct rect all = {0, 0, (uint32_t)w, (uint32_t)h};
     ((nv_rect_fn)nv_method(nv, NV_SOURCE))(nv, g_car.stream, source ? source : &all);
     ((nv_rect_fn)nv_method(nv, NV_DEST))(nv, g_car.stream, destination ? destination : &all);
@@ -334,11 +352,6 @@ static int car_stream_with(int w, int h, uint32_t decoder, uint32_t surfaces, co
     g_car.h = h;
     g_car.out_h = out_h;
     g_car.ready = 1;
-    {   /* for native_service: a car stream was set up in this boot (another nbt_decoder would need a reboot) */
-        const int fd = open("decoder.streamed", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd >= 0)
-            close(fd);
-    }
     say("video: stream %dx%d (buffers %dx%d) at %d fps, id %d, %s (window %lu, %dx%d on the display)", w, h, w, out_h,
         g_opt.fps, STREAM_ID, decoder ? "decoded by the car" : "pictures from the CPU", g_car.window, g_opt.width,
         g_opt.height);

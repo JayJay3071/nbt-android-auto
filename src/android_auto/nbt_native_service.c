@@ -41,6 +41,8 @@
 #include <string.h>
 #include <time.h>
 
+#include "decoder/nbt_decoder_policy.h"
+
 #define RUNTIME_DIR "/fs/ram3/nbt-aa-native"
 #define HMI_STATE_FILE "/fs/ram3/nbt-aa-state"
 #define HMI_REQUEST_FILE "/fs/ram3/nbt-aa-request"
@@ -420,7 +422,10 @@ static void hmi_visible(void)
  * "window 1024 ... already allocated", "buffer increment mismatch"), the car's decoder ran out of surfaces after 41
  * pictures (VideoDecode 0x80110053); without closing the stream first the head unit went down (car, unplug iPhone,
  * restart service, plug in). So the service leaves it running when it stops and the next one takes it over when its
- * arguments are the same: decoder.pid and decoder.argv in the runtime directory. */
+ * arguments are the same: decoder.pid and decoder.argv in the runtime directory. Whether another one may be started
+ * at all is decided from the stream markers in the runtime directory (decoder/nbt_decoder_policy.h): once a car
+ * stream may exist in this boot none is, and a healthy one is not ended for other arguments either. */
+/* BEGIN decoder-spawn (host test: src/android_auto/test_decoder_spawn.c takes this block as it is) */
 static void argv_text(char* const* argv, const char* skip, char* out, size_t size)
 {
     size_t n = 0;
@@ -455,7 +460,19 @@ static int is_decoder(pid_t pid)
     return found;
 }
 
-/* at the start: the previous run's nbt_decoder taken over (same arguments) or ended (other arguments, no decoder mode) */
+/* reboot.required (RAM, until the next boot) and reboot=1 in the state file: iDrive's page asks for a restart */
+static void mark_reboot_required(void)
+{
+    if (!g_reboot) {
+        int fd = open("reboot.required", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0)
+            close(fd);
+        g_reboot = 1;
+    }
+}
+
+/* at the start: the previous run's nbt_decoder taken over (same arguments), kept with other arguments while a car
+ * stream may exist, or ended (other arguments without a stream, no decoder mode) */
 static void keep_decoder(Child* ndec, char** ndargv, int dmode)
 {
     char want[400], want_cpu[400], had[400];
@@ -485,8 +502,14 @@ static void keep_decoder(Child* ndec, char** ndargv, int dmode)
                 return;
             }
         }
-        printf("[native] nbt_decoder %d ended (%s): the picture may need a reboot\n", pid,
-               dmode ? "other arguments" : "no decoder mode");
+        if (dec_adopt_mismatched(dmode, dec_stream_may_exist()) == DEC_ADOPT) {
+            /* a car stream may exist: no other decoder can replace it in this boot, so this one is not ended; the new
+             * arguments apply after the next start of the head unit (the page asks for it) */
+            printf("[native] nbt_decoder %d kept: other arguments, they apply after the next restart\n", pid);
+            mark_reboot_required();
+            return;
+        }
+        printf("[native] nbt_decoder %d ended (%s)\n", pid, dmode ? "other arguments" : "no decoder mode");
         end(ndec);
     }
     unlink("decoder.pid");
@@ -497,10 +520,24 @@ static void keep_decoder(Child* ndec, char** ndargv, int dmode)
  * waits for a writer (http.ready). 1 = ready. */
 static int decoder_ready(Child* ndec, char** ndargv, unsigned session)
 {
-    if (!alive(ndec)) {
+    const int decision = dec_decide_from_files(alive(ndec));
+    if (decision == DEC_BLOCKED) {
+        /* no nbt_decoder runs and a car stream may exist in this boot (decoder.streamed, or decoder.creating: one ended
+         * inside the calls that make the stream): another one would get no picture and may take the head unit down.
+         * None is started; iDrive's page asks for a restart (reboot=1 in the state file). */
+        static int noted;
+        if (!noted) {
+            noted = 1;
+            printf("[native] no nbt_decoder runs and a car stream may exist (decoder.streamed / decoder.creating): "
+                   "none is started, the head unit has to restart\n");
+        }
+        mark_reboot_required();
+        return 0;
+    }
+    if (decision != DEC_RUNNING) {
         char ndecname[40];
         unlink("http.ready");
-        if (access("decoder.hwfail", F_OK) == 0) {   /* nbt_decoder gave up on the hardware decoder */
+        if (decision == DEC_SPAWN_CPU) {   /* nbt_decoder gave up on the hardware decoder (before any stream) */
             int k = 0, j = 0;
             for (; ndargv[k]; ++k)
                 if (strcmp(ndargv[k], "--hw") != 0)
@@ -508,15 +545,6 @@ static int decoder_ready(Child* ndec, char** ndargv, unsigned session)
             if (j != k)
                 printf("[native] decoder.hwfail: nbt_decoder again without --hw\n");
             ndargv[j] = 0;
-        }
-        /* decoder.streamed (written by nbt_decoder with its car stream): one already had the stream in this boot, so
-         * this one gets no picture until a reboot (iDrive's page asks for it: reboot=1 in the state file) */
-        if (access("decoder.streamed", F_OK) == 0 && !g_reboot) {
-            int fd = open("reboot.required", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-            if (fd >= 0)
-                close(fd);
-            g_reboot = 1;
-            printf("[native] nbt_decoder started again: the picture needs a reboot\n");
         }
         snprintf(ndecname, sizeof(ndecname), "nbt_decoder-%u.log", session);
         setenv("LD_LIBRARY_PATH", DECODER_LIBRARY_PATH, 1);
@@ -544,6 +572,7 @@ static int decoder_ready(Child* ndec, char** ndargv, unsigned session)
     }
     return !access("http.ready", F_OK) && alive(ndec);
 }
+/* END decoder-spawn */
 
 /* ---- the car's driving side (2026-12-03, not car-tested) --------------------------------------------------------- */
 
@@ -882,8 +911,8 @@ int main(int argc, char** argv)
         }
     }
 
-    keep_decoder(&ndec, ndargv, dmode);
     g_reboot = access("reboot.required", F_OK) == 0;   /* RAM: until the next boot */
+    keep_decoder(&ndec, ndargv, dmode);
 
     g_carplay = dmode && access("nbt_carplay", X_OK) == 0 && access("carplay.off", F_OK) != 0;
     if (g_carplay)
@@ -1045,6 +1074,17 @@ int main(int argc, char** argv)
             reset_phone(bus, device, type, resets);
             attempts = 0;
             sleep(3);
+            continue;
+        }
+
+        /* no nbt_decoder runs and a car stream may exist: none is started, so there would be no picture. The phone is not
+         * switched into accessory mode and no session is started for it; decoder_ready() says why. The state stays
+         * "connecting" (the plugin knows no restart state); reboot=1 in the state file is what makes iDrive's page
+         * say "restart" whatever the state is (aa_entry_plugin.cpp readStatus). */
+        if (dmode && dec_decide_from_files(alive(&ndec)) == DEC_BLOCKED) {
+            decoder_ready(&ndec, ndargv, session);
+            report("connecting", session);
+            sleep(2);
             continue;
         }
 
@@ -1227,7 +1267,7 @@ int main(int argc, char** argv)
 done:
     end(&carplay);
     /* nbt_decoder stays for the next service run (keep_decoder) */
-    if (dmode && alive(&ndec))
+    if ((dmode || ndec.adopted) && alive(&ndec))   /* an adopted decoder may hold a car stream: never ended here */
         kept = 1;
     else
         end(&ndec);
