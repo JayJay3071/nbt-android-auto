@@ -18,7 +18,7 @@
 // The iDrive navigation has priority: a HUDTerminal result that matches none of our own recent commands means the NBT
 // draws a route itself; then nothing is sent until 20 s after its last activity.
 // Reads /fs/ram3/nbt-aa-native/nav.state (written by the AA session from the phone's navigation status).
-// usage: nbt_cluster [--seconds N] | --texttest [S]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
+// usage: nbt_cluster [--seconds N] [--demo] [--fbinst LIST] | --texttest [S] | --sizes      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
 #include <ctype.h>
 #include <math.h>
@@ -63,28 +63,140 @@ volatile unsigned g_bmwResults = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
+// Targets: the HUDTerminal FBlock instances to draw into. 00 = the 6WB cluster; 02 = the windscreen head-up display
+// (car, BMW F10 with 6WB and HUD, 2026-11-15: the guidance drawn on 82/02 shows in the HUD). NBT_CLUSTER_FBINST (flag file hud.fbinst): "0" (default), "0,2" = cluster + HUD, "2" = HUD only
+// (tests). The graphics instance ids in the payload (0x17 area, 0x1A street, ...) were learnt on 82/00; for the other
+// FBlock instances NBT_CLUSTER_HUDMAP (flag file hud.map) "1a=40,1f=41" (hex) remaps them once a trace of the iDrive
+// navigation shows the HUD's own ids. Each copy is registered as our own command, so its result is not taken for the
+// iDrive navigation.
+struct Target { uint8_t fbInst; unsigned map[256]; };
+bool g_hudBmp = true;                                // NBT_CLUSTER_HUDBMP=0 (flag file hud.nobmp): no bitmaps to the HUD
+int g_onlyTarget = -1;                               // >= 0: send() serves only this target (per-target pictures)
+// Area sizes read with --sizes on the car 2026-11-15 (ImageGetSize, answer [inst u16][w u16][h u16]):
+//   area                 82/00 cluster   82/02 HUD
+//   17 container           309 x 330     292 x 185
+//   18/19 RoadIcon         305 x 44      286 x 42
+//   1D                     145 x 44      176 x 36
+//   1F/20/21/25 plane      221 x 158     176 x 116
+//   23/24 lane row         283 x 40      208 x 32
+//   35 bar                  28 x 113      27 x 84
+// The geometry below is laid out for the cluster; for the other FBlock instances polygon points are scaled by the size
+// ratio of their area (before hud.xform), and the top-line picture is resampled to the HUD's RoadIcon size.
+const int kHudIconW = 286, kHudIconH = 42;
+// Plane (big arrow), changed 2026-11-15 evening (user: in the HUD the arrow became small and squashed after the first
+// fix, which scaled x by 176/221 and y by 116/158): the arrows only use the box x 42..190, y 18..140 of the cluster plane
+// (centre 116,79). That box is now fitted into the HUD plane with ONE factor (0.885: 122 rows into 108) and centred
+// (88,58), so the arrow keeps its shape and is 11 % wider / 21 % taller than with the size ratios.
+void hudScale(unsigned id, double& sx, double& sy, double& ox, double& oy) {
+    sx = sy = 1; ox = oy = 0;
+    if (id == 0x1F || id == 0x20 || id == 0x21 || id == 0x25) { sx = sy = 0.885; ox = 88 - 116 * sx; oy = 58 - 79 * sy; }
+    else if (id == 0x23 || id == 0x24) { sx = 208.0 / 283; sy = 32.0 / 40; }
+    else if (id == 0x1D) { sx = 176.0 / 145; sy = 36.0 / 44; }
+}
+// HUD geometry (car 2026-11-15: arrows drawn with the cluster's plane coordinates are cut off at the bottom right in the
+// HUD): NBT_CLUSTER_HUDXFORM (flag file hud.xform) "sx,sy,dx,dy" maps every polygon point of the other FBlock instances
+// to x*sx+dx, y*sy+dy. Default: unchanged. nbt_cluster --sizes prints the real area sizes of each instance.
+double g_hx[4] = { 1, 1, 0, 0 };
+bool g_hudXform = false;
+void parseXform(const char* v) {
+    if (!v || !*v) return;
+    double a[4] = { 1, 1, 0, 0 };
+    if (sscanf(v, "%lf,%lf,%lf,%lf", &a[0], &a[1], &a[2], &a[3]) < 2 || a[0] <= 0 || a[0] > 4 || a[1] <= 0 || a[1] > 4) {
+        printf("[cluster] hud.xform ignored: %s\n", v); return;
+    }
+    for (int i = 0; i < 4; ++i) g_hx[i] = a[i];
+    g_hudXform = true;
+    printf("[cluster] HUD polygons: x*%.3f%+.0f, y*%.3f%+.0f\n", a[0], a[2], a[1], a[3]);
+}
+std::vector<Target> g_targets;
+void parseTargets(const char* list, const char* map) {
+    g_targets.clear();
+    const char* p = list && *list ? list : "0";
+    while (*p) {
+        char* end;
+        const unsigned v = (unsigned)strtoul(p, &end, 16);
+        if (end == p) { ++p; continue; }
+        Target t; t.fbInst = (uint8_t)v;
+        for (unsigned i = 0; i < 256; ++i) t.map[i] = i;
+        for (const char* q = (v != 0 && map) ? map : ""; *q;) {
+            char* e1; const unsigned from = (unsigned)strtoul(q, &e1, 16);
+            if (e1 != q && *e1 == '=') {
+                char* e2; const unsigned to = (unsigned)strtoul(e1 + 1, &e2, 16);
+                if (e2 != e1 + 1 && from < 256) t.map[from] = to & 0xffff;
+                q = e2;
+            } else q = e1 != q ? e1 : q + 1;
+            while (*q == ',' || *q == ' ') ++q;
+        }
+        g_targets.push_back(t);
+        p = end;
+        while (*p == ',' || *p == ' ') ++p;
+    }
+    if (g_targets.empty()) { Target t; t.fbInst = 0; for (unsigned i = 0; i < 256; ++i) t.map[i] = i; g_targets.push_back(t); }
+    printf("[cluster] HUDTerminal FBlock instances:");
+    for (size_t k = 0; k < g_targets.size(); ++k) printf(" 82/%02X", g_targets[k].fbInst);
+    printf("%s\n", map && *map ? " (remapped ids for the others)" : "");
+}
 void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
-    nbt::most::Msg m;
-    m.txType = tx; m.varTag = 1; m.varVal = 0;      // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
-    m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
-    m.data = data;
-    pthread_mutex_lock(&g_mx);
-    Pending& p = g_pend[g_pendNext++ % 128];
-    p.fkt = fkt; p.inst0 = data.size() > 0 ? data[0] : 0; p.inst1 = data.size() > 1 ? data[1] : 0; p.t = nowMs(); p.used = false;
-    pthread_mutex_unlock(&g_mx);
-    g_most.send(m);
-    usleep(15000);                                   // a few ms between commands, like the NBT's own bursts
+    if (g_targets.empty()) parseTargets(0, 0);
+    for (size_t k = 0; k < g_targets.size(); ++k) {
+        if (g_onlyTarget >= 0 && (int)k != g_onlyTarget) continue;
+        const Target& tg = g_targets[k];
+        nbt::most::Msg m;
+        m.txType = tx; m.varTag = 1; m.varVal = 0;  // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
+        m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = tg.fbInst; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
+        m.data = data;
+        // HUD (car test 2026-11-15): the cluster-sized top-line picture (305 x 44) came out as three lines of noise in the
+        // windshield HUD, whose RoadIcon area is 286 x 42 (a picture must have exactly the size of its area). addPicture
+        // resamples it per target; NBT_CLUSTER_HUDBMP=0 (flag file hud.nobmp) sends no bitmaps to the HUD at all and
+        // keeps its RoadIcon areas hidden.
+        if (tg.fbInst != 0 && !g_hudBmp && m.data.size() >= 2) {
+            const unsigned id0 = ((unsigned)m.data[0] << 8) | m.data[1];
+            if (fkt == 0xC05 || fkt == 0xC04) continue;
+            if (fkt == 0x204 && m.data.size() >= 3 && (id0 == kIconA || id0 == kIconB)) m.data[2] = 0;
+        }
+        if (tg.fbInst != 0 && fkt == 0x21D && m.data.size() >= 6) {   // [inst][item][type][n][n x (x,y)]
+            double sx, sy, ox, oy; hudScale(((unsigned)m.data[0] << 8) | m.data[1], sx, sy, ox, oy);
+            sx *= g_hx[0]; sy *= g_hx[1]; ox = ox * g_hx[0] + g_hx[2]; oy = oy * g_hx[1] + g_hx[3];
+            const size_t n = m.data[5];
+            for (size_t i = 0; i < n && 6 + i * 4 + 3 < m.data.size(); ++i) {
+                uint8_t* q = &m.data[6 + i * 4];
+                const int x = (int16_t)((q[0] << 8) | q[1]), y = (int16_t)((q[2] << 8) | q[3]);
+                const int nx = (int)floor(x * sx + ox + 0.5), ny = (int)floor(y * sy + oy + 0.5);
+                q[0] = (uint8_t)((nx >> 8) & 0xff); q[1] = (uint8_t)nx; q[2] = (uint8_t)((ny >> 8) & 0xff); q[3] = (uint8_t)ny;
+            }
+        }
+        if (m.data.size() >= 2) {                    // every payload starts with the graphics instance (u16)
+            const unsigned id = ((unsigned)m.data[0] << 8) | m.data[1];
+            const unsigned to = id < 256 ? tg.map[id] : id;
+            m.data[0] = (uint8_t)(to >> 8); m.data[1] = (uint8_t)to;
+        }
+        pthread_mutex_lock(&g_mx);
+        Pending& p = g_pend[g_pendNext++ % 128];
+        p.fkt = fkt; p.inst0 = m.data.size() > 0 ? m.data[0] : 0; p.inst1 = m.data.size() > 1 ? m.data[1] : 0; p.t = nowMs(); p.used = false;
+        pthread_mutex_unlock(&g_mx);
+        g_most.send(m);
+        usleep(15000);                               // a few ms between commands, like the NBT's own bursts
+    }
 }
 // results of the cluster go to the NBT's own client; we see them on the tap. One that matches none of our commands of
 // the last 8 s = the iDrive navigation draws.
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
+bool g_sizes = false;                                // --sizes: print ImageGetSize answers
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (g_benchInst && m.fblock == kFb && m.fkt == 0xC05) {
         if (cls == nbt::most::kTxStatus) printf("[bench] transmit status %u\n", (unsigned)m.varVal);
         else if (m.src == kKombi && m.len >= 2 && (unsigned)((m.data[0] << 8) | m.data[1]) == g_benchInst && g_benchOp < 0) {
             g_benchT = nowMs(); g_benchOp = m.op;
         }
+    }
+    if (g_sizes && m.fblock == kFb && m.fkt == 0xC04 && m.len == 6 && m.op == 0xD) {
+        printf("[sizes] 82/%02X area %02X: %u x %u\n", m.inst, m.data[1], (m.data[2] << 8) | m.data[3],
+               (m.data[4] << 8) | m.data[5]);
+    } else if (g_sizes && m.fblock == kFb && m.fkt == 0xC04) {
+        char hex[60] = ""; size_t o = 0;
+        for (size_t i = 0; i < m.len && i < 12; ++i) o += snprintf(hex + o, sizeof(hex) - o, "%02X ", m.data[i]);
+        printf("[sizes] 82/%02X answer op %X: %s\n", m.inst, m.op, hex);
     }
     if (g_probe && m.fblock == kFb && m.src == kKombi && (m.fkt >= 0xC00 || m.fkt == 0x300 || m.op != 0xD)) {
         char hex[100] = ""; size_t o = 0;
@@ -301,7 +413,9 @@ V atS(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o
 void turnArrow(double angDeg) {
     std::vector<V> p; p.push_back(V{116, Y(172)});
     if (angDeg == 0) { p.push_back(V{116, Y(78)}); arrowOutline(p); return; }
-    V knee = { 116, Y(128) };
+    // sharp turns point back down: their knee sits higher so the head stays above the arrow's foot (y <= 140); the HUD
+    // plane is only 116 rows high and cut the head off (2026-11-15)
+    V knee = { 116, Y(fabs(angDeg) > 100 ? 100 : 128) };
     p.push_back(knee);
     p.push_back(atS(knee, angDeg, 46));
     arrowOutline(p);
@@ -649,6 +763,23 @@ std::string withoutShield(const std::string& road, const std::string& sh) {
     return r;
 }
 // probe variants for the C05 parameter layout (the controller's records: u16 u16 u16 u8 u8 u8 u8 Stream)
+// the top-line picture (kIconW x kIconH pixels) to every target, resampled to the HUD's RoadIcon size for the others
+void addPicture(unsigned inst, const std::vector<uint32_t>& px) {
+    std::vector<uint32_t> hud;
+    for (size_t k = 0; k < g_targets.size(); ++k) {
+        g_onlyTarget = (int)k;
+        if (g_targets[k].fbInst == 0) { addBitmap(inst, rle32(px)); continue; }
+        if (!g_hudBmp) continue;
+        if (hud.empty()) {
+            hud.resize(kHudIconW * kHudIconH);
+            for (int y = 0; y < kHudIconH; ++y)
+                for (int x = 0; x < kHudIconW; ++x)
+                    hud[y * kHudIconW + x] = px[(y * kIconH / kHudIconH) * kIconW + (x * kIconW / kHudIconW)];
+        }
+        addBitmap(inst, rle32(hud));
+    }
+    g_onlyTarget = -1;
+}
 void bmpProbe(int variant, unsigned inst, bool autobahn, const std::string& number, uint8_t id) {
     std::vector<uint8_t> rle = rle32(shield(autobahn, number));
     printf("[bmp] variant %d inst %02X %s %s: %u bytes RLE\n", variant, inst, autobahn ? "A" : "B", number.c_str(), (unsigned)rle.size());
@@ -808,7 +939,7 @@ int main(int argc, char** argv) {
     long seconds = 0;
     bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
-    long textTest = 0;
+    long textTest = 0; const char* cliFbinst = 0; bool doSizes = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
@@ -817,19 +948,40 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--mapdemo")) doMapDemo = true;   // with --seconds
         else if (!strcmp(argv[i], "--mapinst") && i + 1 < argc) mapInst = (unsigned)strtoul(argv[++i], 0, 16);   // bitmap throughput test (car parked, no route)
         else if (!strcmp(argv[i], "--texttest")) textTest = (i + 1 < argc && isdigit((unsigned char)argv[i + 1][0])) ? atol(argv[++i]) : 8;
+        else if (!strcmp(argv[i], "--fbinst") && i + 1 < argc) cliFbinst = argv[++i];   // e.g. "2" or "0,2" (overrides NBT_CLUSTER_FBINST)
+        else if (!strcmp(argv[i], "--sizes")) doSizes = true;   // area sizes per FBlock instance (read only, with --fbinst)
         else if (!strcmp(argv[i], "--demo")) demo = true;   // fixed test data instead of the phone (with --seconds)
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--seconds N] | --texttest [S] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--seconds N] [--demo] [--fbinst LIST] | --texttest [S] | --sizes | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
+    parseTargets(cliFbinst ? cliFbinst : getenv("NBT_CLUSTER_FBINST"), getenv("NBT_CLUSTER_HUDMAP"));
     setTextEnc(getenv("NBT_CLUSTER_TEXTENC"));
+    { const char* hb = getenv("NBT_CLUSTER_HUDBMP"); g_hudBmp = !(hb && *hb == '0'); }
+    parseXform(getenv("NBT_CLUSTER_HUDXFORM"));
     if (!g_most.setTap(&onMsg, NULL) || !g_most.start("NBTPROJ_CLUSTER")) return 3;
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
+    if (doSizes) {
+        // ImageGetSize ([inst][01], tx 4) for every known area on every target instance; draws nothing
+        g_sizes = true;
+        static const unsigned ids[] = { 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1F, 0x20, 0x21, 0x23, 0x24, 0x25, 0x35 };
+        for (size_t k = 0; k < g_targets.size(); ++k)
+            for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+                nbt::most::Msg m;
+                m.txType = 4; m.varTag = 1; m.varVal = 0; m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = g_targets[k].fbInst;
+                m.fkt = 0xC04; m.opType = 6; m.hdrTag = 0xFFFFu;
+                put16(m.data, ids[i]); m.data.push_back(1);
+                g_most.send(m);
+                usleep(60000);
+            }
+        for (int i = 0; i < 30 && !g_stop; ++i) usleep(100000);
+        printf("[sizes] done\n"); fflush(stdout); _exit(0);
+    }
     if (doBench) { bench(); fflush(stdout); _exit(0); }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
     if (doMapDemo) { mapDemo(seconds ? seconds : 40, mapInst); fflush(stdout); _exit(0); }
@@ -957,9 +1109,9 @@ int main(int argc, char** argv) {
             char key[32]; snprintf(key, sizeof(key), "%s|%d", sh.c_str(), n.speedLimit);
             if (key != shownShield) {
                 if (!sh.empty() || n.speedLimit > 0) {
-                    std::vector<uint8_t> rle = rle32(topLine(sh, n.speedLimit));
-                    printf("[cluster] top-line picture %s (%u bytes)\n", key, (unsigned)rle.size());
-                    addBitmap(kIconA, rle); addBitmap(kIconB, rle);
+                    const std::vector<uint32_t> px = topLine(sh, n.speedLimit);
+                    printf("[cluster] top-line picture %s\n", key);
+                    addPicture(kIconA, px); addPicture(kIconB, px);
                     visible(kIconA, true); visible(kIconB, true);
                 } else { visible(kIconA, false); visible(kIconB, false); }
                 shownShield = key;
