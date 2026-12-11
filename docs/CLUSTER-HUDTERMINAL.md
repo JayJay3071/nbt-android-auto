@@ -139,8 +139,11 @@ C00 u8,u8,String(18)x3                 TerminalInterface (Versionen)
 ```
 Instanzen: 0x1A–0x1C Textfelder, 0x18/0x19 Bildflächen (Schild/Symbol), 0x1D–0x24 Zeichenflächen
 (0x1F/0x20 perspektivisch), 0x25 Carsor, 0x35 Balken, 0x17 Container.
-MOST-String: erstes Byte Kodierung (00 UTF-16, 01 ISO-8859-15, 02 UTF-8 laut MOST-Spezifikation, am Auto noch zu
-prüfen), dann Text, Null-Ende.
+MOST-String: erstes Byte Kodierung (00 UTF-16 BE, 01 ISO-8859-15, 02 UTF-8 laut MOST-Spezifikation), dann Text,
+Null-Ende (bei UTF-16 zwei Nullbytes). Am Auto geprüft (BMW F10, 6WB, 2026-11-15 mit `nbt_cluster --texttest`, danach
+bis 2026-11-18 mit koreanischen Navi-Apps gefahren): 00 UTF-16 BE zeigt koreanische Straßennamen in der Straßenzeile.
+`nbt_cluster` sendet deshalb lateinische Texte weiter als 01 und alle anderen als 00 (Datei `text.enc` mit `iso` =
+altes Verhalten, andere Zeichen werden `?`). Breite Zeichen (Hangul, CJK) zählen in der Straßenzeile als zwei Spalten.
 
 ## Nächste Schritte
 1. Die Anfrage-Form klären. Vermutlich gleiche Parameter wie in der Quittung, aber welcher OpType (Start oder StartResultAck),
@@ -222,3 +225,36 @@ tx 1. Der Entfernungsbalken erscheint erst unter 1 km.
   - `--demo` zeigt feste Testdaten.
   - `--frames` zeichnet Testrahmen in 0x21, 0x23 und 0x1D.
   - `--bmp VARIANTE INST STRASSE` dient zum Testen der C04/C05-Varianten.
+
+## Head-up-Display: HUDTerminal 82/02 (BMW F10, 6WB + HUD, 2026-11-15 bis 2026-11-18)
+
+Am F10 mit 6WB-Kombi und Head-up-Display gibt es den FBlock 0x82 zweimal am Gerät 0x0101: Instanz 00 ist das Kombi,
+**Instanz 02 das Head-up-Display**. Dieselben Befehle mit denselben Grafik-Instanzen (0x17, 0x1A–0x1C, 0x1F, 0x23, 0x35),
+an 82/02 geschickt, erscheinen im HUD (Pfeil, Entfernung, Straße; mit UTF-16 auch koreanische Namen).
+
+`nbt_cluster` zeichnet auf die Instanzen aus `hud.fbinst` (Datei im Paketordner, eine Zeile): `0` = nur Kombi
+(Standard, wie bisher), `0,2` = Kombi und HUD. Test ohne Telefon: `nbt_cluster --demo --seconds 20 --fbinst 0,2`.
+
+Die Flächen des HUD sind kleiner. `nbt_cluster --sizes --fbinst 0,2` fragt sie ab (ImageGetSize, nur lesend):
+
+| Fläche | 82/00 Kombi | 82/02 HUD |
+|---|---|---|
+| 0x17 Bereich | 309 x 330 | 292 x 185 |
+| 0x18 / 0x19 RoadIcon | 305 x 44 | 286 x 42 |
+| 0x1D | 145 x 44 | 176 x 36 |
+| 0x1F / 0x20 / 0x21 / 0x25 Ebene (Pfeil) | 221 x 158 | 176 x 116 |
+| 0x23 / 0x24 Fahrspuren | 283 x 40 | 208 x 32 |
+| 0x35 Balken | 28 x 113 | 27 x 84 |
+
+Folgen, so umgesetzt:
+
+- **Pfeil:** Mit den Kombi-Koordinaten wird er im HUD unten rechts abgeschnitten. Die Punkte für 82/02 werden deshalb
+  mit einem Faktor (0,885) in die HUD-Ebene eingepasst und zentriert; Fahrspuren und 0x1D im Verhältnis der Flächen.
+  Scharfe Abbiegepfeile (über 100°) haben ihr Knie höher, damit die Spitze in die 116 Zeilen passt.
+- **Bild der oberen Zeile:** Ein Bild muss genau die Größe seiner Fläche haben; das 305 x 44 große Kombi-Bild erschien
+  im HUD als drei Zeilen Rauschen. Für 82/02 wird es auf 286 x 42 umgerechnet (`hud.nobmp`: gar keine Bilder ins HUD).
+- **Feinabstimmung:** `hud.xform` mit `sx,sy,dx,dy` skaliert / verschiebt die HUD-Punkte zusätzlich.
+
+Offen: Der große Pfeil sitzt gelegentlich zu tief und ist unten abgeschnitten, direkt nachdem der Bereich neu
+eingeblendet wurde (Kombi und HUD, Fotos vom 2026-11-15 und 2026-11-18); die Ursache ist nicht gefunden. Im HUD sitzt
+das Bild außerdem zwei bis drei Zeilen zu hoch; `hud.xform` dafür wurde am Auto nicht mehr ausprobiert.
