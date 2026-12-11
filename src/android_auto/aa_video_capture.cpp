@@ -41,6 +41,9 @@ namespace {
 //   0x8006 NavigationState           {1 steps[] {1 maneuver {1 type, 2 exit_number, 3 exit_angle}, 2 road {1 name},
 //                                                3 lanes[] {1 directions[] {1 shape, 2 highlighted}}}}
 //   0x8007 NavigationCurrentPosition {1 step_distance {1 distance {1 meters, 2 display_value, 3 display_units}}}
+// Also read (field numbers from the common protocol descriptions; arrival time and distance were seen from TMAP,
+// KakaoNavi and Naver Map in a car, 2026-11-15 to 2026-11-18): 0x8007 field 2 destination_distances[] {1 distance (as
+// above), 2 estimated_time_at_arrival (text), 3 time_to_arrival_seconds}. Implausible values are dropped.
 // older phones:
 //   0x8004 NextTurnEvent             {1 road, 2 turn_side, 3 event, 6 exit_angle}
 //   0x8005 NextTurnDistanceEvent     {1 distance_m, 3 display_distance_e3, 4 unit}
@@ -63,8 +66,12 @@ struct NavInfo {
     long long exit_angle;
     bool has_angle;
     std::string road, dist_text, road2, lanes; // lanes: "4h,1o,1o" (see nav_status)
+    std::string eta, dest_text;                // arrival time as the phone words it; distance to the destination
+    long long dest_m, eta_s;                   // metres / seconds to the destination (-1 = unknown)
+    int dest_unit;
     unsigned seq;       // incremented on every write
-    NavInfo() : status(0), type(0), unit(0), type2(-1), dist_m(-1), exit_angle(0), has_angle(false), seq(0) {}
+    NavInfo() : status(0), type(0), unit(0), type2(-1), dist_m(-1), exit_angle(0), has_angle(false), dest_m(-1), eta_s(-1),
+                dest_unit(0), seq(0) {}
 };
 NavInfo g_nav;
 
@@ -198,15 +205,16 @@ std::string pb_str(const uint8_t* p, size_t len, unsigned num)
 
 void nav_write()
 {
-    char buf[512];
+    char buf[640];
     ++g_nav.seq;
     int n = snprintf(buf, sizeof(buf),
                      "seq=%u\nstatus=%d\ntype=%d\nangle=%lld\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%d\nroad=%s\n"
-                     "type2=%d\nroad2=%s\nlanes=%s\n",
+                     "type2=%d\nroad2=%s\nlanes=%s\ndest_m=%lld\ndest_text=%s\ndest_unit=%d\neta=%s\neta_s=%lld\n",
                      g_nav.seq, g_nav.status, g_nav.type, g_nav.exit_angle, g_nav.has_angle ? 1 : 0, g_nav.dist_m,
                      g_nav.dist_text.c_str(), g_nav.unit, g_nav.road.substr(0, 120).c_str(), g_nav.type2,
-                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str());
-    if (n <= 0)
+                     g_nav.road2.substr(0, 120).c_str(), g_nav.lanes.c_str(), g_nav.dest_m,
+                     g_nav.dest_text.substr(0, 24).c_str(), g_nav.dest_unit, g_nav.eta.substr(0, 40).c_str(), g_nav.eta_s);
+    if (n <= 0 || n >= (int)sizeof(buf))
         return;
     int fd = open("/fs/ram3/nbt-aa-native/nav.state.tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
@@ -218,6 +226,17 @@ void nav_write()
 }
 
 // AASession navigation callback: one message of the navigation status channel
+// one line of text for nav.state: no control characters, not longer than max bytes ("" otherwise)
+std::string nav_text(const std::string& s, size_t max)
+{
+    if (s.size() > max)
+        return "";
+    for (size_t i = 0; i < s.size(); ++i)
+        if ((unsigned char)s[i] < 0x20 || s[i] == 0x7f)
+            return "";
+    return s;
+}
+
 void nav_status(uint16_t id, const uint8_t* b, size_t len, void*)
 {
     long long x;
@@ -296,6 +315,23 @@ void nav_status(uint16_t id, const uint8_t* b, size_t len, void*)
             g_nav.dist_text = pb_str(d, n, 2);
             if (pb_int(d, n, 3, &x))
                 g_nav.unit = (int)x;
+        }
+        // destination_distances[0]: distance, arrival time text, seconds to arrival
+        g_nav.dest_m = g_nav.eta_s = -1;
+        g_nav.dest_text.clear();
+        g_nav.eta.clear();
+        g_nav.dest_unit = 0;
+        if (pb_sub(b, len, 2, &sd, &sdn)) {
+            if (pb_sub(sd, sdn, 1, &d, &n)) {
+                if (pb_int(d, n, 1, &x) && x >= 0 && x < 20000000)
+                    g_nav.dest_m = x;
+                g_nav.dest_text = nav_text(pb_str(d, n, 2), 12);
+                if (pb_int(d, n, 3, &x) && x >= 0 && x <= 7)
+                    g_nav.dest_unit = (int)x;
+            }
+            g_nav.eta = nav_text(pb_str(sd, sdn, 2), 40);
+            if (pb_int(sd, sdn, 3, &x) && x >= 0 && x < 7 * 86400)
+                g_nav.eta_s = x;
         }
     } else if (id == kNextTurnEvent) {
         // old event numbers -> maneuver type for a left / right turn: {event, type if left, type if right}

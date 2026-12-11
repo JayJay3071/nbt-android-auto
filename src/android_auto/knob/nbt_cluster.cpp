@@ -4,7 +4,8 @@
 // (device 0x0101, FBlock 0x82 "HUDTerminal", inst 00; see docs/CLUSTER-HUDTERMINAL.md). Car-verified commands
 // (OpType 6 StartResultAck, tx 4, payload = instance u16 + parameters):
 //   204 [inst][0|1]                  visibility (0x17 = whole guidance area)
-//   210 [inst][01 ISO-8859-15 text 00]  text: 0x1A street (top line, right-aligned, ~15 chars), 0x1B distance (big,
+//   210 [inst][enc][text][0]         text (enc 01 = ISO-8859-15, 00 = UTF-16 BE for other scripts, see setTextEnc):
+//                                    0x1A street (top line, right-aligned, ~15 chars), 0x1B distance (big,
 //                                    ~5 chars), 0x1C unit (small, ~3 chars)
 //   21D [inst][item][03 filled | 02 line][n][n x (x i16, y i16)]   polygon / polyline (0x1F: junction-view plane, in
 //                                    perspective, about 233 x 206, visible from y ~70 down)
@@ -17,7 +18,7 @@
 // The iDrive navigation has priority: a HUDTerminal result that matches none of our own recent commands means the NBT
 // draws a route itself; then nothing is sent until 20 s after its last activity.
 // Reads /fs/ram3/nbt-aa-native/nav.state (written by the AA session from the phone's navigation status).
-// usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
+// usage: nbt_cluster [--seconds N] [--demo] [--fbinst LIST] | --texttest [S] | --sizes      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
 #include <ctype.h>
 #include <math.h>
@@ -62,28 +63,140 @@ volatile unsigned g_bmwResults = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
+// Targets: the HUDTerminal FBlock instances to draw into. 00 = the 6WB cluster; 02 = the windscreen head-up display
+// (car, BMW F10 with 6WB and HUD, 2026-11-15: the guidance drawn on 82/02 shows in the HUD). NBT_CLUSTER_FBINST (flag file hud.fbinst): "0" (default), "0,2" = cluster + HUD, "2" = HUD only
+// (tests). The graphics instance ids in the payload (0x17 area, 0x1A street, ...) were learnt on 82/00; for the other
+// FBlock instances NBT_CLUSTER_HUDMAP (flag file hud.map) "1a=40,1f=41" (hex) remaps them once a trace of the iDrive
+// navigation shows the HUD's own ids. Each copy is registered as our own command, so its result is not taken for the
+// iDrive navigation.
+struct Target { uint8_t fbInst; unsigned map[256]; };
+bool g_hudBmp = true;                                // NBT_CLUSTER_HUDBMP=0 (flag file hud.nobmp): no bitmaps to the HUD
+int g_onlyTarget = -1;                               // >= 0: send() serves only this target (per-target pictures)
+// Area sizes read with --sizes on the car 2026-11-15 (ImageGetSize, answer [inst u16][w u16][h u16]):
+//   area                 82/00 cluster   82/02 HUD
+//   17 container           309 x 330     292 x 185
+//   18/19 RoadIcon         305 x 44      286 x 42
+//   1D                     145 x 44      176 x 36
+//   1F/20/21/25 plane      221 x 158     176 x 116
+//   23/24 lane row         283 x 40      208 x 32
+//   35 bar                  28 x 113      27 x 84
+// The geometry below is laid out for the cluster; for the other FBlock instances polygon points are scaled by the size
+// ratio of their area (before hud.xform), and the top-line picture is resampled to the HUD's RoadIcon size.
+const int kHudIconW = 286, kHudIconH = 42;
+// Plane (big arrow), changed 2026-11-15 evening (user: in the HUD the arrow became small and squashed after the first
+// fix, which scaled x by 176/221 and y by 116/158): the arrows only use the box x 42..190, y 18..140 of the cluster plane
+// (centre 116,79). That box is now fitted into the HUD plane with ONE factor (0.885: 122 rows into 108) and centred
+// (88,58), so the arrow keeps its shape and is 11 % wider / 21 % taller than with the size ratios.
+void hudScale(unsigned id, double& sx, double& sy, double& ox, double& oy) {
+    sx = sy = 1; ox = oy = 0;
+    if (id == 0x1F || id == 0x20 || id == 0x21 || id == 0x25) { sx = sy = 0.885; ox = 88 - 116 * sx; oy = 58 - 79 * sy; }
+    else if (id == 0x23 || id == 0x24) { sx = 208.0 / 283; sy = 32.0 / 40; }
+    else if (id == 0x1D) { sx = 176.0 / 145; sy = 36.0 / 44; }
+}
+// HUD geometry (car 2026-11-15: arrows drawn with the cluster's plane coordinates are cut off at the bottom right in the
+// HUD): NBT_CLUSTER_HUDXFORM (flag file hud.xform) "sx,sy,dx,dy" maps every polygon point of the other FBlock instances
+// to x*sx+dx, y*sy+dy. Default: unchanged. nbt_cluster --sizes prints the real area sizes of each instance.
+double g_hx[4] = { 1, 1, 0, 0 };
+bool g_hudXform = false;
+void parseXform(const char* v) {
+    if (!v || !*v) return;
+    double a[4] = { 1, 1, 0, 0 };
+    if (sscanf(v, "%lf,%lf,%lf,%lf", &a[0], &a[1], &a[2], &a[3]) < 2 || a[0] <= 0 || a[0] > 4 || a[1] <= 0 || a[1] > 4) {
+        printf("[cluster] hud.xform ignored: %s\n", v); return;
+    }
+    for (int i = 0; i < 4; ++i) g_hx[i] = a[i];
+    g_hudXform = true;
+    printf("[cluster] HUD polygons: x*%.3f%+.0f, y*%.3f%+.0f\n", a[0], a[2], a[1], a[3]);
+}
+std::vector<Target> g_targets;
+void parseTargets(const char* list, const char* map) {
+    g_targets.clear();
+    const char* p = list && *list ? list : "0";
+    while (*p) {
+        char* end;
+        const unsigned v = (unsigned)strtoul(p, &end, 16);
+        if (end == p) { ++p; continue; }
+        Target t; t.fbInst = (uint8_t)v;
+        for (unsigned i = 0; i < 256; ++i) t.map[i] = i;
+        for (const char* q = (v != 0 && map) ? map : ""; *q;) {
+            char* e1; const unsigned from = (unsigned)strtoul(q, &e1, 16);
+            if (e1 != q && *e1 == '=') {
+                char* e2; const unsigned to = (unsigned)strtoul(e1 + 1, &e2, 16);
+                if (e2 != e1 + 1 && from < 256) t.map[from] = to & 0xffff;
+                q = e2;
+            } else q = e1 != q ? e1 : q + 1;
+            while (*q == ',' || *q == ' ') ++q;
+        }
+        g_targets.push_back(t);
+        p = end;
+        while (*p == ',' || *p == ' ') ++p;
+    }
+    if (g_targets.empty()) { Target t; t.fbInst = 0; for (unsigned i = 0; i < 256; ++i) t.map[i] = i; g_targets.push_back(t); }
+    printf("[cluster] HUDTerminal FBlock instances:");
+    for (size_t k = 0; k < g_targets.size(); ++k) printf(" 82/%02X", g_targets[k].fbInst);
+    printf("%s\n", map && *map ? " (remapped ids for the others)" : "");
+}
 void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
-    nbt::most::Msg m;
-    m.txType = tx; m.varTag = 1; m.varVal = 0;      // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
-    m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
-    m.data = data;
-    pthread_mutex_lock(&g_mx);
-    Pending& p = g_pend[g_pendNext++ % 128];
-    p.fkt = fkt; p.inst0 = data.size() > 0 ? data[0] : 0; p.inst1 = data.size() > 1 ? data[1] : 0; p.t = nowMs(); p.used = false;
-    pthread_mutex_unlock(&g_mx);
-    g_most.send(m);
-    usleep(15000);                                   // a few ms between commands, like the NBT's own bursts
+    if (g_targets.empty()) parseTargets(0, 0);
+    for (size_t k = 0; k < g_targets.size(); ++k) {
+        if (g_onlyTarget >= 0 && (int)k != g_onlyTarget) continue;
+        const Target& tg = g_targets[k];
+        nbt::most::Msg m;
+        m.txType = tx; m.varTag = 1; m.varVal = 0;  // HUDTerminal: transmission type 4, TXControl 0 (as the NBT sets it)
+        m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = tg.fbInst; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
+        m.data = data;
+        // HUD (car test 2026-11-15): the cluster-sized top-line picture (305 x 44) came out as three lines of noise in the
+        // windshield HUD, whose RoadIcon area is 286 x 42 (a picture must have exactly the size of its area). addPicture
+        // resamples it per target; NBT_CLUSTER_HUDBMP=0 (flag file hud.nobmp) sends no bitmaps to the HUD at all and
+        // keeps its RoadIcon areas hidden.
+        if (tg.fbInst != 0 && !g_hudBmp && m.data.size() >= 2) {
+            const unsigned id0 = ((unsigned)m.data[0] << 8) | m.data[1];
+            if (fkt == 0xC05 || fkt == 0xC04) continue;
+            if (fkt == 0x204 && m.data.size() >= 3 && (id0 == kIconA || id0 == kIconB)) m.data[2] = 0;
+        }
+        if (tg.fbInst != 0 && fkt == 0x21D && m.data.size() >= 6) {   // [inst][item][type][n][n x (x,y)]
+            double sx, sy, ox, oy; hudScale(((unsigned)m.data[0] << 8) | m.data[1], sx, sy, ox, oy);
+            sx *= g_hx[0]; sy *= g_hx[1]; ox = ox * g_hx[0] + g_hx[2]; oy = oy * g_hx[1] + g_hx[3];
+            const size_t n = m.data[5];
+            for (size_t i = 0; i < n && 6 + i * 4 + 3 < m.data.size(); ++i) {
+                uint8_t* q = &m.data[6 + i * 4];
+                const int x = (int16_t)((q[0] << 8) | q[1]), y = (int16_t)((q[2] << 8) | q[3]);
+                const int nx = (int)floor(x * sx + ox + 0.5), ny = (int)floor(y * sy + oy + 0.5);
+                q[0] = (uint8_t)((nx >> 8) & 0xff); q[1] = (uint8_t)nx; q[2] = (uint8_t)((ny >> 8) & 0xff); q[3] = (uint8_t)ny;
+            }
+        }
+        if (m.data.size() >= 2) {                    // every payload starts with the graphics instance (u16)
+            const unsigned id = ((unsigned)m.data[0] << 8) | m.data[1];
+            const unsigned to = id < 256 ? tg.map[id] : id;
+            m.data[0] = (uint8_t)(to >> 8); m.data[1] = (uint8_t)to;
+        }
+        pthread_mutex_lock(&g_mx);
+        Pending& p = g_pend[g_pendNext++ % 128];
+        p.fkt = fkt; p.inst0 = m.data.size() > 0 ? m.data[0] : 0; p.inst1 = m.data.size() > 1 ? m.data[1] : 0; p.t = nowMs(); p.used = false;
+        pthread_mutex_unlock(&g_mx);
+        g_most.send(m);
+        usleep(15000);                               // a few ms between commands, like the NBT's own bursts
+    }
 }
 // results of the cluster go to the NBT's own client; we see them on the tap. One that matches none of our commands of
 // the last 8 s = the iDrive navigation draws.
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
+bool g_sizes = false;                                // --sizes: print ImageGetSize answers
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (g_benchInst && m.fblock == kFb && m.fkt == 0xC05) {
         if (cls == nbt::most::kTxStatus) printf("[bench] transmit status %u\n", (unsigned)m.varVal);
         else if (m.src == kKombi && m.len >= 2 && (unsigned)((m.data[0] << 8) | m.data[1]) == g_benchInst && g_benchOp < 0) {
             g_benchT = nowMs(); g_benchOp = m.op;
         }
+    }
+    if (g_sizes && m.fblock == kFb && m.fkt == 0xC04 && m.len == 6 && m.op == 0xD) {
+        printf("[sizes] 82/%02X area %02X: %u x %u\n", m.inst, m.data[1], (m.data[2] << 8) | m.data[3],
+               (m.data[4] << 8) | m.data[5]);
+    } else if (g_sizes && m.fblock == kFb && m.fkt == 0xC04) {
+        char hex[60] = ""; size_t o = 0;
+        for (size_t i = 0; i < m.len && i < 12; ++i) o += snprintf(hex + o, sizeof(hex) - o, "%02X ", m.data[i]);
+        printf("[sizes] 82/%02X answer op %X: %s\n", m.inst, m.op, hex);
     }
     if (g_probe && m.fblock == kFb && m.src == kKombi && (m.fkt >= 0xC00 || m.fkt == 0x300 || m.op != 0xD)) {
         char hex[100] = ""; size_t o = 0;
@@ -143,11 +256,104 @@ std::string toIso(const std::string& s) {
     }
     return o;
 }
-void text(unsigned inst, const std::string& iso) {
-    std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01 = ISO-8859-15 (car-verified, umlauts ok)
-    for (size_t i = 0; i < iso.size(); ++i) b.push_back((uint8_t)iso[i]);
-    b.push_back(0); send(0x210, b);
+// ---- cluster text encoding ---------------------------------------------------------------------------------------------
+// A MOST string is: encoding byte, text, terminator. 01 = ISO-8859-15 (car-verified by the original author, umlauts ok)
+// cannot carry other scripts: Korean street names showed as "????". MOST also defines 00 = UTF-16 (big endian like the
+// rest of MOST) and 02 = UTF-8. Car, BMW F10 with the 6WB cluster, 2026-11-15 (--texttest, then driven until 2026-11-18
+// with Korean navigation apps): 00 UTF-16 BE shows Hangul in the street line, in the cluster and in the head-up display.
+// Whether every 6WB font has the glyphs of other scripts is not known.
+// NBT_CLUSTER_TEXTENC (file text.enc in the package folder):
+//   auto16 (default)   Latin text stays 01 ISO-8859-15 as before, any other text goes as 00 UTF-16 BE
+//   iso                always 01 ISO-8859-15, other characters become '?' (the behaviour before this option)
+//   auto8              as auto16 with 02 UTF-8 for the other texts (not seen working in a car)
+//   utf16 / utf16le / utf8   always that encoding (tests)
+enum TextEnc { kIso, kUtf16, kUtf16le, kUtf8 };
+bool g_encAuto = true;
+TextEnc g_encOther = kUtf16;                           // encoding for non-Latin text (for all text without auto)
+const char* encName(TextEnc e) { return e == kUtf16 ? "utf16" : e == kUtf16le ? "utf16le" : e == kUtf8 ? "utf8" : "iso"; }
+void setTextEnc(const char* s) {
+    const std::string v = s ? s : "";
+    g_encAuto = v.compare(0, 4, "auto") == 0;
+    const std::string e = g_encAuto ? v.substr(4) : v;
+    if (e == "16" || e == "utf16" || (g_encAuto && e.empty())) g_encOther = kUtf16;
+    else if (e == "8" || e == "utf8") g_encOther = kUtf8;
+    else if (e == "16le" || e == "utf16le") g_encOther = kUtf16le;
+    else if (v == "iso") { g_encAuto = false; g_encOther = kIso; }
+    else {
+        if (!v.empty()) printf("[cluster] unknown text encoding '%s', using auto16\n", v.c_str());
+        g_encAuto = true; g_encOther = kUtf16;
+    }
+    printf("[cluster] text encoding: %s%s\n", g_encAuto ? "Latin-1 as iso, other text as " : "", encName(g_encOther));
 }
+// UTF-8 -> code points (invalid sequences are skipped)
+std::vector<unsigned> codePoints(const std::string& s) {
+    std::vector<unsigned> o;
+    for (size_t i = 0; i < s.size();) {
+        const unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) { o.push_back(c); ++i; continue; }
+        unsigned cp = 0; size_t n = 0;
+        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; } else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; } else { ++i; continue; }
+        if (i + n > s.size()) break;
+        bool ok = true;
+        for (size_t k = 1; k < n && ok; ++k) {
+            const unsigned char d = (unsigned char)s[i + k];
+            if ((d & 0xC0) != 0x80) ok = false; else cp = (cp << 6) | (d & 0x3F);
+        }
+        if (!ok) { ++i; continue; }
+        o.push_back(cp); i += n;
+    }
+    return o;
+}
+std::string toUtf8(const std::vector<unsigned>& cps) {
+    std::string o;
+    for (size_t i = 0; i < cps.size(); ++i) {
+        const unsigned c = cps[i];
+        if (c < 0x80) o += (char)c;
+        else if (c < 0x800) { o += (char)(0xC0 | (c >> 6)); o += (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { o += (char)(0xE0 | (c >> 12)); o += (char)(0x80 | ((c >> 6) & 0x3F)); o += (char)(0x80 | (c & 0x3F)); }
+        else { o += (char)(0xF0 | (c >> 18)); o += (char)(0x80 | ((c >> 12) & 0x3F)); o += (char)(0x80 | ((c >> 6) & 0x3F));
+               o += (char)(0x80 | (c & 0x3F)); }
+    }
+    return o;
+}
+bool latinOnly(const std::vector<unsigned>& cps) {
+    for (size_t i = 0; i < cps.size(); ++i) if (cps[i] > 0xFF && cps[i] != 0x20AC) return false;
+    return true;
+}
+// MOST string of a UTF-8 text: encoding byte + text + terminator (one 0 byte, two for UTF-16)
+std::vector<uint8_t> encodeText(const std::string& utf8, TextEnc enc) {
+    std::vector<uint8_t> b;
+    if (enc == kIso) {
+        const std::string iso = toIso(utf8);
+        b.push_back(1); b.insert(b.end(), iso.begin(), iso.end()); b.push_back(0);
+        return b;
+    }
+    if (enc == kUtf8) {
+        b.push_back(2); b.insert(b.end(), utf8.begin(), utf8.end()); b.push_back(0);
+        return b;
+    }
+    b.push_back(0);
+    const std::vector<unsigned> cps = codePoints(utf8);
+    for (size_t i = 0; i < cps.size(); ++i) {
+        unsigned u[2], cp = cps[i]; int n = 1;
+        if (cp >= 0x10000) { cp -= 0x10000; u[0] = 0xD800 | (cp >> 10); u[1] = 0xDC00 | (cp & 0x3FF); n = 2; } else u[0] = cp;
+        for (int k = 0; k < n; ++k) {
+            if (enc == kUtf16) { b.push_back((uint8_t)(u[k] >> 8)); b.push_back((uint8_t)u[k]); }
+            else { b.push_back((uint8_t)u[k]); b.push_back((uint8_t)(u[k] >> 8)); }
+        }
+    }
+    b.push_back(0); b.push_back(0);
+    return b;
+}
+TextEnc encFor(const std::string& utf8) { return !g_encAuto ? g_encOther : latinOnly(codePoints(utf8)) ? kIso : g_encOther; }
+void textAs(unsigned inst, const std::string& utf8, TextEnc enc) {
+    std::vector<uint8_t> b; put16(b, inst);
+    const std::vector<uint8_t> t = encodeText(utf8, enc);
+    b.insert(b.end(), t.begin(), t.end());
+    send(0x210, b);
+}
+void text(unsigned inst, const std::string& utf8) { textAs(inst, utf8, encFor(utf8)); }
 
 // ---- arrow geometry: outline of a thick path with an arrow head (plane 0x1F, y grows downwards) ----------------------
 struct Pt { int x, y; };
@@ -207,7 +413,9 @@ V atS(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o
 void turnArrow(double angDeg) {
     std::vector<V> p; p.push_back(V{116, Y(172)});
     if (angDeg == 0) { p.push_back(V{116, Y(78)}); arrowOutline(p); return; }
-    V knee = { 116, Y(128) };
+    // sharp turns point back down: their knee sits higher so the head stays above the arrow's foot (y <= 140); the HUD
+    // plane is only 116 rows high and cut the head off (2026-11-15)
+    V knee = { 116, Y(fabs(angDeg) > 100 ? 100 : 128) };
     p.push_back(knee);
     p.push_back(atS(knee, angDeg, 46));
     arrowOutline(p);
@@ -303,13 +511,14 @@ void drawManeuver(int type, bool hasAngle, long long angle, const std::string& e
     }
 }
 
-struct Nav { int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
+struct Nav { int status, type, unit, type2, speedLimit, destUnit; long long angle, dist, destM, etaS; bool hasAngle; long mtime;
+             std::string distText, road, road2, lanes, exits, destText, eta; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
-    n = Nav(); n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
+    n = Nav(); n.status = n.type = n.unit = n.speedLimit = n.destUnit = 0; n.type2 = -1; n.angle = 0; n.dist = n.destM = n.etaS = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
@@ -326,6 +535,11 @@ bool readNav(Nav& n) {
         else if (!strncmp(line, "road2=", 6)) n.road2 = line + 6;
         else if (!strncmp(line, "lanes=", 6)) n.lanes = line + 6;
         else if (!strncmp(line, "exits=", 6)) n.exits = line + 6;
+        else if (!strncmp(line, "dest_m=", 7)) n.destM = atoll(line + 7);
+        else if (!strncmp(line, "dest_text=", 10)) n.destText = line + 10;
+        else if (!strncmp(line, "dest_unit=", 10)) n.destUnit = atoi(line + 10);
+        else if (!strncmp(line, "eta=", 4)) n.eta = line + 4;
+        else if (!strncmp(line, "eta_s=", 6)) n.etaS = atoll(line + 6);
     }
     fclose(f);
     return true;
@@ -339,21 +553,72 @@ bool aaRunning() {
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
 }
-std::string fitStreet(const std::string& isoIn) {  // the field shows about 15 characters and cuts on the left
-    std::string iso = isoIn;
-    const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
+// display columns in the street field: East Asian wide characters (Hangul, CJK) take two; the field holds ~15 Latin ones
+int colWidth(unsigned cp) {
+    return (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) || (cp >= 0xAC00 && cp <= 0xD7A3) ||
+           (cp >= 0xF900 && cp <= 0xFAFF) || (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+           (cp >= 0xFFE0 && cp <= 0xFFE6) ? 2 : 1;
+}
+const int kStreetCols = 15;
+int columns(const std::vector<unsigned>& cps) { int c = 0; for (size_t i = 0; i < cps.size(); ++i) c += colWidth(cps[i]); return c; }
+// the field shows about 15 characters and cuts on the left. UTF-8 in and out (2026-11-15): cuts only between whole
+// characters, counted in display columns, so a Korean name never ends in half a character
+std::string fitStreet(const std::string& in) {
+    std::string s = in;
+    const char* longForms[] = { "stra\xC3\x9F" "e", "Stra\xC3\x9F" "e", "strasse", "Strasse" };
     for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
-        size_t p = iso.find(longForms[i]);
-        if (p != std::string::npos) iso.replace(p, strlen(longForms[i]), i % 2 ? "Str." : "str.");
+        size_t p = s.find(longForms[i]);
+        if (p != std::string::npos) s.replace(p, strlen(longForms[i]), i % 2 ? "Str." : "str.");
     }
-    if (iso.size() <= 15) return iso;
-    if (iso.compare(0, 9, "Richtung ") == 0) iso.erase(0, 9);   // "Richtung Rhönstr." -> "Rhönstr."
-    if (iso.size() <= 15) return iso;
-    size_t cut = iso.rfind(' ', 15);                 // whole words only
-    if (cut == std::string::npos || cut < 6) cut = 14;
-    std::string r = iso.substr(0, cut);
-    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.erase(r.size() - 1);
-    return r;
+    std::vector<unsigned> cps = codePoints(s);
+    if (columns(cps) <= kStreetCols) return toUtf8(cps);
+    if (s.compare(0, 9, "Richtung ") == 0) {         // "Richtung Rhönstr." -> "Rhönstr."
+        cps.erase(cps.begin(), cps.begin() + 9);
+        if (columns(cps) <= kStreetCols) return toUtf8(cps);
+    }
+    size_t cut = 0; int c = 0, before = 0;           // whole words only: the last space within the field
+    for (size_t i = 0; i < cps.size(); ++i) {
+        if (cps[i] == ' ' && c <= kStreetCols) { cut = i; before = c; }
+        if (c + colWidth(cps[i]) > kStreetCols) break;
+        c += colWidth(cps[i]);
+    }
+    if (cut == 0 || before < 6) {                    // no usable word end: cut within 14 columns
+        cut = 0; c = 0;
+        while (cut < cps.size() && c + colWidth(cps[cut]) <= kStreetCols - 1) c += colWidth(cps[cut++]);
+    }
+    std::vector<unsigned> r(cps.begin(), cps.begin() + cut);
+    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.pop_back();
+    return toUtf8(r);
+}
+
+// ---- trip line: arrival time and distance to the destination --------------------------------------------------------
+// Shown in the street line for 3 of every 10 seconds while the next maneuver is more than 300 m away (the phone sends
+// no separate field for it and the cluster has no free text line). The first wording that fits the 15 columns:
+// "<arrival> <distance>", "<remaining> <distance>", arrival, remaining, distance. Android Auto only (CarPlay's
+// nav.state has no such fields, then nothing changes). NBT_CLUSTER_INFO=0 (file hud.notrip) turns it off.
+bool g_tripLine = true;
+std::string tripLine(const Nav& n) {
+    std::string dist, left;
+    if (!n.destText.empty()) {
+        dist = n.destText + unitText(n.destUnit);
+        for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
+    } else if (n.destM >= 0) {
+        char t[24];
+        if (n.destM >= 10000) snprintf(t, sizeof(t), "%lldkm", (n.destM + 500) / 1000);
+        else if (n.destM >= 1000) snprintf(t, sizeof(t), "%lld.%lldkm", n.destM / 1000, (n.destM % 1000) / 100);
+        else snprintf(t, sizeof(t), "%lldm", n.destM);
+        dist = t;
+    }
+    if (n.etaS >= 0) {
+        const long long m = (n.etaS + 30) / 60; char t[32];
+        if (m >= 60) snprintf(t, sizeof(t), "%lld:%02lld h", m / 60, m % 60);
+        else snprintf(t, sizeof(t), "%lld min", m < 1 ? 1 : m);
+        left = t;
+    }
+    const std::string c[5] = { n.eta.empty() || dist.empty() ? "" : n.eta + " " + dist, left.empty() || dist.empty() ? "" : left + " " + dist,
+                               n.eta, left, dist };
+    for (int i = 0; i < 5; ++i) if (!c[i].empty() && columns(codePoints(c[i])) <= kStreetCols) return c[i];
+    return "";
 }
 
 // ---- road shields as bitmaps ------------------------------------------------------------------------------------------
@@ -534,6 +799,23 @@ std::string withoutShield(const std::string& road, const std::string& sh) {
     return r;
 }
 // probe variants for the C05 parameter layout (the controller's records: u16 u16 u16 u8 u8 u8 u8 Stream)
+// the top-line picture (kIconW x kIconH pixels) to every target, resampled to the HUD's RoadIcon size for the others
+void addPicture(unsigned inst, const std::vector<uint32_t>& px) {
+    std::vector<uint32_t> hud;
+    for (size_t k = 0; k < g_targets.size(); ++k) {
+        g_onlyTarget = (int)k;
+        if (g_targets[k].fbInst == 0) { addBitmap(inst, rle32(px)); continue; }
+        if (!g_hudBmp) continue;
+        if (hud.empty()) {
+            hud.resize(kHudIconW * kHudIconH);
+            for (int y = 0; y < kHudIconH; ++y)
+                for (int x = 0; x < kHudIconW; ++x)
+                    hud[y * kHudIconW + x] = px[(y * kIconH / kHudIconH) * kIconW + (x * kIconW / kHudIconW)];
+        }
+        addBitmap(inst, rle32(hud));
+    }
+    g_onlyTarget = -1;
+}
 void bmpProbe(int variant, unsigned inst, bool autobahn, const std::string& number, uint8_t id) {
     std::vector<uint8_t> rle = rle32(shield(autobahn, number));
     printf("[bmp] variant %d inst %02X %s %s: %u bytes RLE\n", variant, inst, autobahn ? "A" : "B", number.c_str(), (unsigned)rle.size());
@@ -693,6 +975,7 @@ int main(int argc, char** argv) {
     long seconds = 0;
     bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
+    long textTest = 0; const char* cliFbinst = 0; bool doSizes = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
@@ -700,18 +983,42 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
         else if (!strcmp(argv[i], "--mapdemo")) doMapDemo = true;   // with --seconds
         else if (!strcmp(argv[i], "--mapinst") && i + 1 < argc) mapInst = (unsigned)strtoul(argv[++i], 0, 16);   // bitmap throughput test (car parked, no route)
+        else if (!strcmp(argv[i], "--texttest")) textTest = (i + 1 < argc && isdigit((unsigned char)argv[i + 1][0])) ? atol(argv[++i]) : 8;
+        else if (!strcmp(argv[i], "--fbinst") && i + 1 < argc) cliFbinst = argv[++i];   // e.g. "2" or "0,2" (overrides NBT_CLUSTER_FBINST)
+        else if (!strcmp(argv[i], "--sizes")) doSizes = true;   // area sizes per FBlock instance (read only, with --fbinst)
         else if (!strcmp(argv[i], "--demo")) demo = true;   // fixed test data instead of the phone (with --seconds)
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--seconds N] [--demo] [--fbinst LIST] | --texttest [S] | --sizes | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
+    parseTargets(cliFbinst ? cliFbinst : getenv("NBT_CLUSTER_FBINST"), getenv("NBT_CLUSTER_HUDMAP"));
+    setTextEnc(getenv("NBT_CLUSTER_TEXTENC"));
+    { const char* hb = getenv("NBT_CLUSTER_HUDBMP"); g_hudBmp = !(hb && *hb == '0'); }
+    parseXform(getenv("NBT_CLUSTER_HUDXFORM"));
+    { const char* ti = getenv("NBT_CLUSTER_INFO"); g_tripLine = !(ti && *ti == '0'); }
     if (!g_most.setTap(&onMsg, NULL) || !g_most.start("NBTPROJ_CLUSTER")) return 3;
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
     printf("[cluster] v2 up, own device 0x%04X\n", g_most.deviceId());
+    if (doSizes) {
+        // ImageGetSize ([inst][01], tx 4) for every known area on every target instance; draws nothing
+        g_sizes = true;
+        static const unsigned ids[] = { 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1F, 0x20, 0x21, 0x23, 0x24, 0x25, 0x35 };
+        for (size_t k = 0; k < g_targets.size(); ++k)
+            for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+                nbt::most::Msg m;
+                m.txType = 4; m.varTag = 1; m.varVal = 0; m.dst = kKombi; m.src = 0; m.fblock = kFb; m.inst = g_targets[k].fbInst;
+                m.fkt = 0xC04; m.opType = 6; m.hdrTag = 0xFFFFu;
+                put16(m.data, ids[i]); m.data.push_back(1);
+                g_most.send(m);
+                usleep(60000);
+            }
+        for (int i = 0; i < 30 && !g_stop; ++i) usleep(100000);
+        printf("[sizes] done\n"); fflush(stdout); _exit(0);
+    }
     if (doBench) { bench(); fflush(stdout); _exit(0); }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
     if (doMapDemo) { mapDemo(seconds ? seconds : 40, mapInst); fflush(stdout); _exit(0); }
@@ -752,6 +1059,33 @@ int main(int argc, char** argv) {
         printf("[bmp] done\n"); fflush(stdout); _exit(0);
     }
 
+    if (textTest > 0) {
+        // --texttest [S] (car parked, no route): which MOST text encoding shows Korean in the cluster? The same
+        // Korean sample goes to the street line once per encoding, the variant number to the distance field.
+        struct Variant { const char* name; const char* tag; TextEnc enc; const char* sample; };
+        const Variant vs[4] = {
+            { "utf16", "U16", kUtf16, "\xEA\xB0\x95\xEB\x82\xA8\xEB\x8C\x80\xEB\xA1\x9C 22" },      // "강남대로 22"
+            { "utf8", "U8", kUtf8, "\xEA\xB0\x95\xEB\x82\xA8\xEB\x8C\x80\xEB\xA1\x9C 22" },
+            { "utf16le", "LE", kUtf16le, "\xEA\xB0\x95\xEB\x82\xA8\xEB\x8C\x80\xEB\xA1\x9C 22" },
+            { "iso", "ISO", kIso, "Stra\xC3\x9F" "e 22" } };                                       // reference: "Straße 22"
+        printf("[texttest] %ld s per variant: watch the street line (top right) in the cluster\n", textTest);
+        visible(kOther, false); clearInst(kDraw);
+        visible(kArea, true); visible(kDraw, true); visible(kStreet, true); visible(kDist, true); visible(kUnit, true);
+        g_inst = kDraw; g_item = 0x80; colour(kDraw, kColour); lineWidth(kDraw, kLine);
+        drawManeuver(8, false, 0);                    // a right-turn arrow, as during real guidance
+        for (int v = 0; v < 4 && !g_stop; ++v) {
+            char num[4]; snprintf(num, sizeof(num), "%d", v + 1);
+            textAs(kDist, num, kIso); textAs(kUnit, vs[v].tag, kIso);
+            textAs(kStreet, vs[v].sample, vs[v].enc);
+            printf("[texttest] %d = %s\n", v + 1, vs[v].name);
+            for (long i = 0; i < textTest * 10 && !g_stop; ++i) usleep(100000);
+        }
+        clearInst(kDraw); textAs(kStreet, "", kIso); textAs(kDist, "", kIso); textAs(kUnit, "", kIso);
+        visible(kArea, false);
+        printf("[texttest] done. Korean readable in variant 1 -> auto16 (the default), 2 -> text.enc auto8, 3 -> text.enc utf16le\n");
+        fflush(stdout); _exit(0);
+    }
+
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
@@ -768,6 +1102,7 @@ int main(int argc, char** argv) {
             char d[16]; snprintf(d, sizeof(d), "%lld", n.dist); n.distText = d;
             n.road = ((t - t0) / 20000) % 2 ? "B 40 Fulda" : "A 66 Frankfurt";   // shield changes every 20 s
             n.lanes = "1o,1o,3h,3h"; n.speedLimit = 50;
+            n.destM = 12400; n.destText = "12"; n.destUnit = 2; n.etaS = 19 * 60; n.eta = "19:42";
         } else haveNav = readNav(n);
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
@@ -799,7 +1134,7 @@ int main(int argc, char** argv) {
                 drawn = big; drawnAngle = ang; drawnLanes = n.lanes; drawnExits = n.exits;
             }
             // top line: street and distance of the current step (user 2026-11-08: the following step later)
-            std::string street = fitStreet(toIso(n.road));
+            std::string street = fitStreet(n.road);
             std::string dist = n.distText;
             // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
             for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
@@ -812,14 +1147,18 @@ int main(int argc, char** argv) {
             char key[32]; snprintf(key, sizeof(key), "%s|%d", sh.c_str(), n.speedLimit);
             if (key != shownShield) {
                 if (!sh.empty() || n.speedLimit > 0) {
-                    std::vector<uint8_t> rle = rle32(topLine(sh, n.speedLimit));
-                    printf("[cluster] top-line picture %s (%u bytes)\n", key, (unsigned)rle.size());
-                    addBitmap(kIconA, rle); addBitmap(kIconB, rle);
+                    const std::vector<uint32_t> px = topLine(sh, n.speedLimit);
+                    printf("[cluster] top-line picture %s\n", key);
+                    addPicture(kIconA, px); addPicture(kIconB, px);
                     visible(kIconA, true); visible(kIconB, true);
                 } else { visible(kIconA, false); visible(kIconB, false); }
                 shownShield = key;
             }
-            if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
+            if (!sh.empty()) street = fitStreet(withoutShield(n.road, sh));
+            if (g_tripLine && (n.dist < 0 || n.dist > 300) && (t / 1000) % 10 >= 7) {
+                const std::string trip = tripLine(n);
+                if (!trip.empty()) street = trip;
+            }
             if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
             if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
             if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
