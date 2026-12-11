@@ -175,7 +175,10 @@ if test -f $P/nbt_cluster -a ! -e $P/cluster-off; then
   slay nbt_cluster 2>/dev/null
   sleep 1
   cp $P/nbt_cluster $R/nbt_cluster && chmod 700 $R/nbt_cluster
-  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  # text encoding of the street line: one line in $P/text.enc (iso | auto16 | auto8, see nbt_cluster setTextEnc); without
+  # the file auto16: Latin names as before, names in other scripts (Korean, Chinese, Cyrillic, ...) as UTF-16
+  CE=; if test -f $P/text.enc; then CE=`sed 1q $P/text.enc`; fi
+  (cd $R; NBT_CLUSTER_TEXTENC=$CE LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
   echo 'cluster guidance started'
 fi
 

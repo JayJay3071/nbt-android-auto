@@ -139,8 +139,11 @@ C00 u8,u8,String(18)x3                 TerminalInterface (Versionen)
 ```
 Instanzen: 0x1A–0x1C Textfelder, 0x18/0x19 Bildflächen (Schild/Symbol), 0x1D–0x24 Zeichenflächen
 (0x1F/0x20 perspektivisch), 0x25 Carsor, 0x35 Balken, 0x17 Container.
-MOST-String: erstes Byte Kodierung (00 UTF-16, 01 ISO-8859-15, 02 UTF-8 laut MOST-Spezifikation, am Auto noch zu
-prüfen), dann Text, Null-Ende.
+MOST-String: erstes Byte Kodierung (00 UTF-16 BE, 01 ISO-8859-15, 02 UTF-8 laut MOST-Spezifikation), dann Text,
+Null-Ende (bei UTF-16 zwei Nullbytes). Am Auto geprüft (BMW F10, 6WB, 2026-11-15 mit `nbt_cluster --texttest`, danach
+bis 2026-11-18 mit koreanischen Navi-Apps gefahren): 00 UTF-16 BE zeigt koreanische Straßennamen in der Straßenzeile.
+`nbt_cluster` sendet deshalb lateinische Texte weiter als 01 und alle anderen als 00 (Datei `text.enc` mit `iso` =
+altes Verhalten, andere Zeichen werden `?`). Breite Zeichen (Hangul, CJK) zählen in der Straßenzeile als zwei Spalten.
 
 ## Nächste Schritte
 1. Die Anfrage-Form klären. Vermutlich gleiche Parameter wie in der Quittung, aber welcher OpType (Start oder StartResultAck),
