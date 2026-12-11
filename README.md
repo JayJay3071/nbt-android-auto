@@ -34,7 +34,7 @@ instrument cluster do the rest.
 | **Radio panel** | Its skip keys skip tracks on the phone's source |
 | **Car microphone** | The voice assistant and calls use the car's microphones |
 | **Calls (CarPlay)** | Through the car's own call audio, without the phone being connected by Bluetooth. The PHONE key shows the iPhone's recent calls and favourites in the instrument cluster; a call shows there with *Hang up*, and comes back with a turn or push of the roller ([docs/CLUSTER-LISTS.md](docs/CLUSTER-LISTS.md)). "Maintain Bluetooth" in the page's settings keeps calls on Bluetooth instead |
-| **Navigation in the cluster** | While Apple Maps or Google Maps guides: arrow, distance and street in the instrument cluster (6WB), with roundabout exits and lanes. BMW's own navigation takes priority when it guides |
+| **Navigation in the cluster** | While Apple Maps or Google Maps guides: arrow, distance and street in the instrument cluster (6WB), with roundabout exits and lanes; arrow and distance in a 6WA cluster (detected by itself). BMW's own navigation takes priority when it guides |
 | **Night mode** | Android Auto: maps go dark with the headlights on |
 | **Trip computer widget** | A small box over the picture with trip and car data; long NAV switches pages or hides it |
 | **Parking assistant** | The phone's screen steps aside for park distance control and comes back when it closes |

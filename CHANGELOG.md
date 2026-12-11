@@ -2,6 +2,22 @@
 
 Versions are named after the build date of the installer payload.
 
+## 2026.12.11.1
+
+Three changes backported from Valentin's release 2026.12.09.17 (`4355f6b`). That release as a whole is not taken over:
+its other changes (source F3 instead of F6, the entry moved out of ConnectedDrive, the new settings pages) are not
+part of this package. Tested in a car on 11 December 2026.
+
+- **Navigation in a 6WA instrument cluster** (`4355f6b`): `nbt_cluster` tells a 6WA (extended black-panel) cluster
+  from a 6WB by itself. On a 6WA it draws a flat arrow (turns, U-turns, roundabouts with their exits, destination
+  flag), the distance and its unit, where BMW's own navigation draws them. The 6WB drawing is unchanged.
+  `--6wa` / `--6wb` force either.
+- **MEDIA to CarPlay / Android Auto** (Settings → Advanced, off by default; from `83f123f` / `8edc973`): with a
+  session, the controller's MEDIA key brings the phone's picture to the front and opens its media app (Android Auto:
+  key 65537; CarPlay: Now Playing, `carplay.media-url` replaces it). Works the way "NAV to CarPlay / Android Auto" does.
+- **No pops in Android Auto's music** (`b7d758d`, its Android Auto part): when the music queue runs dry or is cut short,
+  the sound now fades out over about 1.4 ms and back in over 4 ms instead of jumping to silence and back.
+
 ## 2026.12.08 (pre-release)
 
 **New base: Valentin Radu's fork.** From this version on the package is built from the tree of
