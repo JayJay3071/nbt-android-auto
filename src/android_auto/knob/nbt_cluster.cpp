@@ -511,13 +511,14 @@ void drawManeuver(int type, bool hasAngle, long long angle, const std::string& e
     }
 }
 
-struct Nav { int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
+struct Nav { int status, type, unit, type2, speedLimit, destUnit; long long angle, dist, destM, etaS; bool hasAngle; long mtime;
+             std::string distText, road, road2, lanes, exits, destText, eta; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
-    n = Nav(); n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
+    n = Nav(); n.status = n.type = n.unit = n.speedLimit = n.destUnit = 0; n.type2 = -1; n.angle = 0; n.dist = n.destM = n.etaS = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
@@ -534,6 +535,11 @@ bool readNav(Nav& n) {
         else if (!strncmp(line, "road2=", 6)) n.road2 = line + 6;
         else if (!strncmp(line, "lanes=", 6)) n.lanes = line + 6;
         else if (!strncmp(line, "exits=", 6)) n.exits = line + 6;
+        else if (!strncmp(line, "dest_m=", 7)) n.destM = atoll(line + 7);
+        else if (!strncmp(line, "dest_text=", 10)) n.destText = line + 10;
+        else if (!strncmp(line, "dest_unit=", 10)) n.destUnit = atoi(line + 10);
+        else if (!strncmp(line, "eta=", 4)) n.eta = line + 4;
+        else if (!strncmp(line, "eta_s=", 6)) n.etaS = atoll(line + 6);
     }
     fclose(f);
     return true;
@@ -583,6 +589,36 @@ std::string fitStreet(const std::string& in) {
     std::vector<unsigned> r(cps.begin(), cps.begin() + cut);
     while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.pop_back();
     return toUtf8(r);
+}
+
+// ---- trip line: arrival time and distance to the destination --------------------------------------------------------
+// Shown in the street line for 3 of every 10 seconds while the next maneuver is more than 300 m away (the phone sends
+// no separate field for it and the cluster has no free text line). The first wording that fits the 15 columns:
+// "<arrival> <distance>", "<remaining> <distance>", arrival, remaining, distance. Android Auto only (CarPlay's
+// nav.state has no such fields, then nothing changes). NBT_CLUSTER_INFO=0 (file hud.notrip) turns it off.
+bool g_tripLine = true;
+std::string tripLine(const Nav& n) {
+    std::string dist, left;
+    if (!n.destText.empty()) {
+        dist = n.destText + unitText(n.destUnit);
+        for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
+    } else if (n.destM >= 0) {
+        char t[24];
+        if (n.destM >= 10000) snprintf(t, sizeof(t), "%lldkm", (n.destM + 500) / 1000);
+        else if (n.destM >= 1000) snprintf(t, sizeof(t), "%lld.%lldkm", n.destM / 1000, (n.destM % 1000) / 100);
+        else snprintf(t, sizeof(t), "%lldm", n.destM);
+        dist = t;
+    }
+    if (n.etaS >= 0) {
+        const long long m = (n.etaS + 30) / 60; char t[32];
+        if (m >= 60) snprintf(t, sizeof(t), "%lld:%02lld h", m / 60, m % 60);
+        else snprintf(t, sizeof(t), "%lld min", m < 1 ? 1 : m);
+        left = t;
+    }
+    const std::string c[5] = { n.eta.empty() || dist.empty() ? "" : n.eta + " " + dist, left.empty() || dist.empty() ? "" : left + " " + dist,
+                               n.eta, left, dist };
+    for (int i = 0; i < 5; ++i) if (!c[i].empty() && columns(codePoints(c[i])) <= kStreetCols) return c[i];
+    return "";
 }
 
 // ---- road shields as bitmaps ------------------------------------------------------------------------------------------
@@ -962,6 +998,7 @@ int main(int argc, char** argv) {
     setTextEnc(getenv("NBT_CLUSTER_TEXTENC"));
     { const char* hb = getenv("NBT_CLUSTER_HUDBMP"); g_hudBmp = !(hb && *hb == '0'); }
     parseXform(getenv("NBT_CLUSTER_HUDXFORM"));
+    { const char* ti = getenv("NBT_CLUSTER_INFO"); g_tripLine = !(ti && *ti == '0'); }
     if (!g_most.setTap(&onMsg, NULL) || !g_most.start("NBTPROJ_CLUSTER")) return 3;
     for (int w = 0; w < 50 && g_most.state() != nbt::most::kUp && !g_stop; ++w) usleep(100000);
     if (g_most.state() != nbt::most::kUp) { printf("[cluster] MOST link not up\n"); return 3; }
@@ -1065,6 +1102,7 @@ int main(int argc, char** argv) {
             char d[16]; snprintf(d, sizeof(d), "%lld", n.dist); n.distText = d;
             n.road = ((t - t0) / 20000) % 2 ? "B 40 Fulda" : "A 66 Frankfurt";   // shield changes every 20 s
             n.lanes = "1o,1o,3h,3h"; n.speedLimit = 50;
+            n.destM = 12400; n.destText = "12"; n.destUnit = 2; n.etaS = 19 * 60; n.eta = "19:42";
         } else haveNav = readNav(n);
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
@@ -1117,6 +1155,10 @@ int main(int argc, char** argv) {
                 shownShield = key;
             }
             if (!sh.empty()) street = fitStreet(withoutShield(n.road, sh));
+            if (g_tripLine && (n.dist < 0 || n.dist > 300) && (t / 1000) % 10 >= 7) {
+                const std::string trip = tripLine(n);
+                if (!trip.empty()) street = trip;
+            }
             if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
             if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
             if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }

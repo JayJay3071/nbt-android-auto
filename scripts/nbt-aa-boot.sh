@@ -186,7 +186,9 @@ if test -f $P/nbt_cluster -a ! -e $P/cluster-off; then
   if test -f $P/hud.map; then HM=`sed 1q $P/hud.map`; fi
   if test -e $P/hud.nobmp; then HB=0; fi
   if test -f $P/hud.xform; then HX=`sed 1q $P/hud.xform`; fi
-  (cd $R; NBT_CLUSTER_FBINST=$HF NBT_CLUSTER_HUDMAP=$HM NBT_CLUSTER_HUDBMP=$HB NBT_CLUSTER_HUDXFORM=$HX NBT_CLUSTER_TEXTENC=$CE LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  # arrival time / distance to the destination in the street line, 3 of every 10 s: touch $P/hud.notrip = off
+  TI=1; if test -e $P/hud.notrip; then TI=0; fi
+  (cd $R; NBT_CLUSTER_INFO=$TI NBT_CLUSTER_FBINST=$HF NBT_CLUSTER_HUDMAP=$HM NBT_CLUSTER_HUDBMP=$HB NBT_CLUSTER_HUDXFORM=$HX NBT_CLUSTER_TEXTENC=$CE LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
   echo 'cluster guidance started'
 fi
 
