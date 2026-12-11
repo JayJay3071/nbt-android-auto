@@ -143,6 +143,21 @@ static void line(const char* l)
         if (value)
             airplay_siri();
         break;
+    case 65537:   /* MEDIA (nbt_knob, "MEDIA to CarPlay / Android Auto"): CarPlay's Now Playing screen (nowplaying:,
+                     * the current music / audio app; carplay.media-url replaces it). From valinet's fork, 2026.12.09. */
+        if (value) {
+            char url[96] = "nowplaying:", b[96];
+            const int k = file_read("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.media-url", b, sizeof(b) - 1);
+            if (k > 0) {
+                b[k] = 0;
+                b[strcspn(b, "\r\n")] = 0;
+                if (b[0])
+                    snprintf(url, sizeof(url), "%s", b);
+            }
+            airplay_request_ui(url);
+            say("input: MEDIA: the iPhone asked for %s (requestUI; carplay.media-url replaces it)", url);
+        }
+        break;
     case 65538:   /* NAVIGATION (nbt_knob, "NAV to CarPlay / Android Auto"): the navigation app, requestUI maps: */
         if (value) {
             char url[96] = "maps:", b[96];

@@ -2478,6 +2478,19 @@ void onKnob(const nbt::car::CcsEvent& ev, void*) {
         printf("[Knob] NAV: the phone's navigation (NAV to CarPlay / Android Auto)\n");
         return;
     }
+    // "MEDIA to CarPlay / Android Auto" (Advanced, media-to-phone, off by default; backported 2026-12-11 from valinet's
+    // 2026.12.09 "Forward to CarPlay / Android Auto: MEDIA opens current music app", built the way NAV is above): the
+    // controller's MEDIA brings the picture to the front (the show request; the plugin keeps the focus 4 s over
+    // iDrive's own media page) and opens the phone's media app: the MEDIA key 65537, declared on Android Auto's input
+    // channel (aa_video_capture lets it through), which nbt_carplay turns into requestUI nowplaying: (cp_input.c).
+    if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && !strcmp(ev.what, "MEDIA") &&
+        access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/media-to-phone", F_OK) == 0 && sessionRunning()) {
+        if (FILE* s = fopen("/fs/ram3/nbt-aa-show", "w")) fclose(s);
+        wheelKeyLine(nbt::AAK_MEDIA, 1, "MEDIA_TO_PHONE");
+        wheelKeyLine(nbt::AAK_MEDIA, 0, "MEDIA_TO_PHONE");
+        printf("[Knob] MEDIA: the phone's media app (MEDIA to CarPlay / Android Auto)\n");
+        return;
+    }
     // a hard key that stays with iDrive (MENU, OPTION, COM, MEDIA, NAV, MAP: keycode 0) while Android Auto is on
     // screen: tell the HMI page (aa_entry_plugin) that the driver wants iDrive, so it does not pull the page back
     if (!ev.keycode && ev.kind == 1 && ev.down && !ev.cancel && access("/fs/ram3/nbt-aa-hidden", F_OK) != 0) {

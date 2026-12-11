@@ -51,6 +51,10 @@
       <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
            of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
       <raAction id="741"/>
+      <!-- "MEDIA to CarPlay / Android Auto" (Advanced, 2026-12-11, from valinet's 2026.12.09): off by default, flag
+           media-to-phone, read by nbt_knob at each MEDIA press (the picture to the front, the phone's media app opened);
+           its text by the phone (model 764) -->
+      <raAction id="742"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens the main page 13 (page 10 until 2026-12-04) as if the driver had chosen the
@@ -83,6 +87,7 @@
       <!-- "Listen to audio" / "Listen to CarPlay" / "Listen to Android Auto": by the phone's kind (plugin) -->
       <textIdModel id="757" textId="59" preinst="false"/>
       <textIdModel id="760" textId="64" preinst="false"/>
+      <textIdModel id="764" textId="80" preinst="false"/>
       <!-- the full-screen page's status line: the status texts with leading spaces (ids 70.., make_aa_entry_resources.py
            HOLD_STATUS; user 2026-12-04: iDrive covers the line's start there) -->
       <textIdModel id="761" textId="70" preinst="false"/>
@@ -107,6 +112,7 @@
       <raBoolModel id="782"/>
       <raBoolModel id="783"/>
       <raBoolModel id="784"/>
+      <raBoolModel id="779"/>
       <raBoolModel id="790"/>
       <raBoolModel id="791"/>
       <raBoolModel id="792"/>
@@ -677,6 +683,8 @@
           <checkbox id="845" action="739" model="782" text="Favourites before Recent calls"/>
           <!-- the controller's NAV: the picture to the front, the phone's navigation app opened -->
           <checkbox id="846" action="740" model="783" textModel="760" text="NAV to CarPlay / Android Auto"/>
+          <!-- the controller's MEDIA: the picture to the front, the phone's media app opened -->
+          <checkbox id="850" action="742" model="779" textModel="764" text="MEDIA to CarPlay / Android Auto"/>
           <!-- the car's icon in CarPlay / Android Auto: favourite button 8 instead of MENU -->
           <checkbox id="847" action="741" model="784" text="BMW to favourite 8"/>
           <!-- when a session ends, the audio source it started on comes back (nbt_knob) -->
