@@ -2,6 +2,7 @@
 #include "aa_media_out.hpp"
 
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
@@ -61,7 +62,7 @@ struct Stream {
         buf = (int16_t*)calloc(cap, 4);
         rd = count = 0; waiting = true; active = false; pos = 0; havePrev = false; prevL = prevR = 0;
         in = out = dry = cut = 0;
-        reported = 0; carry = 0;
+        reported = 0; carry = 0; cutFlag = false;
     }
     void put(int16_t l, int16_t r) {
         if (count == cap) { rd = (rd + 1) % cap; --count; ++cut; }
@@ -95,8 +96,10 @@ struct Stream {
         if (count > maxQueue) {     // the phone ran ahead: keep the delay short
             const unsigned drop = count - cutTo;
             rd = (rd + drop) % cap; count -= drop; cut += drop;
+            cutFlag = true;
         }
     }
+    bool cutFlag;                  // a cut just jumped ahead in the queue: the mixer crossfades over it (under g_mx)
     // one frame for the mixer; false while collecting the reserve or dry
     bool take(int& l, int& r) {
         if (waiting) {
@@ -160,6 +163,13 @@ int streamFor(uint8_t ch) { return ch == 9 ? S_MEDIA : ch == 8 ? S_GUIDE : ch ==
 
 void clamp(int& v) { if (v > 32767) v = 32767; else if (v < -32768) v = -32768; }
 
+// Click-free media (backported 2026-12-11 from valinet's 2026.12.09, b7d758d "eliminate song-change crackling", its
+// Android Auto part): an underrun (the queue ran dry) used to drop the media from full level to 0 in one sample and
+// jump back the same way when it refilled, and a cut (maxQueue -> cutTo) jumped ahead in the waveform: each a step,
+// heard as a pop. Now the last media level decays smoothly (~1.4 ms) when the queue is dry, and the media fades in over
+// 4 ms (192 frames) from that level when it comes back or after a cut. Only the media stream; under g_mx.
+double g_mFade = 0.0, g_mLastL = 0.0, g_mLastR = 0.0, g_mTailL = 0.0, g_mTailR = 0.0;
+
 // main output: media, plus guidance / system unless they go elsewhere
 void mixMain(int16_t* o, size_t frames) {
     pthread_mutex_lock(&g_mx);
@@ -171,8 +181,30 @@ void mixMain(int16_t* o, size_t frames) {
         const bool prompt = !g_elsewhere && (g || s || !g_s[S_GUIDE].waiting || !g_s[S_SYSTEM].waiting);
         if (prompt && g_duck > kDuck) g_duck -= kDuckStep;
         else if (!prompt && g_duck < 1.0) g_duck += kDuckStep / 10;   // slower back up (0.5 s)
-        int l = (m ? (int)(ml * g_duck) : 0) + gl + sl;
-        int r = (m ? (int)(mr * g_duck) : 0) + gr + sr;
+        if (m) {
+            if (g_s[S_MEDIA].cutFlag) {
+                g_s[S_MEDIA].cutFlag = false;
+                g_mFade = 0.0;
+                g_mTailL = g_mLastL;
+                g_mTailR = g_mLastR;
+            }
+            if (g_mFade < 1.0) {
+                g_mFade += 1.0 / 192.0;   // 4 ms click-free fade-in / crossfade on underrun or cut
+                if (g_mFade > 1.0) g_mFade = 1.0;
+            }
+            g_mLastL = (double)ml * g_mFade + g_mTailL * (1.0 - g_mFade);
+            g_mLastR = (double)mr * g_mFade + g_mTailR * (1.0 - g_mFade);
+        } else {
+            g_mFade = 0.0;
+            g_mLastL *= 0.985;   // smooth ~1.4 ms decay on underrun instead of a step click
+            g_mLastR *= 0.985;
+            if (fabs(g_mLastL) < 1.0) g_mLastL = 0.0;
+            if (fabs(g_mLastR) < 1.0) g_mLastR = 0.0;
+            g_mTailL = g_mLastL;
+            g_mTailR = g_mLastR;
+        }
+        int l = (int)(g_mLastL * g_duck) + gl + sl;
+        int r = (int)(g_mLastR * g_duck) + gr + sr;
         clamp(l); clamp(r);
         o[2 * i] = (int16_t)l; o[2 * i + 1] = (int16_t)r;
     }
