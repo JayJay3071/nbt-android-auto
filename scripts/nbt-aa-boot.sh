@@ -155,6 +155,8 @@ if test -f $P/vid.dpi; then DPI=`sed 1q $P/vid.dpi`; fi
 # Default without any flag: anamorph ("Breitbild" in the Android Auto page, which writes split800 or anamorph);
 # $P/classic restores the old 800x300 picture.
 rm -f $R/center800 $R/anamorph $R/split800
+# "Enable MINI screen" wins over split screen: the flag goes, so "Full screen display" shows ticked too
+test -e $P/mini-screen && rm -f $P/split800
 MODE=anamorph
 for m in split800 center800 anamorph classic; do
   if test -e $P/$m; then MODE=$m; break; fi

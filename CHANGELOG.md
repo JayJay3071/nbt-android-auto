@@ -2,6 +2,12 @@
 
 Versions are named after the build date of the installer payload.
 
+## Unreleased
+
+- Settings, Advanced: **Enable MINI screen** draws 1200x480 in the middle of the display (40 px black left and right,
+  for the MINI's rounded screen), CarPlay and Android Auto, from the next phone connection. Turns split screen off at the next
+  start of the head unit.
+
 ## 2026.12.08 (pre-release)
 
 **New base: Valentin Radu's fork.** From this version on the package is built from the tree of

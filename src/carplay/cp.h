@@ -64,6 +64,7 @@ struct cp_options {
     char device_id[18], bt_id[18];     /* AirPlay deviceID and bluetoothIDs (wireless: the board's Wi-Fi / BT) */
     int right_hand_drive;              /* /info rightHandDrive: NBT_DRIVE_SIDE=right (native_service, the car's side) */
     int rounded;                       /* "Prefer rounded corners" (carplay.rounded in the package): else square ones */
+    int mini;                          /* "Enable MINI screen" (mini-screen): view area 1200 wide, 40 px in */
 };
 extern struct cp_options g_opt;
 extern volatile int g_stop;            /* the whole program ends */

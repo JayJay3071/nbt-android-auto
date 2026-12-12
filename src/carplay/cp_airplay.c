@@ -863,9 +863,9 @@ static struct bp* info_plist(void)
     list = bp_set(disp, "viewAreas", bp_array());
     area = bp_add(list, bp_dict());
     bp_set(area, "viewAreaIndex", bp_int(0));
-    bp_set(area, "widthPixels", bp_int(g_opt.width));
+    bp_set(area, "widthPixels", bp_int(g_opt.mini ? g_opt.width - 80 : g_opt.width));
     bp_set(area, "heightPixels", bp_int(g_opt.height));
-    bp_set(area, "originXPixels", bp_int(0));
+    bp_set(area, "originXPixels", bp_int(g_opt.mini ? 40 : 0));
     bp_set(area, "originYPixels", bp_int(0));
     bp_set(area, "viewAreaTransitionControl", bp_int(0));
     bp_set(area, "viewAreaStatusBarEdge", bp_int(0));
