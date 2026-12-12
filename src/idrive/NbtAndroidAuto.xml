@@ -51,6 +51,8 @@
       <!-- "BMW to favourite 8" (Advanced, 2026-12-03): off by default, flag bmw-to-fav8, read by nbt_knob at each press
            of the car's icon in CarPlay / Android Auto (favourite button 8 instead of MENU) -->
       <raAction id="741"/>
+      <!-- "Enable MINI screen": flag mini-screen, the phone draws 1200x480 in the middle (MINI's rounded display) -->
+      <raAction id="742"/>
       <!-- the TerminalUI hold state's action (controller events it takes) -->
       <raAction id="726"/>
       <!-- start at boot (2026-11-28): opens the main page 13 (page 10 until 2026-12-04) as if the driver had chosen the
@@ -107,6 +109,7 @@
       <raBoolModel id="782"/>
       <raBoolModel id="783"/>
       <raBoolModel id="784"/>
+      <raBoolModel id="785"/>
       <raBoolModel id="790"/>
       <raBoolModel id="791"/>
       <raBoolModel id="792"/>
@@ -660,6 +663,8 @@
       <hmiState id="42" parentId="40" textModel="752" text="Advanced">
         <components>
           <checkbox id="821" action="711" model="792" text="Full screen display *"/>
+          <!-- MINI: 40 px black left and right, from the next phone connection -->
+          <checkbox id="850" action="742" model="785" text="Enable MINI screen"/>
           <checkbox id="831" action="721" model="796" text="Use software decoder *"/>
           <checkbox id="832" action="722" model="797" text="Limit frame rate *"/>
           <checkbox id="833" action="723" model="798" text="Show frame rate"/>

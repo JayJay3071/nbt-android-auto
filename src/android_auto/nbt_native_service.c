@@ -1159,6 +1159,14 @@ int main(int argc, char** argv)
                 unlink("/fs/ram3/nbt-aa-media"); /* the phone's media state, written anew by this session */
                 unlink("/fs/ram3/nbt-aa-nowplaying"); /* its title, likewise (patches/nbt-aad-aa_session-media-title) */
                 drive_side();
+                /* "Enable MINI screen", full screen 1280x720 only: 40 px side insets (1200x480), read per session */
+                {
+                    const char* const insets = getenv("NBT_VID_INSETS");
+                    if (dmode && insets && !strncmp(insets, "0,240,", 6))
+                        setenv("NBT_VID_INSETS",
+                               access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0 ? "0,240,40,40"
+                                                                                                    : "0,240,0,0", 1);
+                }
                 capture = spawn(args, 0, capname);
             }
             report("running", session);

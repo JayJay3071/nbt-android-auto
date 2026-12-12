@@ -395,6 +395,11 @@ int main(int argc, char** argv)
     /* "Prefer rounded corners" (iDrive's Advanced page, 2026-12-03): read once per run, so it applies at the next
      * connection (cp_airplay.c, info_plist) */
     g_opt.rounded = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.rounded", F_OK) == 0;
+    /* "Enable MINI screen": not in split screen; the safe area is left out, the MINI's corners are in the black margins */
+    g_opt.mini = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/mini-screen", F_OK) == 0 &&
+                 access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/split800", F_OK) != 0;
+    if (g_opt.mini)
+        g_opt.rounded = 0;
     for (i = 1; i < argc; ++i) {
         const char* a = argv[i];
         const char* v = i + 1 < argc ? argv[i + 1] : 0;
