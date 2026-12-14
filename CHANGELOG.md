@@ -113,9 +113,6 @@ Of this project:
 
 From pull requests that are not in Valentin's tree yet:
 
-- **Android Auto: arrival time and distance to the destination in the 6WB's street line**, for 3 of every 10 s while
-  the next turn is more than 300 m away (SungHyun Kim, #138, ported onto the current cluster code). The file
-  `hud.notrip` in the package's folder switches it off. The author ran it on an F10 with an older tree.
 - **6WA head-up display: distance, unit and street next to the arrow**, with the file `hud-6wa` (fskop123-lab,
   [valinet/nbt-aacp PR 53](https://github.com/valinet/nbt-aacp/pull/53)). Not driven yet.
 - **F15 head-up display layout**, with the file `cluster-f15-hud` (SFGtoha,

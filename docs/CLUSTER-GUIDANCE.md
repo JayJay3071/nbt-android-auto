@@ -62,7 +62,6 @@ remove it with `rm`, then restart the head unit.
 | `cluster-6wa` | The cluster is a 6WA, don't ask |
 | `cluster-6wb` | The cluster is a 6WB, don't ask |
 | `cluster-off` | No turn-by-turn in the cluster or the HUD (the cluster's call and track lists stay) |
-| `hud.notrip` | 6WB with Android Auto: no arrival time and distance to the destination in the street line (shown for 3 of every 10 s while the next turn is more than 300 m away) |
 | `cluster-f15-hud` | F15 with a head-up display: the HUD's layout of that car (arrow, distance, bar, street) |
 | `hud-6wa` | 6WA with a head-up display: the arrow is also drawn into the HUD. One line `0.63,60,51` in the file (scale, centre x, centre y) sizes and moves it; empty means those values |
 

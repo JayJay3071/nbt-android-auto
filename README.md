@@ -266,10 +266,6 @@ Waze doesn't. What each cluster and head-up display shows: [docs/CLUSTER-GUIDANC
 says what it found (`[cluster] detected …`). If that's wrong for your car, decide it yourself over SSH and restart the
 head unit: `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-6wa` (or `cluster-6wb`).
 
-**Arrival time in the cluster (Android Auto, 6WB).** While the next turn is more than 300 m away, the street line
-shows the arrival time and the distance to the destination for 3 of every 10 seconds. To switch it off:
-`touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.notrip` and restart the head unit.
-
 **6WA with a head-up display (test).** `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa` and restart: the 6WA's arrow
 is also drawn into the HUD, with the distance to the turn and the street next to it (those tried on an F10, not driven
 yet). Works on an F31 and an F10 ([discussion 38](https://github.com/valinet/nbt-aacp/discussions/38)): with iDrive's
