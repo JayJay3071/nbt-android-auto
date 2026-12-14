@@ -70,8 +70,23 @@ inline size_t find(const std::vector<unsigned>& s, const char* latin1) {   // la
     return std::string::npos;
 }
 
-// the field shows about 15 characters and cuts on the left (as nbt_cluster's fitStreet until 2026-12-11, on bytes)
-inline std::vector<unsigned> fitStreet(std::vector<unsigned> s) {
+// cut s to at most maxCols display columns, on a word boundary when that keeps at least 6 columns, else hard at
+// hardCols; trailing spaces and dashes go
+inline std::vector<unsigned> fitWidth(std::vector<unsigned> s, int maxCols, int hardCols) {
+    if (width(s, s.size()) <= maxCols) return s;
+    size_t cut = std::string::npos;                  // whole words only: the last space with at most maxCols columns before it
+    for (size_t i = 0; i < s.size() && width(s, i) <= maxCols; ++i)
+        if (s[i] == ' ') cut = i;
+    if (cut == std::string::npos || width(s, cut) < 6)
+        for (cut = 0; cut < s.size() && width(s, cut + 1) <= hardCols; ++cut) {}
+    s.resize(cut);
+    while (!s.empty() && (s[s.size() - 1] == ' ' || s[s.size() - 1] == '-')) s.erase(s.end() - 1);
+    return s;
+}
+
+// the 6WB field shows about 15 characters and cuts on the left (as nbt_cluster's fitStreet until 2026-12-11, on
+// bytes); the 6WA HUD's top line 21 (maxCols)
+inline std::vector<unsigned> fitStreet(std::vector<unsigned> s, int maxCols = 15) {
     const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
     for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
         const size_t p = find(s, longForms[i]);
@@ -80,17 +95,9 @@ inline std::vector<unsigned> fitStreet(std::vector<unsigned> s) {
         s.erase(s.begin() + p, s.begin() + p + std::string(longForms[i]).size());
         s.insert(s.begin() + p, shortForm, shortForm + 4);
     }
-    if (width(s, s.size()) <= 15) return s;
+    if (width(s, s.size()) <= maxCols) return s;
     if (find(s, "Richtung ") == 0) s.erase(s.begin(), s.begin() + 9);   // "Richtung Rhönstr." -> "Rhönstr."
-    if (width(s, s.size()) <= 15) return s;
-    size_t cut = std::string::npos;                  // whole words only: the last space with at most 15 columns before it
-    for (size_t i = 0; i < s.size() && width(s, i) <= 15; ++i)
-        if (s[i] == ' ') cut = i;
-    if (cut == std::string::npos || width(s, cut) < 6)
-        for (cut = 0; cut < s.size() && width(s, cut + 1) <= 14; ++cut) {}
-    s.resize(cut);
-    while (!s.empty() && (s[s.size() - 1] == ' ' || s[s.size() - 1] == '-')) s.erase(s.end() - 1);
-    return s;
+    return fitWidth(s, maxCols, maxCols - 1);
 }
 
 // [coding][text][end]: [01][Latin-1][00] when every character has a byte there, else [00][UTF-16BE][00 00]
@@ -108,7 +115,7 @@ inline std::string coded(const std::vector<unsigned>& s) {
 }
 inline bool wide(const std::string& codedText) { return !codedText.empty() && codedText[0] == '\0'; }
 
-// a street from the phone (UTF-8) for the top line
-inline std::string street(const std::string& utf8) { return coded(fitStreet(codePoints(utf8))); }
+// a street from the phone (UTF-8) for the top line (maxCols: 15 on the 6WB, 21 on the 6WA HUD)
+inline std::string street(const std::string& utf8, int maxCols = 15) { return coded(fitStreet(codePoints(utf8), maxCols)); }
 
 }  // namespace ctext

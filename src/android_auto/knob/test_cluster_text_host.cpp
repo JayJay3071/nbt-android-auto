@@ -124,6 +124,15 @@ int main() {
     check("wide()", std::string(ctext::wide(ctext::street("\xe4\xb8\xad")) ? "1" : "0") +
                     (ctext::wide(ctext::street("Hauptstr.")) ? "1" : "0"), "10");
 
+    // the 6WA HUD's top line holds 21 (car 2026-12-13, #53): same cutting, wider
+    const std::string mlk = "Martin Luther King Jr Blvd";   // 26
+    check("26 characters, 15 columns", ctext::street(mlk), std::string("\x01") + "Martin Luther" + std::string(1, '\0'));
+    check("26 characters, 21 columns", ctext::street(mlk, 21), std::string("\x01") + "Martin Luther King Jr" + std::string(1, '\0'));
+    check("19 characters fit 21", ctext::street("Pennsylvania Avenue", 21),
+          std::string("\x01") + "Pennsylvania Avenue" + std::string(1, '\0'));
+    check("one long word, 21 columns: hard cut at 20", ctext::street("Abcdefghijklmnopqrstuvwxyz", 21),
+          std::string("\x01") + "Abcdefghijklmnopqrst" + std::string(1, '\0'));
+
     printf("%d of %d checks failed\n", g_fail, g_n);
     return g_fail != 0;
 }
