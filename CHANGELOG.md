@@ -104,6 +104,11 @@ Of this project:
   the head unit counted as well), and nothing is switched off for good any more.
 - **Installer:** "Credits / licenses" again, and the guard's files in the diagnostic logs. It no longer refuses to
   write over a package of 2026.11.28 or older.
+- **The on-board computer in the cluster shows the phone's arrival time and distance to the destination.** While the
+  phone guides, nbt_cluster sends the cluster the two messages iDrive's own navigation sends (found in a car trace of
+  2026-12-14; test values appeared in the cluster of an F07 with 6WB). Android Auto: the values the phone reports
+  (reading them comes from SungHyun Kim's pull request 138). CarPlay: the iPhone's route guidance values, not
+  car-tested yet. The file `cluster.noeta` in the settings folder switches it off.
 - **Advanced: "Charge iPhone with 500 mA instead of 1 A"** (off by default, from the next connection on). CarPlay
   over USB tells the iPhone how much current it may draw; on some iPhones the connection drops right after that
   message and comes back again and again (#157, #162). Whether the current is the cause is not proven (idea and test

@@ -63,6 +63,7 @@ remove it with `rm`, then restart the head unit.
 | `cluster-6wb` | The cluster is a 6WB, don't ask |
 | `cluster-off` | No turn-by-turn in the cluster or the HUD (the cluster's call and track lists stay) |
 | `cluster-f15-hud` | F15 with a head-up display: the HUD's layout of that car (arrow, distance, bar, street) |
+| `cluster.noeta` | No arrival time and distance to the destination in the cluster's on-board computer |
 | `hud-6wa` | 6WA with a head-up display: the arrow is also drawn into the HUD. One line `0.63,60,51` in the file (scale, centre x, centre y) sizes and moves it; empty means those values |
 
 ## Reporting a problem

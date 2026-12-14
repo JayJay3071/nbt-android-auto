@@ -798,6 +798,8 @@ static struct {
 } g_man[64];
 static struct {
     unsigned seq, state, unit, cur, next, has_next, lane, lanes_on;
+    unsigned has_eta, has_dest;   /* 5201's 6 (seconds to the destination) and 7 (metres to it) came; untested numbering */
+    long long eta_s, dest_m;
     long long dist, written;
     char dist_text[16];
 } g_rg;
@@ -830,17 +832,18 @@ static int nav_type(unsigned t)
 
 static void nav_write(void)
 {
-    char buf[512];
+    char buf[600];
     const int on = GUIDING && g_rg.cur < 64, two = on && g_rg.has_next && g_rg.next < 64;
     const int type = on ? nav_type((unsigned)g_man[g_rg.cur].type) : 0;
     const int m = snprintf(buf, sizeof(buf),
                            "seq=%u\nstatus=%d\ntype=%d\nangle=%d\nhas_angle=%d\ndist_m=%lld\ndist_text=%s\nunit=%u\nroad=%s\n"
-                           "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\n",
+                           "type2=%d\nroad2=%s\nlanes=%s\nexits=%s\ndest_m=%lld\neta_s=%lld\n",
                            ++g_rg.seq, on, type, on ? 180 - g_man[g_rg.cur].angle : 0, type == 34, g_rg.dist, g_rg.dist_text,
                            g_rg.unit, on ? g_man[g_rg.cur].road : "", two ? nav_type((unsigned)g_man[g_rg.next].type) : -1,
                            two ? g_man[g_rg.next].road : "",
                            on && g_rg.lanes_on && g_rg.lane < 16 ? g_lanes[g_rg.lane] : "",
-                           type == 34 ? g_man[g_rg.cur].exits : "");
+                           type == 34 ? g_man[g_rg.cur].exits : "",
+                           on && g_rg.has_dest ? g_rg.dest_m : -1LL, on && g_rg.has_eta ? g_rg.eta_s : -1LL);
     const int fd = open(NAV_STATE ".tmp", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0)
         return;
@@ -931,6 +934,17 @@ static void route_guidance(const unsigned char* p, unsigned n)
     }
     if ((v = prm_find(p, n, 10, &l)) != 0 && l >= 4)
         g_rg.dist = get32(v);
+    /* for the cluster's on-board computer (nbt_cluster): 6 = seconds to the destination (u64), 7 = metres to it */
+    if ((v = prm_find(p, n, 6, &l)) != 0 && l >= 8) {
+        if (!g_rg.has_eta)
+            say("iap2: route guidance gives the time to the destination");
+        g_rg.eta_s = ((long long)get32(v) << 32) | get32(v + 4);
+        g_rg.has_eta = g_rg.eta_s >= 0 && g_rg.eta_s < 7 * 86400;
+    }
+    if ((v = prm_find(p, n, 7, &l)) != 0 && l >= 4) {
+        g_rg.dest_m = get32(v);
+        g_rg.has_dest = 1;
+    }
     if ((v = prm_find(p, n, 12, &l)) != 0 && l >= 1)
         g_rg.unit = v[0] < 5 ? units[v[0]] : 0;
     np_text(p, n, 11, g_rg.dist_text, sizeof(g_rg.dist_text));

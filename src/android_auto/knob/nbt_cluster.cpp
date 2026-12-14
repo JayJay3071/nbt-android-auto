@@ -95,6 +95,8 @@ Pending g_pend[128];
 unsigned g_pendNext = 0;
 pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
 volatile long long g_bmwUntil = 0;
+volatile int g_carMin = -1;                          // the car's clock, minutes of the day (on-board computer, below)
+volatile long long g_carMinAt = 0;
 volatile unsigned g_bmwResults = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
@@ -116,6 +118,9 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
 // --bench: time from sending an ImageAddBitmap to its answer
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
+    if (m.fblock == 0xE0 && m.src == kKombi && m.fkt == 0x515 && m.op == 0xC && m.len >= 5 && m.data[3] < 24 && m.data[4] < 60) {
+        g_carMinAt = nowMs(); g_carMin = m.data[3] * 60 + m.data[4];   // the car's clock, for the arrival time
+    }
     if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x000 && m.op == 0xC && !g_probeFktDone) {
         g_probeFktHasC01 = cdetect::listsC01(m.data, m.len) ? 1 : 0;   // a 6WA lists C01 too (cluster_detect.hpp)
         g_probeFktLen = m.len < sizeof(g_probeFktRaw) ? m.len : sizeof(g_probeFktRaw);
@@ -317,13 +322,50 @@ void drawLanes(const std::vector<Lane>& lanes) {
     g_inst = kDraw;
 }
 
-struct Nav { int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
+// ---- on-board computer: arrival time and distance to the destination -------------------------------------------------
+// Car trace 2026-12-14 (BMW route to a destination 226 km away): while it guides, iDrive's navigation sends two Status
+// messages of its FBlock 52 every 2 s; sent straight to the cluster from our own device they fill the on-board
+// computer's "arrival time" and "distance to destination" and unlock those fields (car 2026-12-14: 44 km, 11:11 shown):
+//   D10 [dist m u32][02][hour][minute][00 02]              no route: ff ff ff ff 02 fd fd 00 00
+//   467 [00 02][dist m u32][dist m u32][minutes u16][00]   no route: 00 00, then eleven ff
+// The arrival time is the car's own clock plus the phone's seconds to arrival. The clock: the cluster's Status of
+// FBlock E0 fkt 515 [00 00][?][hour][minute]... (several a second; 21:08 and 21:12 matched the trace's times).
+// The file cluster.noeta in the settings folder switches this off.
+bool g_etaOn = false;
+const bool g_noEta = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster.noeta", F_OK) == 0;
+void sendNav52(uint16_t fkt, const std::vector<uint8_t>& data) {
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 1; m.varVal = 0;
+    m.dst = kKombi; m.src = 0; m.fblock = 0x52; m.inst = 0; m.fkt = fkt; m.opType = 0xC; m.hdrTag = 0xFFFFu;
+    m.data = data;
+    g_most.send(m);
+    usleep(15000);
+}
+void put32(std::vector<uint8_t>& b, long long v) { put16(b, (int)((v >> 16) & 0xffff)); put16(b, (int)(v & 0xffff)); }
+void sendEta(long long destM, long long etaS) {
+    const long long min = (etaS + 30) / 60;
+    const int arrive = (int)((g_carMin + (nowMs() - g_carMinAt) / 60000 + min) % 1440);
+    std::vector<uint8_t> a, b;
+    put32(a, destM); a.push_back(2); a.push_back((uint8_t)(arrive / 60)); a.push_back((uint8_t)(arrive % 60)); put16(a, 2);
+    put16(b, 2); put32(b, destM); put32(b, destM); put16(b, min > 0xffff ? 0xffff : (int)min); b.push_back(0);
+    sendNav52(0xD10, a); sendNav52(0x467, b);
+    g_etaOn = true;
+}
+void clearEta() {
+    static const uint8_t a[9] = { 0xff, 0xff, 0xff, 0xff, 0x02, 0xfd, 0xfd, 0x00, 0x00 };
+    std::vector<uint8_t> b(13, 0xff); b[0] = b[1] = 0;
+    sendNav52(0xD10, std::vector<uint8_t>(a, a + 9)); sendNav52(0x467, b);
+    g_etaOn = false;
+}
+
+struct Nav { long long destM, etaS; int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
 bool readNav(Nav& n) {
     struct stat st;
     if (stat(kNav, &st) != 0) return false;
     FILE* f = fopen(kNav, "r");
     if (!f) return false;
     n = Nav(); n.status = n.type = n.unit = n.speedLimit = 0; n.type2 = -1; n.angle = 0; n.dist = -1; n.hasAngle = false; n.mtime = (long)st.st_mtime;
+    n.destM = n.etaS = -1;
     char line[300];
     while (fgets(line, sizeof(line), f)) {
         size_t l = strlen(line);
@@ -340,6 +382,8 @@ bool readNav(Nav& n) {
         else if (!strncmp(line, "road2=", 6)) n.road2 = line + 6;
         else if (!strncmp(line, "lanes=", 6)) n.lanes = line + 6;
         else if (!strncmp(line, "exits=", 6)) n.exits = line + 6;
+        else if (!strncmp(line, "dest_m=", 7)) n.destM = atoll(line + 7);
+        else if (!strncmp(line, "eta_s=", 6)) n.etaS = atoll(line + 6);
     }
     fclose(f);
     return true;
@@ -787,7 +831,7 @@ int main(int argc, char** argv) {
         Nav n;
         bool haveNav;
         if (demo) {                                       // keep right onto the motorway, 2 of 4 lanes, counting down
-            n = Nav(); haveNav = true; n.mtime = (long)time(0);
+            n = Nav(); haveNav = true; n.mtime = (long)time(0); n.destM = n.etaS = -1;
             n.status = 1; n.type = 4; n.hasAngle = false; n.angle = 0; n.unit = 1; n.type2 = -1;
             n.dist = 800 - ((t - t0) / 1000 * 25) % 800;
             char d[16]; snprintf(d, sizeof(d), "%lld", n.dist); n.distText = d;
@@ -943,6 +987,15 @@ int main(int argc, char** argv) {
             } else printf("[cluster] handing the cluster to the iDrive navigation\n");
             shown = false;
         }
+        // on-board computer: every 2 s like iDrive's navigation; its own route keeps its own values
+        static long long etaAt = 0;
+        const bool eta = want && n.destM >= 0 && n.destM < 20000000 && n.etaS >= 0 && g_carMin >= 0 && !g_noEta;
+        if (eta && t - etaAt >= 2000) {
+            if (!g_etaOn) printf("[cluster] on-board computer: %lld m, %lld s to the destination\n", n.destM, n.etaS);
+            sendEta(n.destM, n.etaS); etaAt = t;
+        } else if (!eta && g_etaOn) {
+            if (bmw) g_etaOn = false; else { printf("[cluster] on-board computer: cleared\n"); clearEta(); }
+        }
         usleep(250000);
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
@@ -956,6 +1009,7 @@ int main(int argc, char** argv) {
         }
         usleep(300000);
     }
+    if (g_etaOn && !(nowMs() < g_bmwUntil)) clearEta();
     printf("[cluster] end\n");
     fflush(stdout);
     _exit(0);
