@@ -104,6 +104,10 @@ Of this project:
   the head unit counted as well), and nothing is switched off for good any more.
 - **Installer:** "Credits / licenses" again, and the guard's files in the diagnostic logs. It no longer refuses to
   write over a package of 2026.11.28 or older.
+- **Advanced: "Charge iPhone with 500 mA instead of 1 A"** (off by default, from the next connection on). CarPlay
+  over USB tells the iPhone how much current it may draw; on some iPhones the connection drops right after that
+  message and comes back again and again (#157, #162). Whether the current is the cause is not proven (idea and test
+  build: ghreyy59); with the checkbox it can be tried without another build.
 - Kept on top of his tree: the call list on a turn of the roller. (The radio panel's skip keys, first in
   2026.12.08, are in his tree now.)
 

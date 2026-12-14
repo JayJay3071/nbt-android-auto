@@ -91,6 +91,9 @@
            when ticked, read live by aa_media_out and cp_audio (unticked: navigation prompts mix over CarPlay / Android
            Auto music and duck it to 25%; ticked: prompts always route over b8, muting music too) -->
       <raAction id="1115"/>
+      <!-- "Charge iPhone with 500 mA instead of 1 A" (Advanced, JayJay3071 2026-12-14): off by default, flag
+           carplay.500ma when ticked, read by nbt_carplay at each connection (cp_iap2.c start_control) -->
+      <raAction id="1130"/>
       <!-- "Android Auto DPI" (Advanced, user 2026-12-08): a gauge as Audio gain's; the plugin writes
            interface-dpi in the package (none for boot.sh's DPI) and the row's text, and during an Android Auto session
            has native_service connect the phone again -->
@@ -220,6 +223,7 @@
       <textIdModel id="1103" textId="163" preinst="false"/>
       <raBoolModel id="789"/>
       <raBoolModel id="1116"/>
+      <raBoolModel id="1131"/>
       <raBoolModel id="786"/>
       <raBoolModel id="1020"/>
       <raBoolModel id="1021"/>
@@ -339,6 +343,8 @@
           <!-- CarPlay's rounded corners (Android Auto has no such request: its text names both all the same, user
                2026-12-06); unticked square ones, from the next connection on -->
           <checkbox id="838" action="736" model="788" text="Prefer rounded corners in CarPlay / Android Auto"/>
+          <!-- for iPhones that leave USB right after CarPlay's authentication (#157, #162): from the next connection on -->
+          <checkbox id="1132" action="1130" model="1131" text="Charge iPhone with 500 mA instead of 1 A"/>
           <!-- unticked (the default): CarPlay calls through the car's own ring / call connections without Bluetooth (after a reboot) -->
           <checkbox id="839" action="737" model="780" text="Always keep telephone connected via Bluetooth *"/>
           <!-- Maintain Bluetooth unticked only (greyed out while it is ticked, plugin): the steering wheel's PHONE key

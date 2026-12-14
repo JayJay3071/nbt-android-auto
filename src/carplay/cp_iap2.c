@@ -355,7 +355,14 @@ static void start_control(struct link* l)
     unsigned char b[512], g[64];
     unsigned at, gn;
     if (!l->cp->wireless) {
-        at = prm_u16(b, 0, 0, 1000);   /* 1000 mA for the iPhone */
+        /* The current the iPhone is told it may draw: 1000 mA, or 500 mA with "Charge iPhone with 500 mA" (Advanced,
+         * package file carplay.500ma, JayJay3071 2026-12-14), read at each connection. Some iPhones leave USB 25 to
+         * 142 ms after this message and come back at full speed (JayJay #157 / #162; ghreyy59's test branch
+         * valinet/test/usb-500ma); whether the charging current is the cause is not proven: the option is there so
+         * that it can be tried without another build. */
+        const unsigned ma = access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/carplay.500ma", F_OK) == 0 ? 500 : 1000;
+        say("%s: power: the iPhone may draw %u mA", l->name, ma);
+        at = prm_u16(b, 0, 0, ma);
         at = prm_u8(b, at, 1, 1);      /* charging */
         csm_send(l, 0xae03, b, at);
     }
