@@ -682,14 +682,19 @@ static void* feeder(void* arg)
 {
     (void)arg;
     for (;;) {
-        int i, wrote = 0;
+        int i, wrote = 0, feeding = 0;
         pthread_mutex_lock(&g_m);
         for (i = 0; i < 8; ++i)
-            if (g_out[i].h && r_buffer && r_write && r_notification && r_start)
+            if (g_out[i].h && r_buffer && r_write && r_notification && r_start) {
                 wrote |= feed(&g_out[i]);
+                feeding |= g_out[i].feeding;
+            }
         pthread_mutex_unlock(&g_m);
+        /* 1 ms only while feeding (a free buffer is taken at once); otherwise 20 ms: the thread lives in natp from its
+         * first open of the target to its end, and at 1 ms it woke natp ~1000 times a second with no CarPlay call at
+         * all (feeding starts 500 ms after natp's last call on the handle, 20 ms more there is nothing) */
         if (!wrote)
-            usleep(1000);
+            usleep(feeding ? 1000 : 20000);
     }
     return 0;
 }
