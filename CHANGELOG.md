@@ -75,6 +75,19 @@ Merged: Valentin Radu's tree up to his release 2026.12.14.48 (commit `be19f03`; 
   showed as "Luk¨io", "Žukausko" as "´ukausko"), so names with Š š Ž ž Œ œ € now go in UTF-16 like other non-Latin-1
   names.
 
+- **The car goes to sleep again:** the plugin shuts down cleanly when iDrive ends it, and `nbt_knob` no longer asks
+  over MOST while nothing is connected (`8b619f4`). Before, some cars stayed awake after locking (#51; confirmed there
+  on an F34).
+- **Trip computer widget:** a value the cluster does not have shows as `--`, not as 65533 km or 409.3 l (`391197c`,
+  #146).
+- **CarPlay over USB:** an iPhone that comes back on USB no longer ends the session's handlers, which made every
+  further try fail until a restart (`b1e268c`); a short pause after the mode switch when the iPhone came back more
+  than once (`5893bca`); a stack overflow in the pairing check fixed (`ce8024d`).
+- **6WA detection waits for the cluster's answer:** it can take 3.3 s (`314a2ce`, #104); before, such a 6WA was taken
+  for a 6WB and showed nothing.
+- **Street names in other scripts:** names the cluster's one-byte text cannot show (Chinese, Korean, Romanian ș and ț
+  and others) go to the 6WB in UTF-16 (`343b96a`; #11, #71, #54).
+
 - **Installer:** every command is checked before it is sent: nothing outside the two installed folders, no `.` / `..`,
   no wildcards; `--dry-run` prints what would change without changing it. The slot cleanup no longer takes `.` and `..`
   for files (it removed the slot it had just written). What the code can change on the car: docs/CAR-SAFETY.md.
