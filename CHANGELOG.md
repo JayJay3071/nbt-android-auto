@@ -94,6 +94,21 @@ Of this project:
 - Kept on top of his tree: the call list on a turn of the roller. (The radio panel's skip keys, first in
   2026.12.08, are in his tree now.)
 
+From pull requests that are not in Valentin's tree yet:
+
+- **Android Auto: arrival time and distance to the destination in the 6WB's street line**, for 3 of every 10 s while
+  the next turn is more than 300 m away (SungHyun Kim, #138, ported onto the current cluster code). The file
+  `hud.notrip` in the package's folder switches it off. The author ran it on an F10 with an older tree.
+- **6WA head-up display: distance, unit and street next to the arrow**, with the file `hud-6wa` (fskop123-lab,
+  [valinet/nbt-aacp PR 53](https://github.com/valinet/nbt-aacp/pull/53)). Not driven yet.
+- **F15 head-up display layout**, with the file `cluster-f15-hud` (SFGtoha,
+  [valinet/nbt-aacp PR 10](https://github.com/valinet/nbt-aacp/pull/10), in ghreyy59's port). Tried on one F15.
+- **Less idle work:** `nbt_knob` reads its state and flag files far less often, and the call audio feeder sleeps
+  longer when there is no call (ghreyy59, [valinet/nbt-aacp PR 25](https://github.com/valinet/nbt-aacp/pull/25)).
+  Its author ran it in the emulator only.
+- The wireless test expects StartListUpdates after the control start (M.Servan YILDIZ, #119; a test script, not in
+  the package).
+
 ## 2026.12.08 (pre-release)
 
 **New base: Valentin Radu's fork.** From this version on the package is built from the tree of
