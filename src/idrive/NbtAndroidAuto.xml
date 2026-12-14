@@ -204,6 +204,7 @@
       <textIdModel id="1029" textId="145" preinst="false"/>
       <textIdModel id="1031" textId="146" preinst="false"/>
       <textIdModel id="1033" textId="147" preinst="false"/>
+      <textIdModel id="1037" textId="149" preinst="false"/>
       <textIdModel id="1035" textId="148" preinst="false"/>
       <raDataModel id="1041"/>
       <raDataModel id="1043"/>
@@ -436,6 +437,7 @@
           <label id="1028" model="1029" text="NBT AACP, CarPlay and Android Auto for BMW NBT"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1030" model="1031" text="&#169; 2026 Valentin Radu. All rights reserved."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1032" model="1033" text="https://github.com/valinet/nbt-android-auto"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1036" model="1037" text="This build: github.com/JayJay3071/nbt-android-auto"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1034" model="1035" text="This is free software, non-commercial use only."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1040" model="1041" text="Slot A (in use):"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
           <label id="1042" model="1043" text="Slot B:"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>

@@ -4,7 +4,7 @@ Versions are named after the build date of the installer payload. Since 2026-12-
 GitHub build's name (`2026.12.07.17-b345a1ff`: UTC date, run number, commit) with `+CLEAN` or `+DIRTY`; iDrive's
 Settings > About shows it for each slot.
 
-## Unreleased
+## 2026.12.14 (pre-release)
 
 Merged: Valentin Radu's tree up to his release 2026.12.14.48 (commit `be19f03`; his repository is now
 [valinet/nbt-aacp](https://github.com/valinet/nbt-aacp)). From his tree, among others
@@ -107,8 +107,9 @@ Of this project:
 - **The on-board computer in the cluster shows the phone's arrival time and distance to the destination.** While the
   phone guides, nbt_cluster sends the cluster the two messages iDrive's own navigation sends (found in a car trace of
   2026-12-14; test values appeared in the cluster of an F07 with 6WB). Android Auto: the values the phone reports
-  (reading them comes from SungHyun Kim's pull request 138). CarPlay: the iPhone's route guidance values, not
-  car-tested yet. The file `cluster.noeta` in the settings folder switches it off.
+  (reading them comes from SungHyun Kim's pull request 138; not car-tested). CarPlay: the iPhone's route guidance
+  values (car-tested 2026-12-14, F07 with 6WB). The file `cluster.noeta` in the settings folder switches it off.
+- **About page:** a line with this repository, under Valentin Radu's copyright and link, which stay as they are.
 - **Advanced: "Charge iPhone with 500 mA instead of 1 A"** (off by default, from the next connection on). CarPlay
   over USB tells the iPhone how much current it may draw; on some iPhones the connection drops right after that
   message and comes back again and again (#157, #162). Whether the current is the cause is not proven (idea and test
