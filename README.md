@@ -18,9 +18,10 @@ works too, with a small adapter or bridge board.
 > is his work: the picture path, CarPlay, the sound through the car, calls, the iDrive pages, the cluster lists and the
 > build. See [Credits](#credits). Thank you, Valentin!
 
-> **Status: community project.** Version 2026.12.08 was used in the developer's car (BMW F07, 2014) with CarPlay and
-> Android Auto on 7 and 8 December 2026; Valentin tests in his car (BMW F30). Other cars, NBT software levels and phones have had little or no testing. Read the
-> [disclaimer](#disclaimer) first.
+> **Status: community project.** A release is installed and driven in the developer's car (BMW F07, 2014, 6WB
+> cluster, no head-up display) with CarPlay and Android Auto before it is published; Valentin tests in his car
+> (BMW F30). What a release did not test is named in its release notes. What owners of other cars reported is under
+> [Compatibility](#compatibility). Read the [disclaimer](#disclaimer-and-limitation-of-liability) first.
 
 🎬 **Sneak peek:** [see it running in the car (Instagram video, an earlier version)](https://www.instagram.com/reel/DfkW1wYsB__/)
 
@@ -129,8 +130,9 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
 
 ### Steps
 
-1. **Download the installer** from [Releases](../../releases): the `.exe` on Windows, the `-python.zip` anywhere
-   else ([how to run it](installer/README.md#without-the-app-windows-macos-linux)).
+1. **Download the installer** from [Releases](../../releases): `NBT-AndroidAuto-Installer-….exe` on Windows,
+   `NBT-AndroidAuto-Python-….zip` anywhere else
+   ([how to run it, in German](installer/README.md#ohne-fertige-app-windows-macos-linux)).
 2. **Connect the laptop** with the ENET cable and turn the ignition on.
    - Make sure the car's battery is well charged first; if it's low, don't start. The install usually takes a few
      minutes. A battery charger or power supply isn't required, but use one if you have it.
@@ -262,6 +264,10 @@ dirty port on the phone or not enough power. Use a good data cable straight into
 Waze doesn't. What each cluster and head-up display shows: [docs/CLUSTER-GUIDANCE.md](docs/CLUSTER-GUIDANCE.md). On a 6WB the head-up display doesn't get them yet. The plug-in asks the cluster at every start whether it's a 6WA or a 6WB; `/fs/ram3/nbt-cluster.log`
 says what it found (`[cluster] detected …`). If that's wrong for your car, decide it yourself over SSH and restart the
 head unit: `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/cluster-6wa` (or `cluster-6wb`).
+
+**Arrival time in the cluster (Android Auto, 6WB).** While the next turn is more than 300 m away, the street line
+shows the arrival time and the distance to the destination for 3 of every 10 seconds. To switch it off:
+`touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.notrip` and restart the head unit.
 
 **6WA with a head-up display (test).** `touch /var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-6wa` and restart: the 6WA's arrow
 is also drawn into the HUD, with the distance to the turn and the street next to it (those tried on an F10, not driven
@@ -515,7 +521,7 @@ x86), ohne Zusatzhardware: scharfes Vollbild mit 1280 Pixeln Breite, Bedienung m
 das Auto als eigene Quelle, Anrufe, Titel und Abbiegehinweise im Kombiinstrument.
 
 **Seit 2026.12.08 baut das Projekt auf dem Fork von Valentin Radu auf**
-([valinet/nbt-android-auto](https://github.com/valinet/nbt-android-auto)). Fast alles, was das Paket heute kann,
+([valinet/nbt-aacp](https://github.com/valinet/nbt-aacp)). Fast alles, was das Paket heute kann,
 stammt von ihm; seine Commits stehen mit seinem Namen in der Historie. Danke, Valentin!
 
 - **Voraussetzungen:** originales NBT (kein NBT Evo), SSH-Root-Zugang mit Passwort, ENET-Kabel.
@@ -527,6 +533,10 @@ stammt von ihm; seine Commits stehen mit seinem Namen in der Historie. Danke, Va
   [installer/README.md](installer/README.md) folgen. **Wer 2026.11.28 oder älter installiert hat: zuerst
   „Deinstallieren“, neu starten, dann installieren.** Die Seite steht unter **MENU → Multimedia → CarPlay /
   Android Auto**; **BACK lange drücken** öffnet sie auch, und sie kommt von selbst, wenn ein Telefon verbunden wird.
+- **Nach der Installation die Zündung 2 Minuten anlassen:** Eine neue Version prüft sich beim ersten Start selbst.
+  Unten im Bild zählt ein roter Kasten herunter; erst wenn er grün wird, ausschalten, abschließen oder neu starten.
+  Bricht die Prüfung ab, wird diese Version nicht mehr gestartet (die vorige läuft weiter), bis man sie noch einmal
+  installiert.
 - **Ton:** läuft jetzt über USB als eigene Quelle des Autos, ohne Bluetooth. Navi-Ansagen und Antworten des
   Sprachassistenten kommen auch über das Radio. Die Seite mit Titel und Cover unter Multimedia gibt es nicht mehr;
   der Titel steht im Kombi (Rad am Lenkrad drehen oder drücken).
@@ -537,17 +547,18 @@ stammt von ihm; seine Commits stehen mit seinem Namen in der Historie. Danke, Va
 - **Navigation im Kombi:** Pfeil, Entfernung, Straße, Kreisverkehr-Ausfahrten und Spuren von Apple Karten oder
   Google Maps.
 - **Menüeintrag fehlt nach der Installation:** Das HMI lädt das Plugin nur, wenn das NBT dafür codiert ist. In HU_NBT
-  `REMOTE_HMI` = `aktiv` codieren und neu starten; reicht das nicht, die Option 6NR in den FA aufnehmen und HU_NBT neu
+  `REMOTE_HMI` und `TERMINAL_UI` = `aktiv` codieren und neu starten; reicht das nicht, die Option 6NR in den FA aufnehmen und HU_NBT neu
   codieren. Nach jedem späteren Codieren prüfen, ob `REMOTE_HMI` noch `aktiv` ist. Codieren auf eigene Gefahr, vorher
-  FA und Codierung sichern. Details: [Menu entry does not appear](#menu-entry-does-not-appear).
-- **NBT startet immer wieder neu:** Das Paket hat jetzt einen Schutz: Nach drei Starts in Folge, die jeweils
-  innerhalb von drei Minuten nach dem Start des Dienstes endeten, läuft der nächste Start ohne den Dienst. Dann das
-  Telefon abstecken. Nicht flashen oder codieren, solange das NBT neu startet. Details:
+  FA und Codierung sichern. Details: [Troubleshooting](#troubleshooting).
+- **NBT startet immer wieder neu:** Das Paket hat jetzt einen Schutz: Ein Start zählt, sobald ein Telefon da ist. Nach drei
+  solchen Starts in Folge, die jeweils innerhalb von drei Minuten endeten, läuft der nächste Start ohne den Dienst.
+  Dann das Telefon abstecken; der Start danach versucht es wieder. Nicht flashen oder codieren, solange das NBT neu startet. Details:
   [The head unit restarts again and again](#the-head-unit-restarts-again-and-again).
 - **Erste CarPlay-Verbindung:** dauert 2 bis 3 Minuten. iPhone eingesteckt und entsperrt lassen, bis es fragt, ob dem
   Gerät vertraut werden soll. Danach dauert das Verbinden etwa 10 bis 20 Sekunden.
-- **Getestet:** Version 2026.12.08 am 7. und 8. Dezember 2026 im Auto des Entwicklers (F07, 2014) mit CarPlay und
-  Android Auto; Valentin testet in seinem Auto (F30).
+- **Getestet:** Ein Release wird vor der Veröffentlichung im Auto des Entwicklers (F07, 2014, Kombi 6WB, kein
+  Head-up-Display) mit CarPlay und Android Auto installiert und gefahren; Valentin testet in seinem Auto (F30). Was
+  ein Release nicht getestet hat, steht in seinen Release Notes.
 - **Nutzung auf eigene Gefahr**, keine Gewähr.
 - **Lizenz:** Das Repository steht wie Valentins Fork unter PolyForm Noncommercial 1.0.0, soweit nichts anderes
   angegeben ist; Valentins GPL-Teile (Decoder, CarPlay, Neustart und mehr) und die eigenen Dateien dieses Projekts
