@@ -505,6 +505,7 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
 #define F_NAVIGATION 0xcc00ULL
 #define F_PHONE 0x54ULL
 #define F_MEDIA 0x8800ULL
+#define F_MEDIA_44K 0x800ULL   /* media 44.1 kHz stereo only: see media_formats() */
 #define F_MIC 0x14ULL
 #define F_8K_MONO 0x04ULL    /* the CarPlay-only call mode: telephony at the NAD links' rate (cp_tel.c) */
 #define F_16K_MONO 0x10ULL
@@ -529,6 +530,18 @@ static void format(struct bp* list, int type, const char* audio_type, unsigned l
  * (oem_icon_car: the NBT's iPod logo, read from the head unit at each start; no picture is shipped); a plain round
  * one drawn here. Not car-tested. */
 #define OEM_DIR "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
+
+/* Wired media formats (2026-12-13). The main output on input_multich_0 (f3) plays 16-bit 44.1 kHz, and with both rates
+ * offered the iPhone sent music at 44.1 kHz mostly, but at times at 48 kHz (a user's log, 2026-12-12: media switched
+ * to 48000 Hz in the middle of a drive), which then had to be converted. With 44.1 kHz only, the iPhone's music reaches
+ * the amplifier bit for bit (cp_audio.c). Another media output (stereo, 48 kHz): both rates, as before. The package
+ * file carplay.media-48k offers both again. Not car-tested. */
+static unsigned long long media_formats(void)
+{
+    if (!g_opt.media_out || !strstr(g_opt.media_out, "multich") || access(OEM_DIR "carplay.media-48k", F_OK) == 0)
+        return F_MEDIA;
+    return F_MEDIA_44K;
+}
 static unsigned png_crc(const unsigned char* p, unsigned n, unsigned c)
 {
     static unsigned t[256];
@@ -836,7 +849,9 @@ static struct bp* info_plist(void)
         format(list, 101, "compatibility", navigation, 0);
         format(list, 100, "default", assistant, mic);
         format(list, 100, "alert", navigation, 0);
-        format(list, 100, "media", F_MEDIA, 0);
+        format(list, 100, "media", media_formats(), 0);
+        say("airplay: /info media LPCM %s", media_formats() == F_MEDIA_44K ? "44.1 kHz only (bit for bit to the car)" :
+            "44.1 / 48 kHz");
         format(list, 100, "telephony", phone, phone_mic);
         format(list, 100, "speechRecognition", assistant, mic);
         format(list, 101, "default", navigation, 0);
@@ -1062,7 +1077,10 @@ static void pair_verify(struct session* s, const struct request* q, struct respo
         const unsigned char* ltpk;
         const int k = tlv_get(q->body, q->body_n, T_DATA, data, sizeof(data));
         nonce_label(nonce, "PV-Msg03");
-        if (k < 16 || aead_open(s->verify_key, nonce, 0, 0, data, (unsigned)k, sub)) {
+        /* data (300) holds more than sub (200), and mbedtls_chachapoly_auth_decrypt writes all k - 16 bytes before it
+         * checks the tag: a longer T_DATA ran past sub on the stack, before pairing is checked. A real M3 is about
+         * 120 bytes (T_ID, T_SIG, the tag). */
+        if (k < 16 || (unsigned)k - 16 > sizeof(sub) || aead_open(s->verify_key, nonce, 0, 0, data, (unsigned)k, sub)) {
             say("airplay: pair-verify M3 not authentic");
             tlv_error(a, 4);
             return;

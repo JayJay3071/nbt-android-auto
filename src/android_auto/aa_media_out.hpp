@@ -9,7 +9,8 @@
 //   ch 9  media      48 kHz stereo
 //   ch 8  guidance   48 kHz mono (NBT_GUIDANCE_RATE), navigation prompts
 //   ch 16 system     16 kHz mono (if the phone uses it)
-// Mono is doubled, other rates are interpolated to 48 kHz. Media is turned down while a prompt or system sound plays.
+// Mono is doubled, other rates are converted to 48 kHz (polyphase filter, ../carplay/hq_resample.h). Media is turned
+// down while a prompt or system sound plays.
 // Each stream waits for a small reserve before it plays (and again after running dry), and media is cut back when the
 // phone has queued more than ~0.5 s, so the delay stays short.
 //

@@ -13,7 +13,9 @@ What it changes on the head unit (and nothing else):
 Slots (user 2026-12-06): an install goes into one slot, by default the one not running, so the running version stays
 as the fallback; --slot a|b (or the window's Slot field) chooses. The slot's "unproven" mark is set first, then the
 files are written, then the mark is removed and the slot file names the slot: the loader never starts a half-written
-slot, and a slot whose start did not run 2 minutes (a crash) is not started again. Every file is written as
+slot, and a slot whose start did not run 2 minutes (a crash) is not started again; once it has run 2 minutes, the
+plugin leaves "proven" in it and its starts are no longer checked (user 2026-12-11), until the next install into it
+removes "proven". Every file is written as
 <name>.tmp, read back and compared byte by byte, and only then renamed into place. The loader and the manifest change
 together: written into NbtAndroidAutoRT/plugin.new and swapped in with two renames. Uninstall removes exactly these
 two directories. In memory only (gone at the next reboot): the loader's link /fs/ram3/nbt-aa-slot, boot.sh's link of
@@ -53,7 +55,9 @@ PLUGIN_DIR = '/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto'
 SLOT_FILE = RT_DIR + '/slot'                    # "a" / "b": the slot the loader starts
 SLOT_INFO = '/fs/ram3/nbt-aa-slot-info'         # the loader, this boot: running=a|b|none|disabled
 SLOT_LINK = '/fs/ram3/nbt-aa-slot'              # the loader's link to the running slot
+NATIVE_DIR = '/fs/ram3/nbt-aa-native'           # native_service's folder in RAM: its programs' logs of this boot
 SLOT_MARK = 'unproven'
+SLOT_PROVEN = 'proven'                          # the plugin, after the slot's first 2 minutes: no mark from then on
 
 # --------------------------------------------------------------------------------------------------------------------
 # The safety net (user 2026-12-07, after the slot cleanup ran rm -rf on <slot>/. and <slot>/..): every command is
@@ -61,35 +65,68 @@ SLOT_MARK = 'unproven'
 # loader's two RAM files); no '.' or '..' in a path, no wildcards, no variables, a relative path only after a cd into
 # our folders; slay only for our own programs. Anything else is refused and nothing of that command reaches the head
 # unit. The dry run (--dry-run) sends only the commands that read (READS) and prints the others.
+# Also refused (2026-12-11; each of these got through before, test_installer_guard.py): a program the installer does
+# not run (reboot, dd, ... were not looked at, only the programs in CHANGES and slay were), a command substitution
+# (` or $( outside single quotes), a quoted operator ('&&' is a word to the shell, a separator to shlex: it hid
+# "rm -rf '<ours>/x' '&&' cat /opt" as cat), an operator shlex returns as one run (');' and '&&(' hid the rm after them
+# among the words before them; '>|' and '&>' write to a file), a slay naming any program not ours (only the last name
+# was looked at); a cd counts only for what follows it with && (cd x || rm y, (cd x); rm y run rm elsewhere).
 CHANGES = {'rm', 'rmdir', 'mv', 'cp', 'touch', 'mkdir', 'chmod', 'ln'}
-READS = {'uname', 'test', 'ls', 'cksum', 'cat', 'pidin', 'grep', 'sed', 'true'}
+READS = {'uname', 'test', 'ls', 'cksum', 'cat', 'pidin', 'grep', 'sed', 'true', 'sloginfo', 'tail'}
+OTHERS = {'cd', 'echo', 'slay'}                 # the only other programs the installer runs (checked below)
 OUR_PROGRAMS = {'native_service', 'nbt_cluster'}
 SEPARATORS = {'&&', '||', ';', '(', ')', '|', '&'}
+OPERATOR_CHARS = '();<>|&'                      # shlex's punctuation_chars
 
 
 def simple_commands(command):
-    """[(words, redirect targets)] of a shell command line, split at && || ; ( ) | &."""
+    """[(words, redirect targets, the separator after it)] of a shell command line, split at && || ; ( ) | &.
+    ValueError for an operator the check does not know."""
     lex = shlex.shlex(command, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
-    result, words, targets, redirect = [], [], [], False
+    result, words, targets, redirect = [], [], [], None
     for token in list(lex) + [';']:
         if token in SEPARATORS:
             if words or targets:
-                result.append((words, targets))
+                result.append((words, targets, token))
             words, targets = [], []
-        elif token in ('>', '>>'):
-            redirect = True
+        elif token in ('>', '>>', '>&'):
+            redirect = token
         elif redirect:
-            targets.append(token)
-            redirect = False
+            if not (redirect == '>&' and (token.isdigit() or token == '-')):   # 2>&1: a descriptor, no file
+                targets.append(token)
+            redirect = None
+        elif token and all(c in OPERATOR_CHARS for c in token):
+            raise ValueError('a shell operator the check does not follow: %s' % token)
         else:
             words.append(token)
     return result
 
 
+def live_syntax(command):
+    """A command substitution (` or $( outside single quotes) or a quoted operator in command, or None."""
+    state, start, i = None, 0, 0
+    while i < len(command):
+        c = command[i]
+        if state != "'" and c == '\\':
+            i += 2
+            continue
+        if state != "'" and (c == '`' or command.startswith('$(', i)):
+            return 'a command substitution'
+        if c in '\'"' and state in (None, c):
+            if state and command[start:i] and all(p in OPERATOR_CHARS for p in command[start:i]):
+                return 'a quoted shell operator: %s' % command[start - 1:i + 1]
+            state, start = (None if state else c), i + 1
+        i += 1
+    return None
+
+
 def refused(command, root=''):
     """Why command must not be sent, or None."""
     allowed = [RT_DIR, PLUGIN_DIR, SLOT_LINK, SLOT_INFO] + ([root + RT_DIR, root + PLUGIN_DIR] if root else [])
+    problem = live_syntax(command)
+    if problem:
+        return problem
     try:
         commands = simple_commands(command)
     except ValueError as exc:
@@ -110,7 +147,11 @@ def refused(command, root=''):
             return 'outside our folders: %s' % path
         return None
 
-    for words, targets in commands:
+    last = '&&'
+    for words, targets, after in commands:
+        if last != '&&':
+            cwd = None                             # a cd holds only for what follows it with &&
+        last = after
         while words and '=' in words[0] and not words[0].startswith('/'):
             words = words[1:]                      # VAR=value before the program
         for target in targets:
@@ -122,6 +163,8 @@ def refused(command, root=''):
         if not words:
             continue
         verb, args = posixpath.basename(words[0]), [w for w in words[1:] if not w.startswith('-')]
+        if verb not in CHANGES | READS | OTHERS:
+            return 'a program the installer does not run: %s' % verb
         if verb == 'cd':
             problem = outside(args[0]) if args else 'cd without a folder'
             if problem:
@@ -139,7 +182,8 @@ def refused(command, root=''):
                 if problem:
                     return '%s: %s' % (verb, problem)
         elif verb == 'slay':
-            if not args or args[-1] not in OUR_PROGRAMS:
+            names = [w for i, w in enumerate(words[1:], 1) if not w.startswith('-') and words[i - 1] != '-s']
+            if not names or any(n not in OUR_PROGRAMS for n in names):
                 return 'slay of a program that is not ours: %s' % ' '.join(words)
     return None
 
@@ -150,7 +194,7 @@ def reads_only(command):
         commands = simple_commands(command)
     except ValueError:
         return False
-    for words, targets in commands:
+    for words, targets, _ in commands:
         if any(t not in ('/dev/null',) for t in targets):
             return False
         if words and posixpath.basename(words[0]) not in READS:
@@ -222,6 +266,10 @@ T = {
     'slot_none': ('keiner', 'none'),
     'slot_done': ('Slot %s ist komplett und wird ab dem naechsten Start verwendet.',
                   'Slot %s is complete and is used from the next start on.'),
+    'logs_pending': ('Achtung: Version %s ist installiert, laeuft aber noch nicht, diese Logs sind von der alten. Erst '
+                     'die Head Unit neu starten (Knopf "Head Unit neu starten"), dann die Logs erneut speichern.',
+                     'Note: version %s is installed but not running yet, so these logs are of the old one. Reboot the '
+                     'head unit first (the "Reboot head unit" button), then save the logs again.'),
     'old_payload': ('Das Paket ist von vor den Slots (2026-12-06): mit make_payload.py neu bauen.',
                     'The package is from before the slots (2026-12-06): rebuild it with make_payload.py.'),
 }
@@ -297,7 +345,11 @@ class Nbt:
                 out.extend(channel.recv(65536))
             while channel.recv_stderr_ready():
                 err.extend(channel.recv_stderr(65536))
-            if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
+            # done at EOF, not at the exit status: OpenSSH sends that as soon as the command exits, ahead of output
+            # still in its buffer (session.c, session_exit_message), so a 1 MB read-back came back short whenever
+            # the link was slower than the head unit (against a local OpenSSH behind 100 Mbit: every time)
+            if (channel.eof_received or channel.closed) and channel.exit_status_ready() \
+                    and not channel.recv_ready() and not channel.recv_stderr_ready():
                 break
             if time.monotonic() > deadline:
                 channel.close()
@@ -322,7 +374,7 @@ class Nbt:
         _, back, _ = self.run("cat '%s'" % tmp)
         if back != data:
             self.run("rm -f '%s'" % tmp, check=False)
-            raise InstallError('Read-back mismatch: ' + target)
+            raise InstallError('Read-back mismatch: %s (%d of %d bytes back)' % (target, len(back), len(data)))
         self.run("chmod %s '%s' && mv '%s' '%s'" % (mode, tmp, tmp, target))
 
 
@@ -485,8 +537,9 @@ def install(nbt, log, root='', force=False, slot=None):
     for entry in manifest['files']:
         entry = dict(entry, path=root + entry['target'].replace('{slot}', '%s/slot-%s' % (RT_DIR, target)))
         (plugin if entry['path'].startswith(root + PLUGIN_DIR + '/') else rest).append(entry)
-    # 1. the mark first: from here until the slot is complete, the loader does not start it
-    nbt.run("mkdir -p '%s' && touch '%s/%s'" % (slot_dir, slot_dir, SLOT_MARK))
+    # 1. the mark first: from here until the slot is complete, the loader does not start it; "proven" goes, the new
+    #    version proves itself again (2 minutes, aa_loader.c)
+    nbt.run("mkdir -p '%s' && touch '%s/%s' && rm -f '%s/%s'" % (slot_dir, slot_dir, SLOT_MARK, slot_dir, SLOT_PROVEN))
     for directory in sorted({e['path'].rsplit('/', 1)[0] for e in rest}):
         nbt.run("mkdir -p '%s'" % directory)     # every target directory exists before the first write
     skipped = write_files(nbt, log, rest, force)
@@ -545,6 +598,32 @@ def uninstall(nbt, log, root=''):
     log(tr('done_uninstall'))
 
 
+def newest_logs(names, kind, count=2):
+    """The count newest session logs of a kind among names: <kind>-<session>.log, the session counting up."""
+    found = sorted((int(n[len(kind) + 1:-4]), n) for n in names
+                   if n.startswith(kind + '-') and n.endswith('.log') and n[len(kind) + 1:-4].isdigit())
+    return [n for _, n in found[-count:]]
+
+
+def pending_version(slot_info, slot_file, boot_log, slot_versions):
+    """The version installed since this boot began, which only a reboot starts; None when the one running is the one
+    installed. slot_info: the loader's file of this boot (running=, selected=; missing: no loader ran, as with a
+    package from before the slots); slot_file: the slot file now; boot_log: boot.sh's log of this boot ("version V
+    (slot-x)" at each start of it); slot_versions: the text of each slot's version file, by slot letter.
+    (2026-12-13, issue 147 downstream: .31 installed without a reboot, so the saved logs were all of the old package.)"""
+    info = dict(line.split('=', 1) for line in slot_info.splitlines() if '=' in line)
+    now = 'b' if slot_file.strip().lower().startswith('b') else 'a'
+    installed = (slot_versions.get(now) or '').strip().split('\n')[0].strip()
+    if not installed:
+        return None
+    if 'running' not in info or info.get('selected') != now:
+        return installed                 # no loader at this boot, or the slot file changed since: an install since
+    started = [line.split()[1] for line in boot_log.splitlines() if line.startswith('version ') and len(line.split()) > 1]
+    if info.get('running') == now and started and started[-1] != installed:
+        return installed                 # the running slot was written again since
+    return None                          # (running another slot than the selected one: the loader's fallback)
+
+
 def save_logs(nbt, log, target_zip, root=''):
     nbt.root = root
     sources = []
@@ -552,21 +631,48 @@ def save_logs(nbt, log, target_zip, root=''):
         if nbt.run("test -d '%s'" % directory, check=False)[0] == 0:
             sources += [directory + '/' + name for name in listing(nbt, directory)]
     sources += ['/fs/ram3/nbt-aa-plugin.log', '/fs/ram3/nbt-aa-boot.log', '/fs/ram3/nbt-aa-state', '/fs/ram3/nbt-cluster.log',
-                '/fs/ram3/nbt-aa-native/native.log', SLOT_INFO, root + SLOT_FILE, root + RT_DIR + '/slot-a/version',
+                NATIVE_DIR + '/native.log', SLOT_INFO, root + SLOT_FILE, root + RT_DIR + '/slot-a/version',
                 root + RT_DIR + '/slot-b/version', root + RT_DIR + '/vid.dpi', '/fs/ram3/nbt-reboot.log',
                 root + RT_DIR + '/boot.guard', root + RT_DIR + '/boot.guard.log']   # boot.sh's restart guard
+    # this boot's session logs as they are now, from RAM (2026-12-13): logs/ has only the copy boot.sh makes when the
+    # state changes (<kind>-last.log: not the end of a session still running, and of two sessions only the last), and
+    # knob-tail.log 200 lines, often only MOST traffic. The two newest of each kind and the end of knob.log. (With
+    # persistent logging they are in logs/ and none is in RAM.)
+    if not root:
+        names = listing(nbt, NATIVE_DIR)
+        for kind in ('carplay', 'nbt_decoder', 'capture'):
+            sources += [NATIVE_DIR + '/' + name for name in newest_logs(names, kind)]
     count = 0
+    texts = {}
     with zipfile.ZipFile(target_zip, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sources:
             code, data, _ = nbt.run("cat '%s'" % path, check=False)
             if code == 0:
                 archive.writestr(path.lstrip('/'), data)
+                texts[path] = data.decode('utf-8', 'replace')
                 count += 1
+        if not root:
+            code, data, _ = nbt.run("tail -4000 '%s/knob.log'" % NATIVE_DIR, check=False)
+            if code == 0 and data:
+                archive.writestr(NATIVE_DIR.lstrip('/') + '/knob.log', data)
+                count += 1
+        pending = None if root else pending_version(
+            texts.get(SLOT_INFO, ''), texts.get(SLOT_FILE, ''), texts.get('/fs/ram3/nbt-aa-boot.log', ''),
+            {s: texts.get(RT_DIR + '/slot-%s/version' % s, '') for s in 'ab'})
         _, data, _ = nbt.run('uname -a; ls -l %s %s/slot-a %s/slot-b %s; pidin 2>&1 | grep -e native_service -e nbt_ '
                              '-e NmeCmdLine' % (root + RT_DIR, root + RT_DIR, root + RT_DIR, root + PLUGIN_DIR),
                              check=False)
+        if pending:
+            data = ('installed, not running yet: %s\n' % pending).encode() + data
         archive.writestr('overview.txt', data)
+        # the system log as it is now, unfiltered: logs/slog-tail.txt keeps only display and audio lines, so the USB
+        # (io-usb, vdev-medialaunch) and camera lines (DECODER.md: "missed frame mode on" before "NEW STREAM") were
+        # never in a ZIP
+        _, data, _ = nbt.run('sloginfo 2>/dev/null | tail -3000', check=False)
+        archive.writestr('slog.txt', data)
     log('%d files saved: %s' % (count, target_zip))
+    if pending:
+        log(tr('logs_pending') % pending)
 
 
 def _enet_source(nbt_host):

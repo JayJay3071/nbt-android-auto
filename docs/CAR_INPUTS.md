@@ -513,6 +513,28 @@ FORK-CHANGES.md "Logs"), and the storage's size and free space there.
 
 **Send back:** the page's grey lines, and the output of steps 3 and 4.
 
+## stability-notice
+
+**Unknown:** whether the stability notice (docs/DECODER.md "Stability notice") shows over iDrive from boot, in the
+right colours, without making iDrive lag, and whether reverse still hides it in time. Car 2026-12-11 (its first
+version): over CarPlay / Android Auto only, blue instead of red, the phone's picture stuttering; the colour and the
+stutter are fixed since, why it did not show over iDrive is not known (step 5's lines say what nbt_decoder did).
+
+**In the car,** install this version (the notice only comes in a new version's first 2 minutes), with the engine
+running and no phone connected:
+
+1. After the installer's reboot: does the red box appear at the bottom over iDrive, and when (the counter's value)?
+   Is the text red (or blue: then red and blue are swapped in the palette)? Does iDrive lag or flicker while it is up?
+2. Engage reverse while it shows: the box goes, the camera comes, no reset.
+3. Connect the phone before the 2 minutes are over: the box over the phone's picture, translucent.
+4. At the end: 10 s in green, then gone; the next boot shows nothing.
+5. The logs:
+```
+%CAR% "grep -e notice -e 'boot picture' /fs/ram3/nbt-aa-native/nbt_decoder-*.log; grep -e 'nbt_decoder now' /fs/ram3/nbt-aa-native/*.log; grep -e proven -e notice /fs/ram3/nbt-aa-plugin.log"
+```
+
+**Send back:** the answers to 1-4 (a photo of the box if you can) and the output of step 5.
+
 ## How the answers come back
 
 Paste the outputs into the conversation (or attach the files fetched with `%CAR% "cat ..." > file`), each under the

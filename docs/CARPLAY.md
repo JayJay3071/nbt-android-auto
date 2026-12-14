@@ -21,9 +21,30 @@ of the car. Unplugging it ends the session; plugging it in again starts a new on
 | `carplay.off` | Apple devices are left to the car's own iPod / USB audio support, as before |
 | `carplay/` | The pairing with the iPhone (`pair-*`) and the car's AirPlay identity and paired iPhones (`airplay-*`). Deleting it makes the iPhone ask "Trust" again |
 | `carplay.rounded` | "Prefer rounded corners" (Advanced): CarPlay's own rounded corners; without it (the default) square ones, from the next connection on (2026-12-03, not car-tested) |
+| `carplay.media-48k` | Wired music offered at 44.1 and 48 kHz, as before 2026-12-13. Without it (the default, on `f3`) only 44.1 kHz, the amplifier's own rate, so the music arrives bit for bit (see Sound below; not car-tested) |
+| `audio-linear` | Both programs convert other rates by a straight line between two samples, as before 2026-12-13, instead of the filter (Sound below): only if the head unit's CPU struggles |
 
 If `nbt_carplay` ends early three times in a row, the iPhone is left alone until it is unplugged. Log of each session:
 `/fs/ram3/nbt-aa-native/carplay-<session>.log`.
+
+## Sound
+
+The amplifier's input on `f3` (`input_multich_0`) is 16-bit, 44.1 kHz, CD quality, so that is the ceiling.
+- Wired CarPlay music: `/info` offers only 44.1 kHz for media (2026-12-13), and nbt_carplay's mix runs at 44.1 kHz, so
+  at the level setting's 0 dB every sample reaches the amplifier as the iPhone sent it, bit for bit (below 0 dB each
+  sample is only scaled; above it the loudness limiter works). Log: `airplay: /info media LPCM 44.1 kHz only`.
+- Everything at another rate (Android Auto's music, always 48 kHz; prompts, Siri and speech streams; wireless CarPlay;
+  the prompt output at 48 kHz) goes through one polyphase windowed-sinc filter (`src/carplay/hq_resample.h`): flat to
+  20 kHz within 0.0001 dB, images and aliases at least 100 dB down, linear phase, under 1 ms delay. Until 2026-12-13
+  it was a straight line between two samples: -5.3 dB at 20 kHz and, for a 10 kHz tone, everything else only 22 dB
+  below it. Measured by `src/carplay/test_hq_resample_host.c`; the whole way to the amplifier, sample by sample, by
+  `test_audio_rate_host.c` and `src/android_auto/test_aa_audio_host.cpp`.
+- CPU: the filter's sums run in SSE (the NBT's Atom has it: nbt_decoder logs `SIMD SSE2 SSSE3`), and at 0 dB the mix
+  and the level stage skip work they did before (the limiter's crossover, float to int of whole numbers), so at 0 dB
+  the sound path costs less than before: on a PC, x87 build as for the NBT, wired CarPlay music about half, Android
+  Auto music about 30 % less. A unit without SSE does the sums on the x87 unit (the filter then costs about 4 times
+  as much).
+- Calls keep their own path (the car's call audio).
 
 ## How it works
 
@@ -260,7 +281,7 @@ the keys come from nbt_knob's `input.fifo`, as for Android Auto. One run = one i
 
 | Part | What it does |
 | --- | --- |
-| `cp_usb.c` | The CarPlay configuration (vendor request 0x52 if needed), the multiplexor's pipes, the NCM function's data interface (alternate 1) and its MAC address. If the USB stack does not report the new interfaces within 3 s, it connects again. An iPhone plugged in at boot is taken by the car's iPod handlers (`io-fs-media` / `io-audio -dipod`, started by `vdev-medialaunch`); when an interface is held ("Resource busy"), the handlers of the device that said so are ended. An iPhone that keeps re-connecting is waited for (2 s without a change) and its removed instances are skipped, so a gone device number no longer counts as held (reported in PR #5, bench NBT_L15184A; not car-tested) |
+| `cp_usb.c` | The CarPlay configuration (vendor request 0x52 if needed), the multiplexor's pipes, the NCM function's data interface (alternate 1) and its MAC address. If the USB stack does not report the new interfaces within 3 s, it connects again. An iPhone plugged in at boot is taken by the car's iPod handlers (`io-fs-media` / `io-audio -dipod`, started by `vdev-medialaunch`); when an interface is held ("Resource busy"), the handlers of the device that said so are ended. An iPhone that keeps re-connecting is waited for (2 s without a change) and its removed instances are skipped, so a gone device number no longer counts as held (reported in PR #5, bench NBT_L15184A; not car-tested); the same wait after the vendor request when it came back more than once (JayJay3071/nbt-android-auto #82, a bench, and #21, cars: all 26 such requests failed; not car-tested) |
 | `cp_lockdown.c` | Multiplexor, lockdown, pairing (the record is kept; an iPhone that forgot it is paired again), TLS session (its contexts freed after a failed handshake, before a session is started again and at the end), `com.apple.carkit.service` |
 | `cp_iap2.c`, `cp_acp.c` | iAP2 link, identification, authentication with the chip, power, subscriptions, HID media remote, CarPlayStartSession for each CarPlayAvailability; NowPlaying -> `/fs/ram3/nbt-aa-media`; CallStateUpdate -> the call state (an update with an empty or unknown status is ignored, the state stays: 2026-12-03, not car-tested) |
 | `cp_ncm.c`, `cp_net_lwip.c`, `lwip_port/` | NTB16 blocks <-> Ethernet frames <-> lwIP 2.2.1 inside the process (the car's network is not touched), IPv6 link-local address from the MAC. Frames out go through a queue of 128 and a sender thread of their own, so a slow USB write never holds lwIP's thread (a full queue drops the frame, TCP sends it again; 2026-12-03, host-tested with `test_ncm_host.c`, not car-tested) |

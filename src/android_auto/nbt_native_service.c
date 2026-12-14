@@ -756,6 +756,29 @@ static void drive_side(void)
     }
 }
 
+/* ---- "Audio source" (Advanced, 2026-12-13) --------------------------------------------------------------------------- */
+
+/* Which main audio source the phone's sound plays as (Advanced > Audio source, the plugin's selection page): F3, iDrive's
+ * Online Entertainment 1 on io-amp input input_multich_0 (8 channels, 44.1 kHz; the default since 2026-12-06), or F6 on
+ * input_stereo_1 (2 channels, 48 kHz; until 2026-12-06, as in 2026.12.04). A car where 2026.12.09 played no sound while
+ * 2026.12.04 did can try F6 this way, without another build. Package file audio-source: "f6" = F6, else F3 (no file).
+ * Read once at the start: the children (the Android Auto core's aa_media_out, nbt_carplay, nbt_knob) take it from the
+ * environment set below, so a change applies after a reboot (or a service restart). Variables set by the caller win, as
+ * before. With F6 the plugin leaves Multimedia's Online Entertainment row alone (its source is F3). */
+#define AUDIO_SOURCE_PKG "/var/opt/hmi/data/rw/NbtAndroidAutoRT/audio-source"
+
+static int audio_source_f6(void)
+{
+    char b[16] = "";
+    FILE* f = fopen(AUDIO_SOURCE_PKG, "r");
+    if (f) {
+        if (!fgets(b, sizeof(b), f))
+            b[0] = 0;
+        fclose(f);
+    }
+    return !strncmp(b, "f6", 2) || !strncmp(b, "F6", 2);
+}
+
 /* ---- "Android Auto DPI" (Advanced, user 2026-12-08) ------------------------------------------------------------------ */
 
 /* The size of the phone's interface: the density in the service discovery (NBT_VID_DPI for the core, its fields 5 and
@@ -840,10 +863,17 @@ int main(int argc, char** argv)
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
     signal(SIGPIPE, SIG_IGN);
-    /* one instance only */
+    /* one instance only. The lock holds our pid: it is removed only at the end below, so a native_service that is killed
+     * or crashes leaves it, and boot.sh tells such a lock from a running service by the pid (2026-12-13) */
     lock = open("service.lock", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (lock < 0)
         return 2;
+    {
+        char pid[16];
+        const int n = snprintf(pid, sizeof(pid), "%d\n", (int)getpid());
+        if (n > 0 && write(lock, pid, (size_t)n) < 0) {
+        }
+    }
     close(lock);
     /* annexb.fifo stays while a kept nbt_decoder waits on it */
     if ((mkfifo("annexb.fifo", 0600) && errno != EEXIST) || (mkfifo("raw.fifo", 0600) && errno != EEXIST))
@@ -904,8 +934,9 @@ int main(int argc, char** argv)
      * the runtime directory brings back the cable setup: no media channel (the phone plays on its own jack), the
      * Android Auto source is AUX (bb) and choosing AUX opens Android Auto, as before. */
     if (access("media-jack", F_OK) != 0) {
+        const int f6 = audio_source_f6();   /* Advanced > Audio source (see audio_source_f6) */
         setenv("NBT_SDR_DROP", "2,4", 1); /* services not offered to the phone (see NBT-AAD sdr_builder) */
-        setenv("NBT_AA_MEDIA_OUT", "input_multich_0", 0);
+        setenv("NBT_AA_MEDIA_OUT", f6 ? "input_stereo_1" : "input_multich_0", 0);
         /* keep channel 8 a GUIDANCE sink (car 2026-11-18: the NBT-AAD SDR builder retypes it to SYSTEM_AUDIO in its
          * Bluetooth audio mode, "nav prompts over Bluetooth"; without Bluetooth audio the phone then spoke the
          * navigation prompts on its own speaker) */
@@ -914,8 +945,11 @@ int main(int argc, char** argv)
          * = only on Android Auto's own source */
         if (access("prompts-off", F_OK) != 0) setenv("NBT_AA_PROMPT_OUT", "input_stereo_3", 0);
         else { unsetenv("NBT_AA_PROMPT_OUT"); setenv("NBT_PROMPT_CONN", "0", 1); }
-        setenv("NBT_AUX_SOURCE", "f3", 0);
-        setenv("NBT_AUX_OPENS_AA", "1", 0);
+        setenv("NBT_AUX_SOURCE", f6 ? "f6" : "f3", 0);
+        /* F6 has no row in iDrive's Multimedia: choosing it there opens nothing (as 2026.12.04: 0) */
+        setenv("NBT_AUX_OPENS_AA", f6 ? "0" : "1", 0);
+        printf("[native] audio source %s: %s (package file audio-source%s)\n", f6 ? "F6" : "F3",
+               getenv("NBT_AA_MEDIA_OUT"), f6 ? " f6" : ": none, the default");
     } else {
         setenv("NBT_SDR_DROP", "2,4,9", 1);
         unsetenv("NBT_AA_MEDIA_OUT");
@@ -1147,6 +1181,19 @@ int main(int argc, char** argv)
             while (!stopping && ms() < until)
                 usleep(100000);
         }
+    }
+    /* iDrive is ready (user 2026-12-11, the stability notice): from now on nbt_decoder may set up its car stream
+     * without a phone (hmi.ready, in this RAM folder for the rest of the boot). While a new version is being checked
+     * (/fs/ram3/nbt-aa-notice, written by the plugin for its first 2 minutes) nbt_decoder starts now instead of with
+     * the first phone: its boot picture sets up the stream, so the notice shows over iDrive too (nbt_decoder.c, "the
+     * stability notice"). Otherwise (a proven version) nothing here: it starts with the first session, as before. */
+    if (dmode && !stopping && access("/fs/ram3/nbt-aa-notice", F_OK) == 0) {
+        const int fd = open("hmi.ready", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd >= 0)
+            close(fd);
+        printf("[native] a new version is being checked: nbt_decoder now, for the notice over iDrive\n");
+        if (!decoder_ready(&ndec, ndargv, 0))
+            printf("[native] nbt_decoder not ready after its start: again with the first session\n");
     }
 
     /* ---- one Android Auto session per loop pass ---- */

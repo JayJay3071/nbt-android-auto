@@ -1,14 +1,27 @@
 # Contributing
 
 Thanks for wanting to help! This project started as one person's experiment on one car. It gets better with every
-car, phone and pair of hands. Issues and pull requests are welcome in **English or German**.
+car, phone and pair of hands. Discussions and pull requests are welcome in **English or German**.
 
-Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me** (also PayPal for donations).
+Questions or suggestions that do not fit a discussion: **androidauto.nbt@proton.me** (also PayPal for donations).
+
+## Where to report what
+
+Only maintainers open issues: each issue is a confirmed bug or an agreed change, ready to work on. Everything else
+starts in [Discussions](../../discussions):
+
+- **A bug**: [Bug Reports](../../discussions/new?category=bug-reports), with the steps to reproduce it. A maintainer
+  turns it into an issue once it is confirmed. Many problems turn out to be the car's coding or setup; those get an
+  answer in the discussion.
+- **How a release works on your car**: [Compatibility Reports](../../discussions/new?category=compatibility-reports).
+- **A feature idea**: [Ideas](../../discussions/new?category=ideas).
+- **A question**: [Q&A](../../discussions/new?category=q-a).
 
 ## Ways to help
 
-- **Test on your car** and report the result, good or bad: car model, build year, NBT software level (I-Stufe),
-  phone, and the diagnostic ZIP from the installer. "Works on my F30 from 2015" is valuable information too.
+- **Test on your car** and report the result, good or bad, in
+  [Compatibility Reports](../../discussions/new?category=compatibility-reports). "Works on my F30 from 2015" is
+  valuable information too.
 - **Fix bugs or add features** (see below).
 - **Improve the documentation**: setup steps that were unclear to you are worth a pull request.
 
@@ -32,7 +45,8 @@ Questions or suggestions that do not fit an issue: **androidauto.nbt@proton.me**
 
 - Read the safety rules in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#safety-rules-learned-the-hard-way). Some
   experiments restart the head unit; a few rules keep the car usable.
-- For larger changes, open an issue first so we can agree on the approach.
+- For larger changes, start a discussion in [Ideas](../../discussions/new?category=ideas) first so we can agree on
+  the approach.
 
 ## Pull requests
 

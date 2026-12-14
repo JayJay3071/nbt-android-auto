@@ -4,8 +4,9 @@
 // (device 0x0101, FBlock 0x82 "HUDTerminal", inst 00; see docs/CLUSTER-HUDTERMINAL.md). Car-verified commands
 // (OpType 6 StartResultAck, tx 4, payload = instance u16 + parameters):
 //   204 [inst][0|1]                  visibility (0x17 = whole guidance area)
-//   210 [inst][01 ISO-8859-15 text 00]  text: 0x1A street (top line, right-aligned, ~15 chars), 0x1B distance (big,
-//                                    ~5 chars), 0x1C unit (small, ~3 chars)
+//   210 [inst][01 Latin-1 text 00]    text: 0x1A street (top line, right-aligned, ~15 chars), 0x1B distance (big,
+//                                    ~5 chars), 0x1C unit (small, ~3 chars); a street outside Latin-1 as
+//                                    [00 UTF-16BE text 00 00] (cluster_text.hpp)
 //   21D [inst][item][03 filled | 02 line][n][n x (x i16, y i16)]   polygon / polyline (0x1F: junction-view plane, in
 //                                    perspective, about 233 x 206, visible from y ~70 down)
 //   21B [inst][colour 0..19]         colour of the following items
@@ -19,6 +20,9 @@
 // Reads /fs/ram3/nbt-aa-native/nav.state (written by the AA session from the phone's navigation status).
 // usage: nbt_cluster [--seconds N]      Needs LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib (DSI library).
 #include "most/client.hpp"
+#include "cluster_text.hpp"
+#include "cluster_arrows.hpp"
+#include "cluster_detect.hpp"
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -46,8 +50,22 @@ const unsigned kArea = 0x17, kStreet = 0x1a, kDist = 0x1b, kUnit = 0x1c, kDraw =
 // big distance (0x03), small unit (0x04), overall container (0x01); no street, road shield, lanes or distance bar.
 const unsigned k6waArea = 0x01, k6waDist = 0x03, k6waUnit = 0x04, k6waDrawA = 0x05, k6waDrawB = 0x06;
 bool g_6wa = false;
-volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1;
-const int kNear = 1000;                              // metres: the maneuver arrow only from here on
+// 6WA + windscreen HUD (F31, discussion 38): the factory navigation draws the HUD arrow into a second double-buffer
+// 0x07/0x08 inside the same 82/00; the iDrive "HUD navigation" setting decides which display renders: ON = HUD shows
+// 0x07/0x08 and the cluster's nav area stays blank, OFF = cluster shows 0x05/0x06. The factory always draws both pairs.
+// ImageGetSize (C04) answers op=F 05 on this cluster, so the HUD geometry comes from the factory's own HUD polygons
+// (a left turn: stem x 60, y 73 -> 36, arm to x 39, head tip x 33, top y 29): the 6WA cluster arrow (box x 48..124,
+// y 37..107, centre ~86,72) is scaled by g_hudScale around that centre onto the HUD centre g_hudCx/g_hudCy.
+// From Tobias-vdp-mlm's patch in discussion 38, not yet run in a car, so off unless asked for: --6wa-hud turns it on
+// (nbt-aa-boot.sh: when $P/hud-6wa exists), --hud S,CX,CY also sets the geometry (the file's one line, if any).
+const unsigned k6waHudA = 0x07, k6waHudB = 0x08;
+bool g_hud = false;
+double g_hudScale = 0.63, g_hudCx = 60, g_hudCy = 51;
+const double k6waCx = 86, k6waCy = 72;
+bool g_xf = false;                                   // polyline(): map the 6WA cluster geometry onto the HUD surface
+volatile int g_probeFktDone = 0, g_probeFktHasC01 = 0, g_probeC04 = -1, g_probeC04Op = -1;
+volatile long long g_probeC04T = -1;                 // when the C04 answer came (ms), for the log
+uint8_t g_probeFktRaw[64]; size_t g_probeFktLen = 0;   // the FktIDs answer as it came, for the log
 const uint8_t kColour = 0x02;                        // white in the palette test
 const uint8_t kLaneGrey = 0x0e;                      // grey in the palette test (lanes not to take)
 const uint8_t kLaneLine = 0x03;                      // lane outlines
@@ -85,22 +103,17 @@ void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
 volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long long g_benchT = 0;
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x000 && m.op == 0xC && !g_probeFktDone) {
-        // MOST FktIDs: packed 12-bit values; index 0 ends 000..end, then pairs [start, end]. 6WB has C01..C0A, 6WA C03..C0A.
-        const size_t nvals = (m.len * 2) / 3;
-        int hasC01 = 0;
-        for (size_t k = 1; k + 1 < nvals; k += 2) {
-            const size_t b0 = (3 * k) / 2, b1 = (3 * (k + 1)) / 2;
-            const unsigned s = (k & 1) ? ((((unsigned)m.data[b0] & 0x0Fu) << 8) | m.data[b0 + 1])
-                                       : (((unsigned)m.data[b0] << 4) | (m.data[b0 + 1] >> 4));
-            const unsigned e = ((k + 1) & 1) ? ((((unsigned)m.data[b1] & 0x0Fu) << 8) | m.data[b1 + 1])
-                                             : (((unsigned)m.data[b1] << 4) | (m.data[b1 + 1] >> 4));
-            if (0xC01u >= s && 0xC01u <= e) hasC01 = 1;
-        }
-        g_probeFktHasC01 = hasC01;
+        g_probeFktHasC01 = cdetect::listsC01(m.data, m.len) ? 1 : 0;   // a 6WA lists C01 too (cluster_detect.hpp)
+        g_probeFktLen = m.len < sizeof(g_probeFktRaw) ? m.len : sizeof(g_probeFktRaw);
+        memcpy(g_probeFktRaw, m.data, g_probeFktLen);
         g_probeFktDone = 1;
     }
-    if (m.fblock == kFb && m.src == kKombi && m.fkt == 0xC04 && (m.op == 0xD || m.op == 0xF) && g_probeC04 < 0)
-        g_probeC04 = (m.op == 0xD) ? 1 : 0;
+    if (m.fblock == kFb && m.src == kKombi && m.fkt == 0xC04 && cdetect::c04Answer(m.op) >= 0 && g_probeC04 < 0) {
+        g_probeC04 = cdetect::c04Answer(m.op);   // ErrorAck (9) too: discussion 38 (cluster_detect.hpp)
+        g_probeC04T = nowMs();
+    }
+    if (m.fblock == kFb && m.src == kKombi && m.fkt == 0xC04 && g_probeC04Op < 0)   // any answer's op, for the log: two
+        g_probeC04Op = m.op;   // 6WA cars (JayJay3071/nbt-android-auto #104, #108) were detected as 6WB with C04(17)=-1
     if (g_benchInst && m.fblock == kFb && m.fkt == 0xC05) {
         if (cls == nbt::most::kTxStatus) printf("[bench] transmit status %u\n", (unsigned)m.varVal);
         else if (m.src == kKombi && m.len >= 2 && (unsigned)((m.data[0] << 8) | m.data[1]) == g_benchInst && g_benchOp < 0) {
@@ -150,188 +163,48 @@ void bar(int value) {
     b.push_back(0); b.push_back(0); b.push_back((uint8_t)(value >> 8)); b.push_back((uint8_t)value);   // i32 value
     b.push_back(2); send(0x227, b);
 }
-// UTF-8 -> ISO-8859-15 (Latin-1 range directly, the euro sign, everything else '?')
-std::string toIso(const std::string& s) {
-    std::string o;
-    for (size_t i = 0; i < s.size();) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x80) { o += (char)c; ++i; continue; }
-        unsigned cp = 0; size_t n = 0;
-        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 2; } else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 3; }
-        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 4; } else { ++i; continue; }
-        if (i + n > s.size()) break;
-        for (size_t k = 1; k < n; ++k) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3F);
-        i += n;
-        if (cp >= 0xA0 && cp <= 0xFF) o += (char)cp; else if (cp == 0x20AC) o += (char)0xA4; else o += '?';
-    }
-    return o;
-}
 void text(unsigned inst, const std::string& iso) {
-    std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01 = ISO-8859-15 (car-verified, umlauts ok)
+    std::vector<uint8_t> b; put16(b, inst); b.push_back(1);          // 01: the 6WB shows Latin-1 (car 2026-12-13: š, Ž wrong; cluster_text.hpp)
     for (size_t i = 0; i < iso.size(); ++i) b.push_back((uint8_t)iso[i]);
     b.push_back(0); send(0x210, b);
 }
+// the street: coding, text and end as ctext::street() made them. One in UTF-16 goes after an empty ISO text, so a
+// cluster that refuses UTF-16 shows no street rather than the one before (not car-tested: cluster_text.hpp).
+void streetText(unsigned inst, const std::string& coded) {
+    static bool said = false;
+    if (ctext::wide(coded)) {
+        if (!said) { printf("[cluster] street outside Latin-1: sent in UTF-16\n"); said = true; }
+        text(inst, "");
+    }
+    std::vector<uint8_t> b; put16(b, inst); b.insert(b.end(), coded.begin(), coded.end()); send(0x210, b);
+}
 
 // ---- arrow geometry: outline of a thick path with an arrow head (plane 0x1F, y grows downwards) ----------------------
-struct Pt { int x, y; };
+typedef carrow::Pt Pt;
 unsigned g_item = 0x80;
 unsigned g_inst = kDraw;                             // instance the polygons go to
 void polyline(const std::vector<Pt>& p, int type) {
     std::vector<uint8_t> b; put16(b, g_inst); put16(b, g_item++); b.push_back((uint8_t)type); b.push_back((uint8_t)p.size());
-    for (size_t i = 0; i < p.size(); ++i) { put16(b, p[i].x); put16(b, p[i].y); }
+    for (size_t i = 0; i < p.size(); ++i) {
+        int x = p[i].x, y = p[i].y;
+        if (g_xf) {   // 6WA cluster geometry -> HUD surface (see k6waHudA)
+            x = (int)floor((x - k6waCx) * g_hudScale + g_hudCx + 0.5);
+            y = (int)floor((y - k6waCy) * g_hudScale + g_hudCy + 0.5);
+        }
+        put16(b, x); put16(b, y);
+    }
     send(0x21D, b);
 }
-const double kPi = 3.14159265358979;
-const double kHalf = 10;                             // half shaft width
-struct V { double x, y; };
-V norm(V a) { double l = sqrt(a.x * a.x + a.y * a.y); V r = { l > 0 ? a.x / l : 0, l > 0 ? a.y / l : 0 }; return r; }
+// ---- the maneuver arrows: cluster_arrows.hpp makes the polygons, fitted into the display's box ----------------------
 Pt P(double x, double y) { Pt p; p.x = (int)floor(x + 0.5); p.y = (int)floor(y + 0.5); return p; }
-// path: centre line from the car to the arrow tip base; the head (length 26, half width 24) continues the last segment
-void arrowOutline(const std::vector<V>& path, double half = kHalf, double headLen = 28, double headHalf = 25, int type = 2) {
-    const size_t n = path.size();
-    if (n < 2) return;
-    // offset lines on both sides; at a joint the inner side meets in the miter point, the outer side is bevelled when
-    // the turn is sharp (car 2026-11-08: a 135 degree miter shot far out and drew a big triangle)
-    std::vector<V> sideA, sideB;                         // A = +normal side, B = -normal side
-    for (size_t i = 0; i < n; ++i) {
-        V d1 = i > 0 ? norm(V{path[i].x - path[i - 1].x, path[i].y - path[i - 1].y}) : norm(V{path[1].x - path[0].x, path[1].y - path[0].y});
-        V d2 = i + 1 < n ? norm(V{path[i + 1].x - path[i].x, path[i + 1].y - path[i].y}) : d1;
-        V n1 = { -d1.y, d1.x }, n2 = { -d2.y, d2.x };
-        const double dot = d1.x * d2.x + d1.y * d2.y, cross = d1.x * d2.y - d1.y * d2.x;
-        V m = norm(V{n1.x + n2.x, n1.y + n2.y});
-        double c = m.x * n1.x + m.y * n1.y; if (c < 0.2) c = 0.2;
-        const double k = half / c;
-        V mA = { path[i].x + m.x * k, path[i].y + m.y * k }, mB = { path[i].x - m.x * k, path[i].y - m.y * k };
-        if (i == 0 || i + 1 == n || dot > 0.5) { sideA.push_back(mA); sideB.push_back(mB); continue; }
-        // sharp joint: cross > 0 = the path bends towards +normal... the outer side is the other one
-        V a1 = { path[i].x + n1.x * half, path[i].y + n1.y * half }, a2 = { path[i].x + n2.x * half, path[i].y + n2.y * half };
-        V b1 = { path[i].x - n1.x * half, path[i].y - n1.y * half }, b2 = { path[i].x - n2.x * half, path[i].y - n2.y * half };
-        if (cross > 0) { sideA.push_back(mA); sideB.push_back(b1); sideB.push_back(b2); }     // B is outer
-        else { sideA.push_back(a1); sideA.push_back(a2); sideB.push_back(mB); }                // A is outer
-    }
-    V d = norm(V{path[n - 1].x - path[n - 2].x, path[n - 1].y - path[n - 2].y}), nn = { -d.y, d.x };
-    V tip = { path[n - 1].x + d.x * headLen, path[n - 1].y + d.y * headLen };
-    std::vector<Pt> o;
-    for (size_t i = 0; i < sideA.size(); ++i) o.push_back(P(sideA[i].x, sideA[i].y));
-    o.push_back(P(path[n - 1].x + nn.x * headHalf, path[n - 1].y + nn.y * headHalf));
-    o.push_back(P(tip.x, tip.y));
-    o.push_back(P(path[n - 1].x - nn.x * headHalf, path[n - 1].y - nn.y * headHalf));
-    for (size_t i = sideB.size(); i-- > 0;) o.push_back(P(sideB[i].x, sideB[i].y));
-    if (type == 2) o.push_back(o[0]);                    // closed outline (filled polygons close themselves)
-    polyline(o, type);
-}V at(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o.x + sin(a) * len, o.y - cos(a) * len }; return p; }
-double g_dy = 0;                                     // big arrow moved up while a lane row is shown
-const double kLift = 32;                             // everything raised (car 2026-11-08: still too low)
-double Y(double y) { return y - g_dy - kLift; }
-// the plane is drawn in perspective: vertical distances look about half as long as horizontal ones, so vertical
-// components are stretched (car 2026-11-08: arrows looked squashed, the upper part vanished behind the horizon)
-const double kStretch = 1.5;
-V atS(V o, double angDeg, double len) { double a = angDeg * kPi / 180; V p = { o.x + sin(a) * len, o.y - cos(a) * len * kStretch }; return p; }
-void turnArrow(double angDeg) {
-    std::vector<V> p; p.push_back(V{116, Y(172)});
-    if (angDeg == 0) { p.push_back(V{116, Y(78)}); arrowOutline(p); return; }
-    V knee = { 116, Y(128) };
-    p.push_back(knee);
-    p.push_back(atS(knee, angDeg, 46));
-    arrowOutline(p);
+void polyline(const carrow::Shape& s) {
+    std::vector<Pt> p;
+    for (size_t i = 0; i < s.p.size(); ++i) p.push_back(P(s.p[i].x, s.p[i].y));
+    polyline(p, s.type);
 }
-void uTurn(bool left) {
-    int s = left ? -1 : 1;
-    std::vector<V> p; p.push_back(V{116.0 - s * 22, Y(172)}); p.push_back(V{116.0 - s * 22, Y(96)});
-    p.push_back(V{116.0 + s * 22, Y(96)}); p.push_back(V{116.0 + s * 22, Y(132)});
-    arrowOutline(p);
-}
-void roundabout(double exitDeg, const std::string& others = "") {
-    V c = { 116, Y(116) };
-    std::vector<Pt> ring;
-    for (int i = 0; i <= 16; ++i) { V p = atS(c, i * 22.5, 24); ring.push_back(P(p.x, p.y)); }
-    polyline(ring, 2);
-    std::vector<Pt> inl; inl.push_back(P(116 - kHalf, Y(172))); inl.push_back(P(116 - kHalf, Y(116) + 24 * kStretch));
-    polyline(inl, 2);
-    std::vector<Pt> inr; inr.push_back(P(116 + kHalf, Y(172))); inr.push_back(P(116 + kHalf, Y(116) + 24 * kStretch));
-    polyline(inr, 2);
-    // the roundabout's other exits (CarPlay, nav.state exits=): short stubs, so the arrow's exit can be counted
-    for (size_t i = 0; i < others.size();) {
-        const double d = 180.0 - atof(others.c_str() + i);
-        V a = atS(c, d, 24), b = atS(c, d, 34);
-        std::vector<Pt> stub; stub.push_back(P(a.x, a.y)); stub.push_back(P(b.x, b.y)); polyline(stub, 2);
-        const size_t e = others.find(',', i);
-        if (e == std::string::npos) break;
-        i = e + 1;
-    }
-    std::vector<V> ex; ex.push_back(atS(c, exitDeg, 24)); ex.push_back(atS(c, exitDeg, 44));
-    arrowOutline(ex);
-}void destination() {
-    std::vector<Pt> pole; pole.push_back(P(104, Y(172))); pole.push_back(P(104, Y(90))); polyline(pole, 2);
-    std::vector<Pt> flag; flag.push_back(P(104, Y(90))); flag.push_back(P(150, Y(102))); flag.push_back(P(104, Y(116)));
-    flag.push_back(P(104, Y(90)));
-    polyline(flag, 3);
-}
-// ---- 6WA flat 2D arrow geometry (instances 0x05/0x06, BMW arrows sit in x 48..124, y 37..107, center ~86,74) --------
-void turnArrow6wa(double angDeg) {
-    std::vector<V> p; p.push_back(V{86, 106});
-    if (angDeg == 0) { p.push_back(V{86, 58}); arrowOutline(p, 7, 22, 19, 3); return; }
-    V knee = { 86, 74 };
-    p.push_back(knee);
-    p.push_back(at(knee, angDeg, 18));
-    arrowOutline(p, 7, 20, 18, 3);
-}
-void uTurn6wa(bool left) {
-    const int s = left ? -1 : 1;
-    std::vector<V> p;
-    p.push_back(V{86.0 - s * 16, 106}); p.push_back(V{86.0 - s * 16, 52});
-    p.push_back(V{86.0 + s * 16, 52}); p.push_back(V{86.0 + s * 16, 80});
-    arrowOutline(p, 6, 18, 15, 3);
-}
-void roundabout6wa(double exitDeg, const std::string& others = "") {
-    V c = { 86, 70 };
-    std::vector<Pt> ring;
-    for (int i = 0; i <= 16; ++i) { V p = at(c, i * 22.5, 16); ring.push_back(P(p.x, p.y)); }
-    polyline(ring, 2);
-    std::vector<Pt> stem;
-    stem.push_back(P(86 - 5, 106)); stem.push_back(P(86 + 5, 106));
-    stem.push_back(P(86 + 5, 86)); stem.push_back(P(86 - 5, 86));
-    polyline(stem, 3);
-    for (size_t i = 0; i < others.size();) {
-        const double d = 180.0 - atof(others.c_str() + i);
-        V a = at(c, d, 16), b = at(c, d, 24);
-        std::vector<Pt> stub; stub.push_back(P(a.x, a.y)); stub.push_back(P(b.x, b.y)); polyline(stub, 2);
-        const size_t e = others.find(',', i);
-        if (e == std::string::npos) break;
-        i = e + 1;
-    }
-    std::vector<V> ex; ex.push_back(at(c, exitDeg, 16)); ex.push_back(at(c, exitDeg, 24));
-    arrowOutline(ex, 5, 14, 12, 3);
-}
-void destination6wa() {
-    std::vector<Pt> pole;
-    pole.push_back(P(72, 106)); pole.push_back(P(76, 106)); pole.push_back(P(76, 42)); pole.push_back(P(72, 42));
-    polyline(pole, 3);
-    std::vector<Pt> flag;
-    flag.push_back(P(76, 42)); flag.push_back(P(114, 54)); flag.push_back(P(76, 68));
-    polyline(flag, 3);
-}
-void drawManeuver6wa(int type, bool hasAngle, long long angle, const std::string& exits = "") {
-    switch (type) {
-        case 3: case 5: turnArrow6wa(-45); break;
-        case 4: case 6: turnArrow6wa(45); break;
-        case 7: turnArrow6wa(-90); break;
-        case 8: turnArrow6wa(90); break;
-        case 9: turnArrow6wa(-135); break;
-        case 10: turnArrow6wa(135); break;
-        case 11: uTurn6wa(true); break;
-        case 12: uTurn6wa(false); break;
-        case 13: case 15: case 17: case 19: case 21: case 23: case 25: case 27: turnArrow6wa(-35); break;
-        case 14: case 16: case 18: case 20: case 22: case 24: case 26: case 28: turnArrow6wa(35); break;
-        case 29: case 30: case 31: case 32: case 33: case 34: case 35: case 43: case 44: case 45: case 46: {
-            double exitDeg = hasAngle ? 180.0 - (double)angle : 0.0;
-            if (type == 32 || type == 33 || type == 43 || type == 44) exitDeg = hasAngle ? (double)angle - 180.0 : 0.0;
-            roundabout6wa(exitDeg, exits);
-            break;
-        }
-        case 39: case 40: case 41: case 42: destination6wa(); break;
-        default: turnArrow6wa(0); break;
-    }
+void drawManeuver(const carrow::Style& st, int type, bool hasAngle, long long angle, const std::string& exits = "") {
+    const std::vector<carrow::Poly> v = carrow::maneuver(type, hasAngle, angle, exits, st);
+    for (size_t i = 0; i < v.size(); ++i) polyline(v[i].p, v[i].type);
 }
 void detectCluster() {
     nbt::most::Msg q;
@@ -339,11 +212,18 @@ void detectCluster() {
     q.dst = kKombi; q.src = 0; q.fblock = kFb; q.inst = 0; q.fkt = 0x000; q.opType = 1; q.hdrTag = 0xFFFFu;
     g_most.send(q);
     std::vector<uint8_t> b; put16(b, kArea); b.push_back(1);
+    const long long tq = nowMs();
     send(0xC04, b);
-    for (int w = 0; w < 20 && (!g_probeFktDone || g_probeC04 < 0) && !g_stop; ++w) usleep(100000);
-    if ((g_probeFktDone && !g_probeFktHasC01) || g_probeC04 == 0) g_6wa = true;
-    printf("[cluster] detected %s (FktIDs=%d C01=%d C04(17)=%d)\n",
-           g_6wa ? "6WA" : "6WB", g_probeFktDone, g_probeFktHasC01, g_probeC04);
+    // a 6WA answers this C04 with op=F 05 only ~3.3 s later; the old 2 s wait gave up before that (cluster_detect.hpp)
+    while (cdetect::waiting(g_probeFktDone != 0, g_probeC04, nowMs() - tq) && !g_stop) usleep(cdetect::kStepMs * 1000);
+    if (cdetect::is6wa(g_probeFktDone != 0, g_probeFktHasC01 != 0, g_probeC04)) g_6wa = true;
+    printf("[cluster] detected %s (FktIDs=%d C01=%d C04(17)=%d, its op %d, after %lld ms)\n",
+           g_6wa ? "6WA" : "6WB", g_probeFktDone, g_probeFktHasC01, g_probeC04, g_probeC04Op,
+           g_probeC04T < 0 ? -1LL : (long long)(g_probeC04T - tq));
+    // its bytes: a 6WA lists C01 as well (C01-C0A or C00-C07), so its C04 answer decides (cluster_detect.hpp)
+    printf("[cluster] FktIDs answer, %u bytes:", (unsigned)g_probeFktLen);
+    for (size_t i = 0; i < g_probeFktLen; ++i) printf(" %02X", g_probeFktRaw[i]);
+    printf("\n");
 }
 // ---- lane row at the bottom of the plane: one small filled arrow per lane, the lane(s) to take bright ----------------
 struct Lane { int shape; bool take; };
@@ -361,14 +241,13 @@ std::vector<Lane> parseLanes(const std::string& s) {      // "4h,1o,1o"
 // lanes (car 2026-11-08, frame test). One lane: filled = a lane to take, outline only = the others (grey was invisible).
 void smallArrow(double cx, double angDeg, bool uturnLeft, bool uturnRight, bool take) {
     const double base = 35, knee = 21;
-    const int type = take ? 3 : 2;
-    std::vector<V> p; p.push_back(V{cx, base});
+    std::vector<carrow::V> p; p.push_back(carrow::mk(cx, base));
     if (uturnLeft || uturnRight) {
         const double s = uturnLeft ? -1 : 1;
-        p.push_back(V{cx, 14}); p.push_back(V{cx + s * 10, 14}); p.push_back(V{cx + s * 10, 20});
-    } else if (angDeg == 0) p.push_back(V{cx, 14});
-    else { V k = { cx, knee }; p.push_back(k); p.push_back(at(k, angDeg, 7)); }
-    arrowOutline(p, 3, 8, 7, type);
+        p.push_back(carrow::mk(cx, 14)); p.push_back(carrow::mk(cx + s * 10, 14)); p.push_back(carrow::mk(cx + s * 10, 20));
+    } else if (angDeg == 0) p.push_back(carrow::mk(cx, 14));
+    else { const carrow::V k = carrow::mk(cx, knee); p.push_back(k); p.push_back(carrow::at(k, angDeg, 7)); }
+    polyline(carrow::arrow(p, 3, 8, 7, take ? 3 : 2));
 }
 void drawLanes(const std::vector<Lane>& lanes) {
     static const double ang[10] = { 0, 0, -45, 45, -90, 90, -135, 135, 0, 0 };
@@ -379,29 +258,7 @@ void drawLanes(const std::vector<Lane>& lanes) {
         int sh = lanes[i].shape; if (sh < 0 || sh > 9) sh = 1;
         smallArrow(x0 + i * step, ang[sh], sh == 8, sh == 9, lanes[i].take);
     }
-    g_inst = kDraw;}// AA Maneuver TYPE_* -> drawing (big arrow)
-void drawManeuver(int type, bool hasAngle, long long angle, const std::string& exits = "") {
-    switch (type) {
-        case 3: case 5: turnArrow(-45); break;               // keep / slight left
-        case 4: case 6: turnArrow(45); break;                // keep / slight right
-        case 7: turnArrow(-90); break;                       // turn left
-        case 8: turnArrow(90); break;                        // turn right
-        case 9: turnArrow(-135); break;                      // sharp left
-        case 10: turnArrow(135); break;                      // sharp right
-        case 11: uTurn(true); break;
-        case 12: uTurn(false); break;
-        case 13: case 15: case 17: case 19: case 21: case 23: case 25: case 27: turnArrow(-35); break;   // ramps, fork, merge left
-        case 14: case 16: case 18: case 20: case 22: case 24: case 26: case 28: turnArrow(35); break;    // ... right
-        case 29: case 30: case 31: case 32: case 33: case 34: case 35: case 43: case 44: case 45: case 46: {
-            // counter-clockwise (right-hand traffic) roundabouts: exit angle counted counter-clockwise from the entry
-            double exitDeg = hasAngle ? 180.0 - (double)angle : 0.0;
-            if (type == 32 || type == 33 || type == 43 || type == 44) exitDeg = hasAngle ? (double)angle - 180.0 : 0.0;
-            roundabout(exitDeg, exits);
-            break;
-        }
-        case 39: case 40: case 41: case 42: destination(); break;
-        default: turnArrow(0); break;                         // straight, depart, name change, unknown
-    }
+    g_inst = kDraw;
 }
 
 struct Nav { int status, type, unit, type2, speedLimit; long long angle, dist; bool hasAngle; long mtime; std::string distText, road, road2, lanes, exits; };
@@ -439,22 +296,6 @@ bool aaRunning() {
 }
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
-}
-std::string fitStreet(const std::string& isoIn) {  // the field shows about 15 characters and cuts on the left
-    std::string iso = isoIn;
-    const char* longForms[] = { "stra\xDF" "e", "Stra\xDF" "e", "strasse", "Strasse" };
-    for (int i = 0; i < 4; ++i) {                    // "...straße" -> "...str."
-        size_t p = iso.find(longForms[i]);
-        if (p != std::string::npos) iso.replace(p, strlen(longForms[i]), i % 2 ? "Str." : "str.");
-    }
-    if (iso.size() <= 15) return iso;
-    if (iso.compare(0, 9, "Richtung ") == 0) iso.erase(0, 9);   // "Richtung Rhönstr." -> "Rhönstr."
-    if (iso.size() <= 15) return iso;
-    size_t cut = iso.rfind(' ', 15);                 // whole words only
-    if (cut == std::string::npos || cut < 6) cut = 14;
-    std::string r = iso.substr(0, cut);
-    while (!r.empty() && (r[r.size() - 1] == ' ' || r[r.size() - 1] == '-')) r.erase(r.size() - 1);
-    return r;
 }
 
 // ---- road shields as bitmaps ------------------------------------------------------------------------------------------
@@ -799,6 +640,13 @@ int main(int argc, char** argv) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
         else if (!strcmp(argv[i], "--6wa")) forceCluster = 1;
         else if (!strcmp(argv[i], "--6wb")) forceCluster = 2;
+        else if (!strcmp(argv[i], "--6wa-hud")) g_hud = true;   // 6WA: mirror the arrow into the HUD buffers 0x07/0x08
+        else if (!strcmp(argv[i], "--hud") && i + 1 < argc) {    // --hud S,CX,CY  e.g. --hud 0.63,60,51 (tuning on the car)
+            double s = 0, cx = 0, cy = 0;
+            if (sscanf(argv[++i], "%lf,%lf,%lf", &s, &cx, &cy) == 3 && s > 0) { g_hudScale = s; g_hudCx = cx; g_hudCy = cy; }
+            else printf("[cluster] --hud wants S,CX,CY (e.g. 0.63,60,51), kept %.2f,%.0f,%.0f\n", g_hudScale, g_hudCx, g_hudCy);
+            g_hud = true;
+        }
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
         else if (!strcmp(argv[i], "--bench")) doBench = true;
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
@@ -819,6 +667,7 @@ int main(int argc, char** argv) {
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
     else detectCluster();
+    if (g_6wa) printf("[cluster] 6WA HUD mirror %s (scale %.2f, centre %.0f,%.0f)\n", g_hud ? "on" : "off", g_hudScale, g_hudCx, g_hudCy);
     if (doBench) { bench(); fflush(stdout); _exit(0); }
     if (doBench2) { bench2(); fflush(stdout); _exit(0); }
     if (doMapDemo) { mapDemo(seconds ? seconds : 40, mapInst); fflush(stdout); _exit(0); }
@@ -862,6 +711,7 @@ int main(int argc, char** argv) {
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     unsigned cur6waBuf = k6waDrawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
+    unsigned curHudBuf = k6waHudB;    // 6WA HUD: the same with 0x07/0x08
     int drawn = -1000; long long drawnAngle = -999; std::string drawnExits, drawnLanes;
     std::string shownStreet = "\x01", shownDist = "\x01", shownUnit = "\x01", shownShield;
     int lastBar = -1; unsigned lastBmw = 0;
@@ -885,8 +735,9 @@ int main(int argc, char** argv) {
             printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
             if (g_6wa) {
                 clearInst(k6waDrawA); clearInst(k6waDrawB);
-                visible(k6waArea, true); visible(k6waDist, true); visible(k6waUnit, true);
-                cur6waBuf = k6waDrawB;
+                if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); }
+                visible(k6waArea, true); visible(k6waDist, true); visible(k6waUnit, true);   // 0x01 gates the HUD too
+                cur6waBuf = k6waDrawB; curHudBuf = k6waHudB;
             } else {
                 visible(kOther, false); clearInst(kDraw);
                 visible(kLanesAlt, false); clearInst(kLanes);
@@ -905,10 +756,22 @@ int main(int argc, char** argv) {
                     printf("[cluster] 6WA arrow: type %d (%lld m, buf %02X)\n", big, n.dist, nextBuf);
                     g_inst = nextBuf; g_item = 0;
                     clearInst(nextBuf);
-                    drawManeuver6wa(big, n.hasAngle, n.angle, n.exits);
+                    drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
                     swapInst(cur6waBuf, nextBuf);
                     clearInst(cur6waBuf);
                     cur6waBuf = nextBuf;
+                    if (g_hud) {   // the same maneuver into the HUD double-buffer, scaled onto its surface
+                        const unsigned nextHud = (curHudBuf == k6waHudA) ? k6waHudB : k6waHudA;
+                        g_inst = nextHud; g_item = 0;
+                        clearInst(nextHud);
+                        colour(nextHud, kColour);   // the hand test that lit the HUD set colour 02 first
+                        g_xf = true;
+                        drawManeuver(carrow::style6wa(), big, n.hasAngle, n.angle, n.exits);
+                        g_xf = false;
+                        swapInst(curHudBuf, nextHud);
+                        clearInst(curHudBuf);
+                        curHudBuf = nextHud;
+                    }
                     g_inst = kDraw;
                     drawn = big; drawnAngle = ang; drawnExits = n.exits;
                 }
@@ -919,21 +782,22 @@ int main(int argc, char** argv) {
                 if (dist != shownDist) { text(k6waDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(k6waUnit, unit); shownUnit = unit; }
             } else {
-                if (big != drawn || ang != drawnAngle || n.lanes != drawnLanes || n.exits != drawnExits) {
+                // the arrow is redrawn only when it changes: a new lane row alone used to clear and redraw it too
+                if (big != drawn || ang != drawnAngle || n.exits != drawnExits) {
                     printf("[cluster] big arrow: type %d (%lld m), next: type %d '%s'\n", big, n.dist, n.type2, n.road2.c_str());
                     clearInst(kDraw); g_item = 0x80;
                     colour(kDraw, kColour); lineWidth(kDraw, kLine);
-                    std::vector<Lane> lanes = parseLanes(n.lanes);
-                    g_dy = 0;                                 // lanes have their own strip now
-                    drawManeuver(big, n.hasAngle, n.angle, n.exits);
-                    if (n.lanes != drawnLanes) {
-                        if (!lanes.empty()) { printf("[cluster] lanes %s\n", n.lanes.c_str()); drawLanes(lanes); }
-                        else clearInst(kLanes);
-                    }
-                    drawn = big; drawnAngle = ang; drawnLanes = n.lanes; drawnExits = n.exits;
+                    drawManeuver(carrow::style6wb(), big, n.hasAngle, n.angle, n.exits);
+                    drawn = big; drawnAngle = ang; drawnExits = n.exits;
+                }
+                if (n.lanes != drawnLanes) {
+                    const std::vector<Lane> lanes = parseLanes(n.lanes);
+                    if (!lanes.empty()) { printf("[cluster] lanes %s\n", n.lanes.c_str()); drawLanes(lanes); }
+                    else clearInst(kLanes);
+                    drawnLanes = n.lanes;
                 }
                 // top line: street and distance of the current step (user 2026-11-08: the following step later)
-                std::string street = fitStreet(toIso(n.road));
+                std::string street = ctext::street(n.road);   // coding, text and end (cluster_text.hpp)
                 std::string dist = n.distText;
                 // the cluster's big distance font has no comma (car 2026-11-10: "5,4" showed as "5 4"), the point works
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
@@ -953,13 +817,13 @@ int main(int argc, char** argv) {
                     } else { visible(kIconA, false); visible(kIconB, false); }
                     shownShield = key;
                 }
-                if (!sh.empty()) street = fitStreet(toIso(withoutShield(n.road, sh)));
-                if (street != shownStreet) { text(kStreet, street); shownStreet = street; }
+                if (!sh.empty()) street = ctext::street(withoutShield(n.road, sh));
+                if (street != shownStreet) { streetText(kStreet, street); shownStreet = street; }
                 if (dist != shownDist) { text(kDist, dist); shownDist = dist; }
                 if (unit != shownUnit) { text(kUnit, unit); shownUnit = unit; }
-                // distance bar only from 1 km on (user 2026-11-10), empty at the maneuver
-                if (n.dist >= 0 && n.dist < kNear) {
-                    const int v = (int)(n.dist * 255 / kNear);
+                // distance bar: a countdown over the last 300 m (carrow::barValue), no bar further out
+                const int v = carrow::barValue(n.dist);
+                if (v >= 0) {
                     if (lastBar < 0 || abs(v - lastBar) >= 4) { bar(v); lastBar = v; }
                     if (!barShown) { visible(kBar, true); barShown = true; }
                 } else if (barShown) { visible(kBar, false); barShown = false; lastBar = -1; }
@@ -971,6 +835,7 @@ int main(int argc, char** argv) {
                 if (g_6wa) {
                     visible(k6waDist, false); visible(k6waUnit, false);
                     clearInst(k6waDrawA); clearInst(k6waDrawB);
+                    if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); }
                     visible(k6waArea, false);
                 } else {
                     clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, "");
@@ -986,6 +851,7 @@ int main(int argc, char** argv) {
         if (g_6wa) {
             visible(k6waDist, false); visible(k6waUnit, false);
             clearInst(k6waDrawA); clearInst(k6waDrawB);
+            if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); }
             visible(k6waArea, false);
         } else {
             clearInst(kDraw); text(kStreet, ""); text(kDist, ""); text(kUnit, ""); visible(kIconA, false); visible(kIconB, false);

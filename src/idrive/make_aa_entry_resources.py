@@ -105,6 +105,10 @@ GERMAN = {
     141: 'Position des Trip / Fahrzeug-Overlays: Links',
     142: 'Overlay-Position',
     143: 'Position des Trip / Fahrzeug-Overlays',
+    192: 'Audioquelle *: F3 (Online Entertainment)',
+    193: 'Audioquelle *: F6 (wie 2026.12.04)',
+    194: 'Audioquelle',
+    195: 'CarPlay / Android Auto als Quelle abspielen',
     # About (Settings, user 2026-12-06)
     144: 'Info',
     145: 'NBT AACP, CarPlay und Android Auto fuer BMW NBT',
@@ -206,6 +210,10 @@ ENGLISH = {
     141: 'Trip / Vehicle overlay position: Left',
     142: 'Overlay position',
     143: 'Trip / Vehicle overlay position',
+    192: 'Audio source *: F3 (Online Entertainment)',
+    193: 'Audio source *: F6 (as in 2026.12.04)',
+    194: 'Audio source',
+    195: 'Play CarPlay / Android Auto sound as source',
     # About (Settings, user 2026-12-06; 145..148 the user's words, 2026-12-07)
     144: 'About',
     145: 'NBT AACP, CarPlay and Android Auto for BMW NBT',

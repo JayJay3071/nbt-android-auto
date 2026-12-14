@@ -25,6 +25,7 @@
 // Checked in this car's libraries: PluginApp::triggerEvent(unsigned), updateModel(unsigned, TextID const&),
 // TextID(unsigned) = ID(id, 0x28) (libCoreFramework.A.so); focusEvent/parentId are known to this HmiMain3D.
 #include "nbt_image_abi.hpp"
+#include "pdc_state.hpp"
 #include <fcntl.h>
 #include <errno.h>
 #include <unistd.h>
@@ -168,7 +169,8 @@ unsigned holdText(unsigned text) {
 //       Driver side: Automatic / Left / Right (page 48, drive-side "left" / "right", native_service), Color scheme:
 //       Automatic / Day / Night (page 49, color-scheme "day" / "night"), Trip / Vehicle overlay position: Right / Left (page 51,
 //       decoder.altoverlay "left": nbt_decoder's trip box on that side, clear of the phone's navigation bar; a checkbox
-//       until 2026-12-06), [ ] Always mute audio when announcing navigation (prompts-mute: prompts always go over b8,
+//       until 2026-12-06), Audio source *: F3 (Online Entertainment) / F6 (page 57, audio-source "f6", native_service;
+//       2026-12-13, see kAudioSourceChoice), [ ] Always mute audio when announcing navigation (prompts-mute: prompts always go over b8,
 //       muting CarPlay / Android Auto music instead of mixing and ducking it), [ ] Use large Trip / Vehicle overlay (decoder.panelsize "full"),
 //       [x] Use entire display width * (no split800), [ ] Decode picture from device in software * (decoder.sw),
 //       [ ] Limit display rate to 30 FPS * (decoder.30fps: the phone is asked for 30 fps), [ ] Show frame rate overlay
@@ -202,6 +204,7 @@ const char* const kPkgDir="/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const char* const kSlotInfo="/fs/ram3/nbt-aa-slot-info";
 const char* const kSlotMain="libNbtAndroidAutoMain.so";
 const char* const kSlotMark="unproven";
+const char* const kSlotProven="proven";
 char g_slot=0;
 char g_slotDir[128];
 void slotFind() {
@@ -317,12 +320,19 @@ const char* const kGainValues[]={"-24","-21","-18","-15","-12","-9","-6","-3","0
 const char* const kSideValues[]={"auto","left","right"};                            // native_service (drive_side)
 const char* const kSchemeValues[]={"auto","day","night"};                           // patch 57: night mode
 const char* const kOverlayValues[]={"right","left"};                                // nbt_decoder: the trip box
+const char* const kAudioSourceValues[]={"f3","f6"};                                 // native_service (audio_source_f6)
 const Choice kChoices[]={{"open-on-connect","Open when connected",3,1,917,920,912,81,kOpenValues},
                          {"drive-side","Driver side",3,0,968,971,963,93,kSideValues},
                          {"color-scheme","Color scheme",3,0,981,984,976,96,kSchemeValues},
-                         {"decoder.altoverlay","Trip / Vehicle overlay",2,0,1018,1020,1013,140,kOverlayValues}};
+                         {"decoder.altoverlay","Trip / Vehicle overlay",2,0,1018,1020,1013,140,kOverlayValues},
+                         {"audio-source","Audio source",2,0,1126,1128,1120,192,kAudioSourceValues}};
 const int kChoiceCount=sizeof(kChoices)/sizeof(kChoices[0]);
-const int kChoiceSlots=3+3+3+2;
+const int kChoiceSlots=3+3+3+2+2;
+// "Audio source" (Advanced, 2026-12-13; page 57): F3 (iDrive's Online Entertainment 1, input_multich_0, the default)
+// or F6 (input_stereo_1, as until 2026-12-06), so a car without sound on F3 can try F6. native_service reads the
+// package file audio-source once at its start (so: * after a reboot). With F6 this plugin leaves Multimedia's Online
+// Entertainment row alone (oeDeferredTick): that row's source is F3, which nothing would play.
+const int kAudioSourceChoice=4;   // its index in kChoices
 // "Audio gain" (Advanced, user 2026-12-08): a gauge (component 930) in place of the row and its selection page 47.
 // Its raGaugeModel 933 holds the level in dB (-24 .. +24, increment 3, as the XML says); its changeAction 1111 fires
 // on every rotary step so the plugin writes kGainLive in RAM (polled every 50 ms by cp_audio / aa_media_out) and
@@ -471,20 +481,59 @@ void plog(const char* what,int a);
 void* autostartThread(void*) { launchService(); return 0; }
 // The slot's "unproven" mark (aa_loader.c, user 2026-12-06): this start ran 2 minutes, so the slot is good; a start that
 // does not get so far (iDrive or the head unit went down) leaves it, and the loader starts the other slot next time.
+// Once per version (user 2026-12-11): the file "proven" goes into the slot with it, and the loader no longer sets the
+// mark, so a later start cut short (woken by a door, asleep again within 2 minutes: car 2026-12-10) does not take the
+// slot away; the installer removes "proven" with a new version. A slot proven before: nothing to do here.
 // A mark newer than this start is the installer's, writing into this very slot (--slot): it stays, the installer
-// removes it when the slot is complete.
+// removes it when the slot is complete, and the slot is not proven.
+// The stability notice (user 2026-12-11): during those 2 minutes nbt_decoder shows "Checking new version for stability
+// (m:ss)..." in red over iDrive and over the phone's picture, then "Successfully validated..." in green for 10 s
+// (src/android_auto/decoder/nbt_decoder.c, "the stability notice"). kNoticeFile tells it which and until when, in
+// CLOCK_MONOTONIC seconds (the same clock in every process): "checking <end>" or "validated <end>". No file: nothing
+// to show. In RAM, so a reboot ends it.
+const char* const kNoticeFile="/fs/ram3/nbt-aa-notice";
 time_t g_startTime=0;
 volatile sig_atomic_t g_stopping=0;
-void* provenThread(void*) {
-    for(int i=0;i<120;++i){
-        if(g_stopping)return 0;
-        sleep(1);
+void noticeSet(const char* what,long end) {
+    if(!what){unlink(kNoticeFile);return;}
+    char text[48],tmp[64];
+    const int n=snprintf(text,sizeof(text),"%s %ld\n",what,end);
+    snprintf(tmp,sizeof(tmp),"%s.tmp",kNoticeFile);
+    const int fd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd<0)return;
+    const bool ok=n>0&&write(fd,text,(size_t)n)==n;
+    close(fd);
+    if(ok)rename(tmp,kNoticeFile); else unlink(tmp);
+}
+// until the monotonic second end (looked at every 250 ms); false when destroy() came first
+bool provenWait(long end) {
+    while(mono_s()<end){
+        if(g_stopping)return false;
+        usleep(250000);
     }
-    if(g_stopping)return 0;
+    return !g_stopping;
+}
+// started by create() only for a slot not proven yet (g_slotProven): a proven one runs nothing of this
+bool g_slotProven=false;
+void* provenThread(void*) {
+    const long end=mono_s()+120;
+    noticeSet("checking",end);
+    plog("slot not proven yet: checking for 2 minutes, the notice on screen",0);
+    if(!provenWait(end)){noticeSet(0,0);return 0;}
     char mark[160];slotPath(kSlotMark,mark,sizeof(mark));
     struct stat st;
-    if(stat(mark,&st)==0&&st.st_mtime>g_startTime+5){plog("slot ran 2 minutes, its mark is newer (an install): kept",0);return 0;}
-    plog("slot ran 2 minutes, its mark removed",unlink(mark)==0?1:0);
+    if(stat(mark,&st)==0&&st.st_mtime>g_startTime+5){
+        plog("slot ran 2 minutes, its mark is newer (an install): kept",0);
+        noticeSet(0,0);
+        return 0;
+    }
+    const int removed=unlink(mark)==0?1:0;
+    char proven[160];slotPath(kSlotProven,proven,sizeof(proven));touch(proven);
+    plog("slot ran 2 minutes: proven, its mark removed",removed);
+    const long shown=mono_s()+10;
+    noticeSet("validated",shown);
+    provenWait(shown);
+    noticeSet(0,0);
     return 0;
 }
 long now_s() { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (long)t.tv_sec; }
@@ -619,7 +668,14 @@ void cdsLog(const char* name,const char* file,const bmw::BasicString<unsigned sh
     int fd=open(file,O_WRONLY|O_CREAT|O_TRUNC,0644);
     if(fd>=0){size_t l=strlen(text);text[l]='\n';write(fd,text,l+1);close(fd);}
 }
-bool onGear(void*,const bmw::BasicString<unsigned short>& v){cdsLog("driving.gear","/fs/ram3/nbt-aa-gear",v);return true;}
+volatile int g_gear=-1;   // the last driving.gear number (pdc_state.hpp), -1 not known yet
+bool onGear(void*,const bmw::BasicString<unsigned short>& v){
+    cdsLog("driving.gear","/fs/ram3/nbt-aa-gear",v);
+    char text[160];cdsText(v,text,sizeof(text));
+    const int g=carNumber(text);
+    if(g>=0)g_gear=g;
+    return true;
+}
 // Night mode (user 2026-11-17: Waze stayed white at night): the core advertises the NIGHT_MODE sensor but nothing fed it,
 // so the phone always got day. NBT-AAD's vehicle.dayNightChangeOver answers '{"error":400}' on this NBT: HmiMain3D's CDS
 // table has no day/night property (car 2026-11-17). controls.headlights ('{"headlights":%d}') is used instead and goes
@@ -667,19 +723,30 @@ bool onHmiDisplay(void*,const bmw::BasicString<unsigned short>& v){
     static char last[160]="";powerValue("hmi.display","/fs/ram3/nbt-aa-hmidisplay",v,last,sizeof(last));return true;}
 long long g_pdcOffMs=-100000; // when it last went off over Android Auto
 long long g_aaLeftMs=-100000; // our page last lost the focus with the picture shown
-bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
-    cdsLog("sensors.PDCStatus","/fs/ram3/nbt-aa-pdc",v);
-    char text[160];cdsText(v,text,sizeof(text));
-    const char* d=text;while(*d&&(*d<'0'||*d>'9'))++d;
-    const int st=*d?atoi(d):-1;
-    if(st==1){
-        if(!g_pdcActive){
-            g_pdcFromAa=access(kHidden,F_OK)!=0||now_ms()-g_aaLeftMs<3000||now_ms()-g_pdcOffMs<3000;
-            plog("parking assistant on, Android Auto was on screen",g_pdcFromAa?1:0);
-        }
-        g_pdcActive=true;
-        touch(kHidden);
+long long g_pdcOnMs=0;        // when it last came on
+const char* const kPdcFile="/fs/ram3/nbt-aa-pdc";   // CDS sensors.PDCStatus as text; nbt_decoder reads it every 20 ms
+// the parking assistant on (CDS PDCStatus 1, or iDrive opening its display, which can come first: pdc_state.hpp)
+void pdcOn(const char* why){
+    if(!g_pdcActive){
+        g_pdcFromAa=access(kHidden,F_OK)!=0||now_ms()-g_aaLeftMs<3000||now_ms()-g_pdcOffMs<3000;
+        g_pdcOnMs=now_ms();
+        plog(why,g_pdcFromAa?1:0);
     }
+    g_pdcActive=true;
+    touch(kHidden);
+}
+// the value nbt_decoder sees, ahead of the car's (1 = on: the picture goes at once; 2 = off)
+void pdcFile(int st){
+    const int fd=open(kPdcFile,O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd<0)return;
+    char t[32];const int n=snprintf(t,sizeof t,"{\"PDCStatus\":%d}\n",st);
+    write(fd,t,(size_t)n);close(fd);
+}
+bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
+    cdsLog("sensors.PDCStatus",kPdcFile,v);
+    char text[160];cdsText(v,text,sizeof(text));
+    const int st=carNumber(text);
+    if(st==1)pdcOn("parking assistant on, Android Auto was on screen");
     else if(st==2){
         g_pdcActive=false;
         if(g_pdcFromAa){
@@ -703,7 +770,8 @@ bool onPdc(void*,const bmw::BasicString<unsigned short>& v){
 // sends MENU (/fs/ram3/nbt-aa-hmi-key 01: iDrive's home screen), the show request follows 900 ms later; at most every
 // 3 s. An iDrive key (the driver chose iDrive) ends it until the driver comes back to CarPlay / Android Auto (menu entry,
 // long BACK: then it holds again, also for a call that began in iDrive); our own MENU does not count (nbt_knob).
-// communication.currentCallInfo (CDS) is only logged (/fs/ram3/nbt-aa-callinfo): it did not change during a call.
+// communication.currentCallInfo (CDS) did not change during a call: only that it changed is logged, never the caller's
+// name and number it holds (testers post the plugin log; discussion 60).
 const char* const kCall="/fs/ram3/nbt-aa-call";
 // how long our page must have been off screen before the MENU (car 2026-12-01: after 1 s the first MENU came while
 // iDrive was still bringing its call screen up, ~0.8 s after the call connection; iDrive put the call screen back over
@@ -759,8 +827,8 @@ bool telModeOff() {   // /fs/ram3/nbt-cp-bt-mode "off" (boot.sh): the CarPlay-on
 }
 long long g_callStartMs=0,g_callEndMs=0,g_callShowMs=-100000,g_driverLeftMs=-100000,g_callShowAtMs=0,g_lostSinceMs=0;
 bool g_callUp=false,g_callOverAa=false;
-bool onCallInfo(void*,const bmw::BasicString<unsigned short>& v){
-    cdsLog("communication.currentCallInfo","/fs/ram3/nbt-aa-callinfo",v);
+bool onCallInfo(void*,const bmw::BasicString<unsigned short>&){
+    plog("CDS communication.currentCallInfo changed",0);
     return true;
 }
 // Trip computer box (user 2026-11-23: a box over Android Auto instead of iDrive's split screen; nbt_decoder draws it).
@@ -985,7 +1053,9 @@ public:
         if(!g_pdcActive)unlink(kHidden);
         plog(why,running?1:0);
     }
-    // HMI thread, every 500 ms while one of our pages has the focus: status text, the settings' models
+    // HMI thread, every 500 ms while one of our pages has the focus: status text, the settings' models. Those only while
+    // a menu page has the focus (its focus refreshes them all, menuFocusBit): none is on the hold state, and with the
+    // picture on screen they cost about 30 file look-ups every 500 ms on this thread (emulator 2026-12-12)
     void run() {
         if(stopping||!app){polling=false;return;}
         if(!holdFocused()&&!menuMask){polling=false;return;}
@@ -995,7 +1065,7 @@ public:
             shownText=text;
         }
         showStep(text);
-        showModels(false);
+        if(menuMask)showModels(false);
         app->post(this,500);
     }
     void startPolling(unsigned delay) { if(!polling&&!stopping){polling=true;app->post(this,delay);} }
@@ -1300,6 +1370,13 @@ public:
             if(g_callUp&&!g_callOverAa){
                 g_callStartMs=now_ms();g_callOverAa=true;
                 plog("call: CarPlay / Android Auto on screen again: iDrive's call screens are sent back again",0);
+            }
+            // the parking assistant still "on" although iDrive shows our page and the gear is not R (car 2026-12-13:
+            // R, N, P and no off came; the picture and the keys stayed blocked until the engine went off): over
+            if(pdcOverOnOurFocus(g_pdcActive,g_gear,now_ms()-g_pdcOnMs)){
+                g_pdcActive=false;g_pdcFromAa=false;g_pdcBack=false;g_pdcReturnUntil=0;
+                pdcFile(2);
+                plog("parking assistant: our page has the focus and the gear is not R, taken as off (the car sent no off), gear",g_gear);
             }
             unlink(kLeave);touch(kRequest);   // the phone for us now (gate-on: it waits for this)
             if(readStatus(&e->running)==kTxtServiceDown)launchService();   // service not running: start it now
@@ -1805,12 +1882,18 @@ static void oeSegvGuard(int) { siglongjmp(g_oeJump,1); }
 static pthread_mutex_t g_oeMu=PTHREAD_MUTEX_INITIALIZER;
 
 struct OeMap { unsigned long long start,end; int x,w; };
-static int oeMaps(procfs_mapinfo* info,int cap,OeMap* out,int omax){
+// One procfs list for the three scans (they all run under g_oeMu), not a static 96 KB in each: 192 KB less of
+// HmiMain3D's RAM for good. Not mapped per call: the scans read every mapping in the list, and one freed after the
+// list was taken would fault. got is the process's whole count, which can be more than the list holds: only the
+// entries filled are read.
+static int oeMaps(OeMap* out,int omax){
+    static procfs_mapinfo info[2048];
     int as=open("/proc/self/as",O_RDONLY); if(as<0)return 0;
     int total=0; if(devctl(as,DCMD_PROC_MAPINFO,NULL,0,&total)!=EOK||total<=0){close(as);return 0;}
-    if(total>cap)total=cap; int got=0;
+    if(total>2048)total=2048; int got=0;
     if(devctl(as,DCMD_PROC_MAPINFO,info,total*sizeof(info[0]),&got)!=EOK){close(as);return 0;}
     close(as);
+    if(got>total)got=total;
     int n=0;
     for(int i=0;i<got&&n<omax;++i){
         if(info[i].vaddr>=0xc0000000ULL)continue;
@@ -2136,8 +2219,8 @@ static int oeResolve(){
        g_oeSelBase>=0&&g_oeSelProvOff>=0&&g_oeSvcBspOff>=0&&g_oeSvcProvOff>=0&&g_oeSvcCtxOff>=0&&g_oeCmdId>=0)
         return 1;
     const long long t0=now_ms();
-    static procfs_mapinfo info[2048]; static OeMap maps[1024];
-    const int n=oeMaps(info,2048,maps,1024); if(!n)return 0;
+    static OeMap maps[1024];
+    const int n=oeMaps(maps,1024); if(!n)return 0;
     char msg[240]; int ok=0;
     struct sigaction sa,old; memset(&sa,0,sizeof sa); sa.sa_handler=oeSegvGuard; sigaction(SIGSEGV,&sa,&old);
     if(sigsetjmp(g_oeJump,1)==0){
@@ -2262,8 +2345,8 @@ static int oeReadHmiString(const OeMap* m,int n,unsigned long sObj,char* out,siz
 static void oeResolvePluginIdsLocked(){
     if(g_oeHoldHmiId&&g_oeTitleHandles[0])return;
     if(!g_oeBtnVt)return;
-    static procfs_mapinfo info[2048]; static OeMap maps[1024];
-    const int nmaps=oeMaps(info,2048,maps,1024); if(!nmaps)return;
+    static OeMap maps[1024];
+    const int nmaps=oeMaps(maps,1024); if(!nmaps)return;
     struct sigaction sa,old; memset(&sa,0,sizeof sa); sa.sa_handler=oeSegvGuard; sigaction(SIGSEGV,&sa,&old);
     if(sigsetjmp(g_oeJump,1)==0){
         const unsigned int btnVt=(unsigned int)g_oeBtnVt;
@@ -2483,6 +2566,13 @@ static void oeHookActivateMacroApplication(void* self,int macroApp,bool open){
             snprintf(msg,sizeof msg,"oe hook: activateMacroApplication(app=%d, open=1) curApp=%d holdFocused=%d",
                      macroApp,curApp,g_oeMacroSavedHold);
             plog(msg,0);
+        }
+        // the park display can open before CDS says R (car 2026-12-13: 0.37 s): the picture goes now, not with the gear,
+        // so the camera's picture never starts under ours (pdc_state.hpp, docs/DECODER.md "Reverse and the head unit
+        // reset"); PDCStatus 1 from the car follows and changes nothing more
+        if(parkDisplayOpening(macroApp,open)){
+            if(!g_pdcActive)pdcFile(1);
+            pdcOn("parking assistant: iDrive opens its display, picture hidden at once, Android Auto was on screen");
         }
         if(g_oeOrigActivateMacroApp)
             ((void(*)(void*,int,bool))g_oeOrigActivateMacroApp)(self,macroApp,open);
@@ -2709,8 +2799,8 @@ static void oeTakeoverAttempt(){
     if(g_oeHooked&&(!g_oeAppMgrVt||g_oeAppMgrHooked)){ pthread_mutex_unlock(&g_oeMu); return; }
     const long long t0=now_ms();
     if(!oeResolve()){ pthread_mutex_unlock(&g_oeMu); return; }
-    static procfs_mapinfo info[2048]; static OeMap maps[1024];
-    const int nmaps=oeMaps(info,2048,maps,1024);
+    static OeMap maps[1024];
+    const int nmaps=oeMaps(maps,1024);
     if(!nmaps){ pthread_mutex_unlock(&g_oeMu); return; }
     char msg[240];
     struct sigaction sa,old; memset(&sa,0,sizeof sa); sa.sa_handler=oeSegvGuard; sigaction(SIGSEGV,&sa,&old);
@@ -2921,6 +3011,14 @@ static void oeSyncRowLabel(int kind){
 static void oeDeferredTick(){
     static const int kOeMaxRetries=20;
     static const long long kOeRetryMs=2000;
+    // Audio source F6 (Advanced, kAudioSourceChoice): no takeover of the Online Entertainment row, whose source is F3.
+    // Decided once per HMI start, as native_service decides the source once per start.
+    static int f6=-1;
+    if(f6<0){
+        f6=choiceGet(kChoices[kAudioSourceChoice])==1?1:0;
+        if(f6){g_oeGiveUp=true;plog("oe takeover: off, audio source F6 (Advanced > Audio source)",0);}
+    }
+    if(f6)return;
     if((g_oeHooked&&g_oeRegistered&&g_oeAppliedTitleKind>=0&&(!g_oeAppMgrVt||g_oeAppMgrHooked))||g_oeGiveUp)return;
     const long long now=now_ms();
     if(g_oeNextTryMs&&now<g_oeNextTryMs)return;
@@ -2954,6 +3052,20 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     g_startTime=time(0);
     unlink(kHmiDown);
     slotFind();
+    bool serviceStarted=false;
+    g_slotProven=g_slot&&slotHas(g_slot,kSlotProven);   // looked at once; a proven slot: no check, no notice
+    // First boot of an unproven version: hold plugin load for 20 s (keeping BMW's splash screen up) while boot.sh
+    // and native_service start in the background, so MARKER HMIReady has already fired when iDrive appears and the
+    // stability notice comes up right away instead of ~25 s later. Proven versions never wait here.
+    if(g_slot&&!g_slotProven){
+        noticeSet("checking",mono_s()+140);
+        pthread_attr_t at; pthread_t th;
+        pthread_attr_init(&at); pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
+        if(pthread_create(&th,&at,autostartThread,0)==0)serviceStarted=true;
+        pthread_attr_destroy(&at);
+        plog("unproven slot: holding splash 20 s for notice startup",20);
+        sleep(20);
+    }
     bmw::PluginApp* app=new bmw::PluginApp(d,bmw::BasicString<char>(name),p,c);
     entry.app=app;entry.stopping=false;entry.polling=false;entry.checker.e=&entry;entry.checker.pending=false;entry.verifier.e=&entry;entry.verifier.pending=false;
     entry.focusMask=entry.visibleMask=0;
@@ -3024,9 +3136,10 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     {
         pthread_attr_t at; pthread_t th;
         pthread_attr_init(&at); pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
-        pthread_create(&th,&at,autostartThread,0);
+        if(!serviceStarted)pthread_create(&th,&at,autostartThread,0);
         plog("loaded from slot",g_slot);
-        if(g_slot)pthread_create(&th,&at,provenThread,0);
+        if(g_slot&&!g_slotProven)pthread_create(&th,&at,provenThread,0);
+        else if(g_slot)plog("slot proven before, no mark",0);
         pthread_attr_destroy(&at);
     }
     return reinterpret_cast<bmw::IPluginApp*>(app);

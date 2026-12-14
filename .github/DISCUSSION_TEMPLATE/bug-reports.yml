@@ -1,0 +1,159 @@
+title: "Bug: <short description>"
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you report a bug, search the existing [bug reports](https://github.com/valinet/nbt-aacp/discussions/categories/bug-reports) and [issues](https://github.com/valinet/nbt-aacp/issues?q=is%3Aissue). If it is already reported, add your details there instead.
+        One bug per report. Confirmed bugs become issues. To report how a release works on your car as a whole, use [Compatibility Reports](https://github.com/valinet/nbt-aacp/discussions/new?category=compatibility-reports) instead.
+        Do not post your VIN, phone numbers or other personal data.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - CarPlay
+        - Android Auto
+        - Picture
+        - Sound
+        - Phone calls and microphone
+        - iDrive controller
+        - Navigation in the cluster or head-up display
+        - Reverse camera
+        - Installer
+        - Head unit restarts, freezes or lags
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What you saw
+      description: Describe what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What should have happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did before it happened, so we can reproduce it.
+      placeholder: |
+        1. Start the car, phone connected over USB
+        2. Hold BACK to open the page
+        3. Shift into reverse
+    validations:
+      required: true
+
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often this issue happens
+      options:
+        - Every time
+        - Sometimes
+        - Once
+    validations:
+      required: true
+
+  - type: input
+    id: release
+    attributes:
+      label: Installed release
+      description: Exact tag from the Releases page, also shown in iDrive's Settings > About.
+      placeholder: v2026.12.09.17-4355f6bc
+    validations:
+      required: true
+
+  - type: input
+    id: last_working_release
+    attributes:
+      label: Last release where it worked
+      description: If it worked before, or "None".
+      placeholder: v2026.12.04.13-fbab094a
+
+  - type: input
+    id: car_model
+    attributes:
+      label: Car model
+      placeholder: F11 535i
+    validations:
+      required: true
+
+  - type: input
+    id: build_year
+    attributes:
+      label: Build year
+      placeholder: "2012"
+    validations:
+      required: true
+
+  - type: input
+    id: nbt_version
+    attributes:
+      label: NBT version
+      placeholder: NBT_N123456
+    validations:
+      required: true
+
+  - type: dropdown
+    id: cluster
+    attributes:
+      label: Instrument cluster
+      options:
+        - 6WA
+        - 6WB
+        - Other
+
+  - type: dropdown
+    id: hud
+    attributes:
+      label: Head-up display
+      options:
+        - "Yes"
+        - "No"
+
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model and OS version
+      placeholder: iPhone 15, iOS 18.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options:
+        - USB cable
+        - Wireless
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic logs
+      description: Use *Save diagnostic logs* in the installer right after the bug happened and attach the ZIP here. Photos or a video of the display help too.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the existing bug reports and issues and this bug is not reported yet
+          required: true
+        - label: I checked the logs and photos for private data
+          required: true

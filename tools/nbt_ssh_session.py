@@ -53,7 +53,8 @@ def execute(client, request):
                 err.extend(channel.recv_stderr(32768))
             if len(out) + len(err) > 1024 * 1024:
                 raise RuntimeError('Output limit exceeded; command was not retried.')
-            if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
+            if (channel.eof_received or channel.closed) and channel.exit_status_ready() \
+                    and not channel.recv_ready() and not channel.recv_stderr_ready():     # EOF: as in the installer
                 break
             if time.monotonic() > deadline:
                 raise TimeoutError('Command timeout; remote outcome may be unknown. Do not retry automatically.')

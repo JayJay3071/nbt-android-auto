@@ -134,6 +134,10 @@ def main():
     if args.decoder and args.decoder.is_file():
         files = list(files) + [(args.decoder, 'slot/nbt_decoder', SLOT + '/nbt_decoder', '700')]
         print('including', args.decoder, '(decoder mode, used unless decoder.off is on the car)')
+        # the stability notice's font (user 2026-12-11): a file next to nbt_decoder, read by it only while a new
+        # version is being checked (src/android_auto/decoder/nbt_notice.h)
+        font = REPO / 'src' / 'android_auto' / 'decoder' / 'nbt_notice.font'
+        files = list(files) + [(font, 'slot/nbt_notice.font', SLOT + '/nbt_notice.font', '644')]
     carplay = args.built.resolve() / 'programs' / 'nbt_carplay' if args.built else None
     if carplay and carplay.is_file():
         files = list(files) + [(carplay, 'slot/nbt_carplay', SLOT + '/nbt_carplay', '700')]

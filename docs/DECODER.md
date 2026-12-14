@@ -340,8 +340,73 @@ the stock popup names the audio.
 - Shown for 3 s after the last change (the stock popup's time is not measured), then faded out in 6 steps over
   300 ms (6 uploads); only while Android Auto's window is shown (on iDrive's own pages iDrive's popup is visible).
 - Corners and outline as the trip box's: radius 16, a 1 px outline a quarter of the way from the panel to white.
-- Palette (16 entries for both): 0 transparent, 1..9 the box (its background to its text colour), 10..15 the popup's
-  colours. The subpicture is taken out of the picture (`SubPictureAbort`) when neither is shown.
+- Palette (16 entries for all): 0 the stability notice's text colour (transparent pixels are byte 0, alpha 0, so
+  their colour does not matter), 1..9 the box (its background to its text colour), 10..15 the popup's colours. The
+  subpicture is taken out of the picture (`SubPictureAbort`) when nothing is shown.
+
+## Stability notice
+
+User 2026-12-11. While a newly installed version proves itself (its first 2 minutes, the slots' `unproven` mark,
+docs/FORK-CHANGES.md "Slots and the loader"), the driver is asked not to cut the check short:
+
+```
+Checking new version for stability (1:59)...
+Please do not turn off or reboot the system, lock the
+vehicle, or turn off the engine, if running!
+```
+
+in red, counting down; once the check passed, for 10 s in green:
+
+```
+Successfully validated. This message will not
+display again for this version.
+The message will auto dismiss in 0:10.
+```
+
+- The plugin writes `/fs/ram3/nbt-aa-notice`: `checking <end>` for its 2 minutes, then `validated <end>`, end in
+  `CLOCK_MONOTONIC` seconds; it removes the file when it is done, when `destroy()` comes first, or when an install
+  into the running slot keeps the mark. A slot proven before writes nothing. A check 15 s past its end is taken as
+  left over and not shown.
+- DejaVu Sans Bold 32 px, the lines centred in a box centred 20 px above the bottom edge (about 900x150). Text and
+  drawing: `src/android_auto/decoder/nbt_notice.h`. The font is not in the program (user 2026-12-11: the decoder grew
+  by about 75 KB with it): `nbt_notice.font` lies next to `nbt_decoder` in the slot (`scripts/gen_notice_font.py`
+  makes it) and is read from there (`NbtAndroidAutoRT/$NBT_AA_SLOT/`) only when a check runs; no font, no notice.
+- The drawing is quick (car 2026-12-11: CarPlay / Android Auto stuttered while the notice was up: each second the
+  rounded panel was sampled 32 times per pixel, about 4 million samples, while the main thread waited on the lock).
+  The panel's coverage is worked out once per box width and only near its corners; each second only the text is
+  drawn again (the same pixels as before, about 13 times quicker on a PC), and the box is drawn again only when its
+  text, colour or look changes or the volume popup comes or goes.
+- Over the phone's picture: in the subpicture, translucent with the volume popup's panel and outline (opacity 13 of
+  15, the volume popup's 12; rounded corners); the text in palette entry 0, set to red or green with `SubPicturePalette` when it changes.
+  `OnSubPicturePalette` writes `[R, G, B, 0xff]` from `(Y, Cr, Cb)` without clamping, while `NVVAOutputSurfacePutBitsIndexed`
+  reads little-endian `0xAARRGGBB` (`[B, G, R, A]`), so colours show with red and blue swapped (car 2026-12-11: red came
+  out blue; swapping Cr/Cb after `sub_ycrcb` wrapped B past 255 and turned it dark green). The notice's entry swaps R
+  and B going into `sub_ycrcb` so all converted channels stay in `0..255`. The other entries are left as they were (the
+  near-greys alike; the volume bar's cream fill as a pale blue).
+- Alone over iDrive (every screen, ours included, while the phone's picture is not shown): as the NBT project's
+  main-menu badge (2026-12-07, car-tested after a phone connection), our window is placed at the box and its viewport
+  set to the same rectangle of the stream's picture (`WalHmiInterface::setViewport`), so it shows just the box, 1:1.
+  Our window covers iDrive, so this look is opaque and square. The last picture is presented again 30 times a second
+  (user 2026-12-11: at 4 a second iDrive drew over the box), and at once when the box changes.
+- That needs the car stream, which otherwise comes with the first phone picture: during a check native_service
+  starts `nbt_decoder` right after its "MARKER HMIReady" wait (it writes `hmi.ready` into its RAM folder), and
+  `nbt_decoder` decodes one black 1280x480 H.264 picture (`nbt_boot_picture.h`, from the badge) the way the phones'
+  are: the stream is set up as CarPlay's 1280x480 pictures set it up, and Android Auto's 1280x720 ones reconfigure it
+  in place, as when the phone changes. Only for the full 1280x480 window and when no stream existed in this boot
+  (`decoder.streamed`). Without a check nothing of this runs: the decoder starts with the first session as before.
+- Reverse and the parking assistant (`camera_coming`): the box goes at once and nothing more is presented for it, so
+  the camera's stream finds ours silent (see "Reverse and the head unit reset").
+- Its own thread (every 20 ms while there is a notice); the window and the subpicture are changed by it and by the
+  main thread under one lock.
+- Only when a check is running as `nbt_decoder` starts (`/fs/ram3/nbt-aa-notice` exists): then the thread, the lock
+  and the boot picture; the thread ends with the check. A proven version starts none of them (the lock calls do
+  nothing), native_service writes no `hmi.ready`, and the decoder runs as it did before the notice.
+- Emulator: `scripts/emulator/notice_emu.c` draws the same picture with the same code into the GL bridge's overlay
+  (`scripts/emulator.py`).
+- Car 2026-12-11 (the first version of it): shown over CarPlay / Android Auto, but in blue and with the phone's picture
+  stuttering (both fixed above); not seen over iDrive, why is not known yet (its `notice:` and `boot picture:` log
+  lines tell: docs/CAR_INPUTS.md `stability-notice`). Not car-tested: the box over iDrive, the 30 presents a second
+  there (the badge made iDrive lag at 20).
 
 ## Graphics driver crash (2026-12-07)
 

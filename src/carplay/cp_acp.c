@@ -98,7 +98,16 @@ int acp_open(void)
     for (i = 0; i * 128 < g_certn; ++i)
         if (reg_read(0x31 + i, g_cert + i * 128, g_certn - i * 128 < 128 ? g_certn - i * 128 : 128))
             goto fail;
-    say("acp: certificate %u bytes", g_certn);
+    {
+        /* A fingerprint for the log (FNV-1a): the chip's certificate never changes, so every run of one car prints the
+         * same value. An iPhone that answers the certificate (aa01) with aa04 on the first try after a re-plug, with
+         * BMW's iPod driver using the chip in the same second, may have been sent a wrongly read one: a run whose
+         * value differs proves that, the same value rules it out. */
+        unsigned h = 2166136261u;
+        for (i = 0; i < g_certn; ++i)
+            h = (h ^ g_cert[i]) * 16777619u;
+        say("acp: certificate %u bytes, check %08x", g_certn, h);
+    }
     pthread_mutex_unlock(&g_m);
     return 0;
 fail:

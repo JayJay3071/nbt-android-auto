@@ -1,0 +1,41 @@
+labels: ["enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you share an idea, search the existing [ideas](https://github.com/valinet/nbt-aacp/discussions/categories/ideas). If it is already there, add your thoughts to it instead.
+        Ideas we agree on become issues.
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like
+      description: The feature or change, in a few sentences.
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it is useful
+      description: What it makes possible or easier in the car.
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work on the NBT
+      description: Optional. Findings, logs or references, if you have any.
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to work on it yourself
+      options:
+        - "Yes"
+        - Maybe, with some help
+        - "No"
+    validations:
+      required: true

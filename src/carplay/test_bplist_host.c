@@ -7,7 +7,8 @@
  *
  * Strings outside ASCII round trip as UTF-16BE, also 4-byte UTF-8 (an emoji in an iPhone's name: a surrogate pair);
  * a hand-made UTF-16 surrogate pair decodes to 4-byte UTF-8; a count larger than the data and a plist whose shared
- * references expand without end are refused instead of read.
+ * references expand without end are refused instead of read, as is one that references a large data object many
+ * times (a single 200 KB one still decodes).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +103,57 @@ int main(void)
         v = decode_objects(objs, at, offs, 41);
         check("shared references that expand without end are refused", v == 0);
         bp_free(v);
+    }
+    {   /* one array referencing one data object `refs` times (2-byte references, 4-byte offsets) */
+        static unsigned char b[300000];
+        const unsigned sizes[2] = {2000, 200000}, refs[2] = {20000, 1};
+        unsigned k;
+        for (k = 0; k < 2; ++k) {
+            unsigned at = 8, i, o1, table;
+            struct bp* v;
+            memcpy(b, "bplist00", 8);
+            b[at++] = 0xaf;   /* array, count as a 2-byte integer */
+            b[at++] = 0x11;
+            b[at++] = (unsigned char)(refs[k] >> 8);
+            b[at++] = (unsigned char)refs[k];
+            for (i = 0; i < refs[k]; ++i) {
+                b[at++] = 0;
+                b[at++] = 1;
+            }
+            o1 = at;
+            b[at++] = 0x4f;   /* data, count as a 4-byte integer */
+            b[at++] = 0x12;
+            b[at++] = (unsigned char)(sizes[k] >> 24);
+            b[at++] = (unsigned char)(sizes[k] >> 16);
+            b[at++] = (unsigned char)(sizes[k] >> 8);
+            b[at++] = (unsigned char)sizes[k];
+            memset(b + at, 0x5a, sizes[k]);
+            at += sizes[k];
+            table = at;
+            memset(b + at, 0, 8);
+            b[at + 3] = 8;   /* object 0 at 8 */
+            b[at + 4] = (unsigned char)(o1 >> 24);
+            b[at + 5] = (unsigned char)(o1 >> 16);
+            b[at + 6] = (unsigned char)(o1 >> 8);
+            b[at + 7] = (unsigned char)o1;
+            at += 8;
+            memset(b + at, 0, 32);
+            b[at + 6] = 4;    /* offset size */
+            b[at + 7] = 2;    /* reference size */
+            b[at + 15] = 2;   /* object count */
+            b[at + 28] = (unsigned char)(table >> 24);
+            b[at + 29] = (unsigned char)(table >> 16);
+            b[at + 30] = (unsigned char)(table >> 8);
+            b[at + 31] = (unsigned char)table;
+            at += 32;
+            v = bp_decode(b, at);
+            if (!k)   /* 42 KB of plist, 40 MB once expanded (the object budget alone allowed 65536 x 128 KB) */
+                check("shared references to a large data object are refused", v == 0);
+            else
+                check("one 200 KB data object still decodes", v && v->type == BP_ARRAY && v->n == 1 &&
+                                                                 v->items[0]->type == BP_DATA && v->items[0]->n == 200000);
+            bp_free(v);
+        }
     }
     printf("%s\n", g_failed ? "FAILED" : "all passed");
     return g_failed;

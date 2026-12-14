@@ -45,19 +45,36 @@ The emulator plays the car's parts our programs talk to (user 2026-12-06: emulat
     (default: the emulated phone's);
   - iDrive's own trace (HmiMain3D's OTF output, filtered by the emulator's libnbt_otf_quiet.so) unfiltered
     (libnbt_otf_platform_debug.so, also in its image), copied into serial_com1.log again 260 s after the HMI start.
+
+The stability notice (user 2026-12-11; nbt_decoder.c "the stability notice"), unless --no-overlay: in the car
+nbt_decoder draws it into its own video window, which the emulator does not have (it shows HmiMain3D's frames only).
+So, as for the NBT project's main-menu badge (2026-12-06), a copy of its GL bridge gets an overlay
+(scripts/emulator/overlay_*.c): a thread in its guest library (libnbtgl.so, in HmiMain3D) sends the picture in
+/fs/ram3/nbt-overlay.bin to its Windows renderer, which lays it over iDrive's frame. The bridge is built from the
+emulator's sources with its Zig toolchain into local/emulator/bridge/ (the renderer needs ANGLE's import libraries,
+made here from its DLLs, and the Khronos EGL / GLES2 headers, fetched once into local/emulator/angle/). The picture
+comes from nbt_notice (scripts/emulator/notice_emu.c: nbt_decoder's drawing, src/android_auto/decoder/nbt_notice.h;
+nbt_decoder itself, FFmpeg included, made the image too large to boot, emulator 2026-12-11): the box as the car shows
+it alone over iDrive (NBT_EMULATOR_NOTICE_LOOK=picture: as over the phone's picture), its lines (NBT_NOTICE) and the
+overlay thread's (NBT_OVERLAY) in serial_com1.log. Every emulator start is a version's first one (its RAM disk is new), so
+the plugin always checks; NBT_EMULATOR_SETUP='echo x > /var/opt/hmi/data/rw/NbtAndroidAutoRT/slot-a/proven;' plays a
+proven one.
 Emulator 2026-12-06: nbt_knob's start at boot brings the page up about 1 s after the session appears: MENU first to
 get to the main menu.
 
 Standalone, with the plugin files already in installer/payload (plugin/ and slot/):
-  python scripts/emulator.py <emulator folder> [--phone carplay|android|none]
+  python scripts/emulator.py <emulator folder> [--phone carplay|android|none] [--no-overlay]
 (--phone: the session it plays, CarPlay by default; none = native_service running without a phone)
 """
+import importlib.util
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 NATIVE_IFS = "work/bridge-v2/ifs/walthread_keyboard_dma_v2_native.ifs"
@@ -73,12 +90,26 @@ PLUGIN_DIR = "/var/opt/hmi/data/rw/Plugins/NbtAndroidAuto"
 RT_DIR = "/var/opt/hmi/data/rw/NbtAndroidAutoRT"
 ANCHOR = b"echo HMI_ORIGINAL_RUN_TEST;"   # in the startup-script record that starts HmiMain3D
 ROOT = Path(__file__).resolve().parent.parent
+BRIDGE = "work/bridge-v2"
+ZIG = "work/graphics-port/toolchain/zig-x86_64-windows-0.15.2/zig.exe"
+ANGLE_BIN = "work/graphics-port/host/angle/angle-x64/bin"
+GUEST_LIB = "boot/lib/libnbtgl.so"        # the native image's guest GL library (preloaded into HmiMain3D)
+KHRONOS = {"EGL/egl.h": "EGL-Registry/main/api/EGL/egl.h",
+           "EGL/eglplatform.h": "EGL-Registry/main/api/EGL/eglplatform.h",
+           "KHR/khrplatform.h": "EGL-Registry/main/api/KHR/khrplatform.h",
+           "GLES2/gl2.h": "OpenGL-Registry/main/api/GLES2/gl2.h",
+           "GLES2/gl2platform.h": "OpenGL-Registry/main/api/GLES2/gl2platform.h"}
+OVERLAY_FILE = "/fs/ram3/nbt-overlay.bin"  # scripts/emulator/overlay_guest.c
+# the stability notice's font (nbt_notice.h; in the car a file in the slot, next to nbt_decoder), for nbt_notice
+NOTICE_FONT = ("src/android_auto/decoder/nbt_notice.font", "/boot/aa/nbt_notice.font")
 # the emulator's own guest programs and ours it runs (QNX toolchain, scripts/build_qnx.py's flags): name -> source,
 # path in the image. nbt_reset (src/idrive/reboot) is copied into slot a as the installer puts it.
 GUEST = {"nbt_hmi_start": ("scripts/emulator/hmi_start.c", "/boot/aa/nbt_hmi_start", []),
          "fake_diag": ("scripts/emulator/fake_diag.c", "/boot/aa/fake_diag", ["-lsocket"]),
          "nbt_reset": ("src/idrive/reboot/nbt_reset.c", "/boot/aa/nbt_reset", ["-lsocket"]),
-         "sh_wrapper": ("scripts/emulator/sh_wrapper.c", "/boot/aa/sh_wrapper", ["-static"])}
+         "sh_wrapper": ("scripts/emulator/sh_wrapper.c", "/boot/aa/sh_wrapper", ["-static"]),
+         "nbt_notice": ("scripts/emulator/notice_emu.c", "/boot/aa/nbt_notice",
+                        ["-I" + str(ROOT / "src/android_auto/decoder")])}
 KNOB = "/boot/aa/nbt_knob"
 EMULATED_PHONE = "carplay"                # the session nbt-aa-state says runs: carplay, android or none
 # the session's stages as the programs write them (src/android_auto/nbt_native_service.c, src/carplay/*.c,
@@ -128,7 +159,7 @@ def check(emulator):
         raise SystemExit("emulator: %s is only a Git LFS pointer: git lfs pull in %s" % (image, emulator))
 
 
-def install_commands(services=False, guest=(), version="emulator build"):
+def install_commands(services=False, guest=(), version="emulator build", overlay=False):
     slot = RT_DIR + "/slot-a"
     extra = ""
     if services:
@@ -157,6 +188,11 @@ def install_commands(services=False, guest=(), version="emulator build"):
                       "/fs/ram3/nbt-aa-step.tmp; /boot/bin/mv -f /fs/ram3/nbt-aa-step.tmp /fs/ram3/nbt-aa-step; "
                       "echo NBT_STEP $s; if [ \"$s\" = ready ]; then /boot/bin/sleep %d; else /boot/bin/sleep %d; fi; "
                       "done < %s' & " % (4 * STEP_PACE, STEP_PACE, STEPS_FILE))
+    if overlay and "nbt_notice" in guest:
+        # the stability notice for the overlay, at 13 as the programs above, its lines into the serial log
+        look = "picture" if os.environ.get("NBT_EMULATOR_NOTICE_LOOK", "").strip() == "picture" else "idrive"
+        extra += ("/boot/bin/on -p 13 /boot/bin/sh -c '%s --look %s --to %s --font %s > /dev/ser1 2>&1' & "
+                  % (GUEST["nbt_notice"][1], look, OVERLAY_FILE, NOTICE_FONT[1]))
     if "fake_diag" in guest:
         # the head unit's diagnostic server for nbt_reset; at 13, as the programs above
         extra = "/boot/bin/on -p 13 %s & %s" % (GUEST["fake_diag"][1], extra)
@@ -187,7 +223,7 @@ def install_commands(services=False, guest=(), version="emulator build"):
                PLUGIN_DIR, slot, extra)).encode("ascii")
 
 
-def patch_startup(data, services=False, guest=(), version="emulator build"):
+def patch_startup(data, services=False, guest=(), version="emulator build", overlay=False):
     """Insert the plugin copy into the single startup-script record that starts HmiMain3D."""
     result, offset, patched = bytearray(), 0, 0
     while offset + 4 <= len(data):
@@ -201,7 +237,7 @@ def patch_startup(data, services=False, guest=(), version="emulator build"):
         if ANCHOR in record:
             if record.count(ANCHOR) != 1 or b"NBT_AA_PLUGIN_INSTALL" in record:
                 raise SystemExit("emulator: unexpected HMI start record (image already has the plugin?)")
-            record = record.replace(ANCHOR, install_commands(services, guest, version) + ANCHOR)
+            record = record.replace(ANCHOR, install_commands(services, guest, version, overlay) + ANCHOR)
             if services:
                 if record.count(HMI_TRACE[0]) != 1:
                     raise SystemExit("emulator: HmiMain3D's preload list not as expected (%s)" % HMI_TRACE[0])
@@ -217,6 +253,110 @@ def patch_startup(data, services=False, guest=(), version="emulator build"):
     if patched != 1:
         raise SystemExit("emulator: expected exactly one HMI start record in the startup script")
     return bytes(result)
+
+
+def replace_once(text, old, new, name):
+    """Hook into a copy of the emulator's sources: old must occur exactly once (its line ends as the file's)."""
+    if "\r\n" in text:
+        old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
+    if text.count(old) != 1:
+        raise SystemExit("emulator: %s: hook point found %d times (emulator sources changed?)" % (name, text.count(old)))
+    return text.replace(old, new)
+
+
+def hook(path, *pairs):
+    text = path.read_bytes().decode("utf-8")
+    for old, new in pairs:
+        text = replace_once(text, old, new, path.name)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def pe_exports(path):
+    """The names a Windows DLL exports (its export directory)."""
+    d = path.read_bytes()
+    pe = struct.unpack_from("<I", d, 0x3c)[0]
+    sections, optional_size = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+    optional = pe + 24
+    directories = optional + (112 if struct.unpack_from("<H", d, optional)[0] == 0x20b else 96)
+    table = []
+    for i in range(sections):
+        size, address, raw_size, raw = struct.unpack_from("<IIII", d, optional + optional_size + 40 * i + 8)
+        table.append((address, max(size, raw_size), raw))
+
+    def offset(rva):
+        return next(raw + rva - address for address, size, raw in table if address <= rva < address + size)
+
+    directory = offset(struct.unpack_from("<I", d, directories)[0])
+    count, names = struct.unpack_from("<I", d, directory + 24)[0], struct.unpack_from("<I", d, directory + 32)[0]
+    result = []
+    for i in range(count):
+        start = offset(struct.unpack_from("<I", d, offset(names) + 4 * i)[0])
+        result.append(d[start:d.index(b"\0", start)].decode("ascii"))
+    return result
+
+
+def angle(emulator, folder):
+    """ANGLE's import libraries (from the emulator's DLLs) and the Khronos headers, made once; returns include, libs."""
+    zig = emulator / ZIG
+    lib, include = folder / "lib", folder / "include"
+    lib.mkdir(parents=True, exist_ok=True)
+    libs = []
+    for name in ("libEGL", "libGLESv2"):
+        implib = lib / (name + ".dll.lib")
+        if not implib.is_file():
+            definition = lib / (name + ".def")
+            names = pe_exports(emulator / ANGLE_BIN / (name + ".dll"))
+            definition.write_text("LIBRARY %s.dll\nEXPORTS\n" % name + "".join("  %s\n" % n for n in names))
+            subprocess.run([str(zig), "dlltool", "-d", str(definition), "-l", str(implib), "-m", "i386:x86-64"],
+                           check=True)
+        libs.append(implib)
+    for header, source in KHRONOS.items():
+        target = include / header
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen("https://raw.githubusercontent.com/KhronosGroup/" + source, timeout=60) as r:
+                target.write_bytes(r.read())
+    return include, libs
+
+
+def build_overlay(emulator, folder):
+    """The emulator's guest library and renderer with the overlay (scripts/emulator/overlay_*.c), into folder/;
+    returns their paths."""
+    spec = importlib.util.spec_from_file_location("nbt_emulator_bridge_build", emulator / BRIDGE / "build.py")
+    bridge = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bridge)          # only its compiler flags and source lists
+    zig = str(emulator / ZIG)
+    guest, host = folder / "guest", folder / "host"
+    for part, target in (("guest", guest), ("host", host)):
+        shutil.rmtree(target, ignore_errors=True)
+        target.mkdir(parents=True)
+        for source in (emulator / BRIDGE / part).iterdir():
+            if source.suffix in (".c", ".h"):
+                shutil.copy2(source, target / source.name)
+        shutil.copy2(ROOT / ("scripts/emulator/overlay_%s.c" % part), target / ("overlay_%s.c" % part))
+    hook(guest / "egl.c", ("NBT_API EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surf)\n{\n",
+                           "NBT_API EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surf)\n{\n"
+                           "    { extern void nbt_overlay_start(void); nbt_overlay_start(); }   /* overlay_guest.c */\n"))
+    hook(host / "glh.h", ("#endif", "/* overlay_host.c (scripts/emulator.py) */\n"
+                                    "int glh_overlay_validate(const uint8_t *p, uint32_t len);\n"
+                                    "void glh_overlay_frame(uint8_t **pixels, int w, int h, const char *path);\n"
+                                    "void glh_overlay_record(const uint8_t *p, uint32_t len, const char *path);\n\n#endif"))
+    hook(host / "validate.c", ("    case 144: return L == 28;\n",
+                               "    case 144: return L == 28;\n    case 200: return glh_overlay_validate(p, L);\n"))
+    hook(host / "render.c",
+         ("if (main_target) glh_publish_async(&R.readback, R.w, R.h, R.frame_path);",
+          "if (main_target) glh_overlay_frame(&R.readback, R.w, R.h, R.frame_path);"),
+         ("    case 6: glFinish(); return RUN_ON;\n",
+          "    case 6: glFinish(); return RUN_ON;\n    case 200: glh_overlay_record(p, L, R.frame_path); return RUN_ON;\n"))
+    lib = guest / "libnbtgl.so"
+    subprocess.run([zig, "cc", *bridge.GUEST_FLAGS, "-o", str(lib),
+                    *[str(guest / s) for s in bridge.GUEST_SOURCES + ["overlay_guest.c"]]], check=True)
+    include, libs = angle(emulator, folder.parent / "angle")
+    renderer = host / "nbt-glhost-v2.exe"
+    subprocess.run([zig, "cc", *bridge.HOST_FLAGS, "-o", str(renderer),
+                    *[str(host / s) for s in bridge.HOST_SOURCES + ["overlay_host.c"]],
+                    "-I", str(include), *[str(p) for p in libs], "-lws2_32", "-lkernel32", "-luser32"], check=True)
+    return lib, renderer
 
 
 def build_knob(folder):
@@ -262,9 +402,10 @@ def payload_version(payload):
         return "emulator build"
 
 
-def build_image(emulator, payload, folder, knob=None, extra=None, guest=None):
+def build_image(emulator, payload, folder, knob=None, extra=None, guest=None, lib=None):
     """A copy of the emulator's native image with the plugin (and nbt_knob, the GUEST programs, guest = {name: path},
-    and the extra files, {image path: file}), in folder/; returns its path."""
+    the extra files, {image path: file}, the guest GL library with the overlay for the stability notice), in folder/;
+    returns its path."""
     missing = ["%s/%s" % f for f in FILES if not (payload / f[0] / f[1]).is_file()]
     if missing:
         raise SystemExit("emulator: missing in %s: %s" % (payload, ", ".join(missing)))
@@ -277,20 +418,26 @@ def build_image(emulator, payload, folder, knob=None, extra=None, guest=None):
     folder.mkdir(parents=True, exist_ok=True)
     script = folder / "startupscript.bin"
     script.write_bytes(patch_startup(data[entry["absolute_offset"]:entry["absolute_offset"] + entry["size"]],
-                                     knob is not None, tuple(guest or ()), payload_version(payload)))
+                                     knob is not None, tuple(guest or ()), payload_version(payload),
+                                     lib is not None))
     output = folder / "native_aa.ifs"
     output.unlink(missing_ok=True)
     add = {"%s/%s" % (IMAGE_DIR.lstrip("/"), name): payload / where / name for where, name in FILES}
+    replace = {"proc/boot/.startupscript": script}
+    if lib:
+        replace[GUEST_LIB] = lib
     if knob:
         add[KNOB.lstrip("/")] = knob
     for name, path in (guest or {}).items():
         add[GUEST[name][1].lstrip("/")] = path
+    if "nbt_notice" in (guest or {}):
+        add[NOTICE_FONT[1].lstrip("/")] = ROOT / NOTICE_FONT[0]
     if knob and emulated_steps():
         steps = folder / "emulated-steps.txt"
         steps.write_text("".join(s + "\n" for s in emulated_steps()), encoding="ascii", newline="\n")
         add[STEPS_FILE.lstrip("/")] = steps
     add.update(extra or {})
-    repack(source, output, {"proc/boot/.startupscript": script}, add, add_mode=0o755)
+    repack(source, output, replace, add, add_mode=0o755)
     return output
 
 
@@ -299,12 +446,14 @@ def build_image(emulator, payload, folder, knob=None, extra=None, guest=None):
 VIEWER = """
 import sys
 from pathlib import Path
-runner, image, ours = sys.argv[1:4]
+runner, image, renderer, ours = sys.argv[1:5]
 sys.path[0:0] = [runner, str(Path(runner).parent / "native-controls"), ours]
 import viewer
 import ccs_controller
 ccs_controller.install()
 viewer.NATIVE_IFS = Path(image)
+if renderer:
+    viewer.DEFAULT_RENDERER = Path(renderer)
 sys.argv = [viewer.__file__, "--native"]
 viewer.main()
 """
@@ -316,8 +465,9 @@ def running(emulator):
     return bool(current()[0])
 
 
-def start(emulator, image):
-    """Start the emulator's viewer on image (in the background: build_all.py ends, the window stays)."""
+def start(emulator, image, renderer=None):
+    """Start the emulator's viewer on image (in the background: build_all.py ends, the window stays), with renderer
+    in place of its own if given."""
     runner = emulator / RUNNER
     sys.path.insert(0, str(runner))
     from webui import viewer_python
@@ -325,7 +475,7 @@ def start(emulator, image):
     pythonw = python.with_name("pythonw.exe")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     subprocess.Popen([str(pythonw if pythonw.is_file() else python), "-c", VIEWER, str(runner), str(image),
-                      str(ROOT / "scripts/emulator")],
+                      str(renderer) if renderer else "", str(ROOT / "scripts/emulator")],
                      cwd=str(emulator), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, creationflags=flags)
     print("emulator started with", image)
@@ -337,10 +487,10 @@ def start(emulator, image):
 PHONES = ("carplay", "android", "none")
 
 
-def deploy(emulator, payload, folder, phone=None):
+def deploy(emulator, payload, folder, phone=None, overlay=True):
     """Build the image with the plugin from the payload (installer/payload) into folder/ and start the emulator on it;
     with nbt_knob and the emulated session when nbt_knob builds; phone: the session it plays (PHONES, default
-    EMULATED_PHONE)."""
+    EMULATED_PHONE); overlay: the stability notice over iDrive's frame (the GL bridge's overlay, nbt_decoder)."""
     global EMULATED_PHONE
     if phone:
         EMULATED_PHONE = phone
@@ -366,17 +516,28 @@ def deploy(emulator, payload, folder, phone=None):
     except SystemExit as error:   # no toolchain
         guest = {}
         print("emulator: no guest programs (%s): the plugin comes about 2 minutes after the start" % error)
-    image = build_image(emulator, payload, folder, knob, extra, guest)
+    lib = renderer = None
+    if overlay and "nbt_notice" in guest:
+        try:
+            lib, renderer = build_overlay(emulator, folder / "bridge")
+            print("emulator overlay: %s, %s" % (lib, renderer))
+        except (OSError, ValueError, subprocess.CalledProcessError, SystemExit) as error:
+            lib = renderer = None
+            print("emulator: no overlay (%s): no stability notice on screen" % error)
+    elif overlay:
+        print("emulator: nbt_notice did not build: no stability notice on screen")
+    image = build_image(emulator, payload, folder, knob, extra, guest, lib)
     print("emulator image with the plugin: %s (%d s)" % (image, time.monotonic() - started))
-    start(emulator, image)
+    start(emulator, image, renderer)
 
 
 if __name__ == "__main__":
-    arguments = sys.argv[1:]
+    arguments = [a for a in sys.argv[1:] if a != "--no-overlay"]
     phone = None
     if len(arguments) == 3 and arguments[1] == "--phone" and arguments[2] in PHONES:
         phone = arguments[2]   # the session the emulator plays (none: no phone connected)
         del arguments[1:]
     if len(arguments) != 1:
-        raise SystemExit("usage: python scripts/emulator.py <emulator folder> [--phone carplay|android|none]")
-    deploy(arguments[0], ROOT / "installer/payload", ROOT / "local/emulator", phone)
+        raise SystemExit("usage: python scripts/emulator.py <emulator folder> [--phone carplay|android|none] "
+                         "[--no-overlay]")
+    deploy(arguments[0], ROOT / "installer/payload", ROOT / "local/emulator", phone, "--no-overlay" not in sys.argv)

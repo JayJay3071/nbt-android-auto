@@ -493,6 +493,11 @@ static struct {
     long acc;                 /* the samples summed since the last one out (rate well above the NAD rate) */
     unsigned accn;
     unsigned long long gaps, trims, dropped;
+    /* for the 5 s line while the call path runs (car 2026-12-12: the far end not heard at times, nothing logged):
+     * the voice from the iPhone (samples at the NAD rate, its loudest), what went to the car (samples of silence
+     * because the buffer was empty, its loudest); reset by each line; under m */
+    unsigned long in_n, out_silent;
+    int in_peak, out_peak;
     void *out, *in;           /* /input_mono_3, /output_mono_3 */
     pthread_t wt, ct;
     int wt_on, ct_on, primed;
@@ -509,6 +514,9 @@ static struct {
 
 static void jb_put(int v)   /* g_call.m held */
 {
+    ++g_call.in_n;
+    if (v > g_call.in_peak || -v > g_call.in_peak)
+        g_call.in_peak = v < 0 ? -v : v;
     if (g_call.n == g_call.cap) {
         g_call.rd = (g_call.rd + 1) % g_call.cap;
         --g_call.n;
@@ -569,6 +577,8 @@ static void jb_take(short* o, unsigned k)
     if (g_call.playing)
         for (; i < k && g_call.n; ++i) {
             o[i] = g_call.jb[g_call.rd];
+            if (o[i] > g_call.out_peak || -o[i] > g_call.out_peak)
+                g_call.out_peak = o[i] < 0 ? -o[i] : o[i];
             g_call.rd = (g_call.rd + 1) % g_call.cap;
             --g_call.n;
         }
@@ -576,6 +586,7 @@ static void jb_take(short* o, unsigned k)
         g_call.playing = 0;
         ++g_call.gaps;
     }
+    g_call.out_silent += k - i;
     pthread_mutex_unlock(&g_call.m);
     for (; i < k; ++i)
         o[i] = 0;
@@ -626,6 +637,9 @@ static void* call_writer(void* arg)
     const long long frame_us = (long long)CALL_FRAME * 1000000 / g_nad_rate;
     long long t0 = 0, k = 0;
     unsigned fails = 0, streaks = 0, restarts = 0;   /* streaks: failure runs logged (5 per call) */
+    long long line_at = 0;                           /* the next 5 s line */
+    unsigned long long line_written = 0, line_fails = 0, line_gaps = 0;
+    uint32_t line_up = 0;
     (void)arg;
     {   /* priming: 4 + 10 frames as fast as they are taken (within 1 s) */
         const long long until = ms_now() + 1000;
@@ -647,6 +661,38 @@ static void* call_writer(void* arg)
     while (!g_call.stop) {
         struct timespec ts;
         long long now_us, due_us;
+        {   /* every 5 s: where the voice went (car 2026-12-12: the far end not heard at times). From the iPhone none
+             * = it sent none (or none reached the call path: "audio: telephony" lines); to the car all silence with
+             * voice coming in = our buffer; both fine = the car's side (nbt_knob's [Tel] / [Source] lines) */
+            const long long now = ms_now();
+            if (!line_at)
+                line_at = now + 5000;
+            else if (now >= line_at) {
+                unsigned long in_n, out_silent;
+                int in_peak, out_peak;
+                unsigned jb_ms;
+                pthread_mutex_lock(&g_call.m);
+                in_n = g_call.in_n;
+                in_peak = g_call.in_peak;
+                out_silent = g_call.out_silent;
+                out_peak = g_call.out_peak;
+                jb_ms = g_call.n * 1000u / g_nad_rate;
+                g_call.in_n = g_call.out_silent = 0;
+                g_call.in_peak = g_call.out_peak = 0;
+                const unsigned long long gaps = g_call.gaps;
+                pthread_mutex_unlock(&g_call.m);
+                const uint32_t up = g_call.up_w;
+                say("tel: call 5 s: from the iPhone %lu samples (peak %d); to the car %llu frames (%llu failed), %lu "
+                    "samples of them silence (gaps +%llu, buffer %u ms), peak %d; natp's uplink %u samples%s",
+                    in_n, in_peak, g_call.written - line_written, g_call.fails - line_fails, out_silent,
+                    gaps - line_gaps, jb_ms, out_peak, (unsigned)(up - line_up), g_call.focus_at ? "" : " (before 090)");
+                line_written = g_call.written;
+                line_fails = g_call.fails;
+                line_gaps = gaps;
+                line_up = up;
+                line_at = now + 5000;
+            }
+        }
         clock_gettime(CLOCK_MONOTONIC, &ts);
         now_us = (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
         if (!t0)
@@ -843,6 +889,8 @@ static int call_up(void)
     g_call.prev = g_call.playing = 0;
     g_call.acc = 0;
     g_call.gaps = g_call.trims = g_call.dropped = 0;
+    g_call.in_n = g_call.out_silent = 0;
+    g_call.in_peak = g_call.out_peak = 0;
     pthread_mutex_unlock(&g_call.m);
     g_call.stop = g_call.dead = g_call.primed = 0;
     g_call.focus_at = 0;

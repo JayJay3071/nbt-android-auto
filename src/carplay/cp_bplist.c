@@ -479,11 +479,16 @@ struct dec {
     unsigned offsize, refsize;
     unsigned long long count, table;
     unsigned budget;   /* objects still allowed (shared references are decoded each time they are used) */
+    unsigned bytes;    /* string and data bytes still allowed, for the same reason */
 };
 
 /* ~200 bytes of arrays referencing the next one twice expanded to 2^32 objects; real plists from the
  * iPhone have a few hundred */
 #define BP_MAX_OBJECTS 65536u
+/* the object budget alone still let one array reference one 128 KB data object 65535 times: 8 GB of malloc from a
+ * 256 KB SETUP body (before pairing), all of the unit's free memory; a request body is at most 256 KB, so this is
+ * 16 times the largest honest plist */
+#define BP_MAX_BYTES (4u << 20)
 
 static unsigned long long be(const unsigned char* p, unsigned bytes)
 {
@@ -495,6 +500,15 @@ static unsigned long long be(const unsigned char* p, unsigned bytes)
 }
 
 static struct bp* object(struct dec* d, unsigned long long index, int depth);
+
+/* n more string or data bytes; -1 = over the budget */
+static int spend(struct dec* d, unsigned long long n)
+{
+    if (n > d->bytes)
+        return -1;
+    d->bytes -= (unsigned)n;
+    return 0;
+}
 
 /* the count of an object at p (after its marker); *p moved past it */
 static int count_of(struct dec* d, unsigned low, unsigned* p, unsigned* count)
@@ -528,7 +542,7 @@ static struct bp* utf16_string(struct dec* d, unsigned p, unsigned low)
     unsigned count, i;
     struct bp* v;
     unsigned k = 0;
-    if (count_of(d, low, &p, &count) || (unsigned long long)p + 2ull * count > d->n)
+    if (count_of(d, low, &p, &count) || (unsigned long long)p + 2ull * count > d->n || spend(d, 3ull * count + 1))
         return 0;
     v = make(BP_STR);
     if (!v || !(v->s = (char*)malloc(3 * count + 1))) {
@@ -662,11 +676,11 @@ static struct bp* object(struct dec* d, unsigned long long index, int depth)
             return bp_real(r);
         }
     case 0x4:
-        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n)
+        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n || spend(d, count))
             return 0;
         return bp_data(d->b + p, count);
     case 0x5:
-        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n)
+        if (count_of(d, low, &p, &count) || (unsigned long long)p + count > d->n || spend(d, count + 1ull))
             return 0;
         v = make(BP_STR);
         if (!v || !(v->s = (char*)malloc(count + 1))) {
@@ -703,6 +717,7 @@ struct bp* bp_decode(const void* data, unsigned n)
     top = be(t + 16, 8);
     d.table = be(t + 24, 8);
     d.budget = BP_MAX_OBJECTS;
+    d.bytes = BP_MAX_BYTES;
     if (!d.offsize || d.offsize > 8 || !d.refsize || d.refsize > 8 || d.table >= n ||
         d.count > (n - d.table) / d.offsize)
         return 0;

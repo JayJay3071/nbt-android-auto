@@ -92,7 +92,22 @@ elif test -f $S/libnbt_a2i_shim.so; then
     rm -f $P/a2i-shim.trying
   fi
 fi
-if test -e $R/service.lock; then echo 'service already running (lock)'; exit 0; fi
+# One service at a time: native_service's lock, with its pid in it (2026-12-13). A lock whose pid is gone was left by a
+# native_service that was killed or crashed (it removes the lock only when it ends normally): no service would start
+# again until a reboot. Its programs keep running without it (each in a process group of its own), so they are stopped
+# first; nbt_decoder stays, the next native_service takes it over (decoder.pid). A lock without a pid (an older
+# native_service) counts as running, as before.
+if test -e $R/service.lock; then
+  pid=`cat $R/service.lock 2>/dev/null`
+  case "$pid" in
+    ''|*[!0-9]*) echo 'service already running (lock)'; exit 0 ;;
+  esac
+  if kill -0 $pid 2>/dev/null; then echo "service already running (lock, pid $pid)"; exit 0; fi
+  echo "service.lock left by native_service pid $pid, which is gone: its programs stopped, the lock removed"
+  slay -f -Q oneplus_native nbt_carplay nbt_knob nbt_hwvideo decode_runner fifo_http accessory_window 2>/dev/null
+  sleep 1
+  rm -f $R/service.lock
+fi
 mkdir -p $R
 chmod 700 $R
 for f in native_service oneplus_native nbt_knob nbt_hwvideo decode_runner accessory_window fifo_http; do
@@ -200,7 +215,22 @@ if test -f $S/nbt_cluster -a ! -e $P/cluster-off; then
   slay nbt_cluster 2>/dev/null
   sleep 1
   cp $S/nbt_cluster $R/nbt_cluster && chmod 700 $R/nbt_cluster
-  (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  # 6WA or 6WB is asked at the start; touch $P/cluster-6wa or $P/cluster-6wb to skip the question. A 6WA with a HUD:
+  # touch $P/hud-6wa to draw the arrow into the HUD too (not yet tried in a car; a line "S,CX,CY" in it sets the geometry)
+  CA=
+  test -e $P/cluster-6wa && CA=--6wa
+  test -e $P/cluster-6wb && CA=--6wb
+  HA=
+  HG=
+  if test -e $P/hud-6wa; then
+    HA=--6wa-hud
+    read HG < $P/hud-6wa
+  fi
+  if test -n "$HG"; then
+    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster $CA --hud "$HG" </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  else
+    (cd $R; LD_LIBRARY_PATH=/opt/sys/lib:/lib:/usr/lib ./nbt_cluster $CA $HA </dev/null > /fs/ram3/nbt-cluster.log 2>&1 &)
+  fi
   echo 'cluster guidance started'
 fi
 

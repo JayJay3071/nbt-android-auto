@@ -1,7 +1,7 @@
 # NBT Android Auto Installer
 
-Installiert CarPlay und Android Auto auf einem originalen BMW NBT (QNX). Danach öffnet **langes Drücken von BACK** in
-jedem iDrive-Bild die Seite **CarPlay / Android Auto**; einen Menüeintrag gibt es nicht. Der Installer braucht nur
+Installiert CarPlay und Android Auto auf einem originalen BMW NBT (QNX). Danach steht die Seite unter
+**MENU → Multimedia → CarPlay / Android Auto**; **langes Drücken von BACK** öffnet sie auch. Der Installer braucht nur
 SSH-Zugang zum NBT: IP-Adresse und root-Passwort. Das Passwort wird nirgends gespeichert. Das Fenster ist deutsch oder
 englisch, je nach Sprache des Computers.
 
@@ -51,11 +51,14 @@ Kommandozeile) legt den Slot fest, zum Beispiel um eine bewährte Version in A z
 Der neue Slot läuft ab dem nächsten Start von iDrive. In iDrive zeigt **Settings > About** die Version in jedem Slot
 und welcher läuft, und wechselt mit **Reboot and use slot B** (oder A) zum anderen.
 
-Ein Slot, der nur halb geschrieben wurde oder dessen Plugin sich nicht laden lässt (oder iDrive schon beim Laden
-mitreißt), wird nicht wieder gestartet: Dann läuft der andere Slot, oder nichts, wenn auch der leer oder kaputt ist.
-About zeigt das an. Einen Slot neu wählen (About, oder noch einmal in ihn installieren) gibt ihm einen neuen Versuch.
-In Valentins Version gilt ein Slot schon als kaputt, wenn iDrive nach dem Start keine 2 Minuten lief; ein nur kurz
-gewecktes Auto hat so beide Slots gesperrt (#130). Das ist hier geändert.
+Ein neu installierter Slot, dessen erster Start keine 2 Minuten lief (iDrive oder das NBT ist dabei ausgefallen), gilt
+als kaputt und wird nicht wieder gestartet: Dann läuft der andere Slot, oder nichts, wenn auch der leer oder kaputt
+ist. About zeigt das an. Einen Slot neu wählen (About, oder noch einmal in ihn installieren) gibt ihm einen neuen
+Versuch. Neustarts über die Seite, den Installer und `nbt_reset` zählen nicht; ein Neustart von Hand innerhalb der
+ersten 2 Minuten zählt. **Nach der Installation also die Zündung 2 Minuten anlassen**: Das NBT zeigt dazu einen roten
+Countdown. Hat ein Slot einmal 2 Minuten gelaufen, ist die Prüfung für diese Version vorbei: Spätere kurze Starts (das
+Auto wird von einer Tür geweckt und schläft wieder ein) zählen nicht mehr. Eine neue Installation in den Slot startet
+die Prüfung neu.
 
 Kommt iDrive nicht richtig hoch, schaltet ein **USB-Stick** (FAT32) das Projekt ohne Laptop ab: eine Datei namens
 `disable_aacp.txt` in das oberste Verzeichnis legen (der Inhalt ist egal; der Windows-Explorer zeigt sie ohne Endung

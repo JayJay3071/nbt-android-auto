@@ -11,6 +11,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../carplay/hq_resample.h"
+
 namespace nbt {
 namespace mediaout {
 namespace {
@@ -55,6 +57,7 @@ struct Stream {
     double pos;                    // interpolation: position of the next output frame between prev and the next input
     int16_t prevL, prevR;
     bool havePrev;
+    struct hqrs hq;                // another rate than 48 kHz: the polyphase converter (hq_resample.h)
     unsigned long long in, out, dry, cut;   // counters (frames)
     uint8_t channel;                // AA channel
     unsigned long long reported;   // frames (out + cut) already reported as consumed
@@ -65,6 +68,7 @@ struct Stream {
         cap = kRate * 2;           // 2 s
         buf = (int16_t*)calloc(cap, 4);
         rd = count = 0; waiting = true; active = false; pos = 0; havePrev = false; prevL = prevR = 0;
+        memset(&hq, 0, sizeof(hq));
         in = out = dry = cut = 0;
         reported = 0; carry = 0; cutFlag = false;
     }
@@ -74,7 +78,9 @@ struct Stream {
         buf[2 * w] = l; buf[2 * w + 1] = r;
         ++count;
     }
-    // phone PCM (s16le, rate / channels of the stream) -> 48 kHz stereo frames
+    static void emit(void* self, int l, int r) { ((Stream*)self)->put((int16_t)l, (int16_t)r); }
+    // phone PCM (s16le, rate / channels of the stream) -> 48 kHz stereo frames: at 48 kHz as they came, else through the
+    // polyphase converter (2026-12-13; linear interpolation, as before, only if its table could not be made)
     void push(const uint8_t* pcm, size_t len) {
         if (!buf) return;
         const unsigned ch = channels == 1 ? 1 : 2;
@@ -83,6 +89,8 @@ struct Stream {
         in += frames;
         if (rate == kRate || rate == 0) {
             for (size_t i = 0; i < frames; ++i) put(s[i * ch], s[i * ch + ch - 1]);
+        } else if (!hqrs_init(&hq, rate, kRate)) {
+            for (size_t i = 0; i < frames; ++i) hqrs_push(&hq, s[i * ch], s[i * ch + ch - 1], emit, this);
         } else {
             // linear interpolation: output frames every rate/48000 input frames
             const double step = (double)rate / kRate;
@@ -115,7 +123,7 @@ struct Stream {
         rd = (rd + 1) % cap; --count; ++out;
         return true;
     }
-    void reset() { cut += count; rd = count = 0; waiting = true; havePrev = false; pos = 0; }
+    void reset() { cut += count; rd = count = 0; waiting = true; havePrev = false; pos = 0; if (hq.t) hqrs_reset(&hq); }
     // phone bytes behind the frames that left the queue since the last call
     size_t consumedBytes() {
         const unsigned long long gone = out + cut;
@@ -173,7 +181,8 @@ void clamp(int& v) { if (v > 32767) v = 32767; else if (v < -32768) v = -32768; 
 // the gauge (polled every 50 ms outside the audio thread for real-time feedback). Scales the mixed output (media and
 // prompts, not calls, which go through the car's own call path) at once.
 //
-// Stereo-linked 2-band loudness maximizer (2026-12-08): below/at 0 dB pure linear scaling (20 ms click-free smoothing);
+// Stereo-linked 2-band loudness maximizer (2026-12-08): below/at 0 dB pure linear scaling (20 ms click-free smoothing;
+// at 0 dB every sample as it came, 2026-12-13: until then it went through the crossover's all-pass there too);
 // above 0 dB an exact 250 Hz 2nd-order Linkwitz-Riley crossover (LP + (-HP) = 0.0000 dB flat all-pass) splits bass
 // from mids/highs, compresses each band stereo-linked at 2:1 (instant attack / 40 ms release) into smooth per-band
 // tanh saturation (20k bass / 24k highs) and a -0.34 dBFS (31500) output ceiling so every +3 dB step from 0 to +24 dB
@@ -191,6 +200,7 @@ int gainOfDb(int db) { if (db < -24) db = -24; if (db > 24) db = 24; return kGai
 
 struct GainLimiter {
     bool inited;
+    int warm;   // frames the crossover has run since it was last at rest (kWarm before the gain may pass 1)
     double ll1, ll2, lh1, lh2;
     double rl1, rl2, rh1, rh2;
     double envL, envH;
@@ -227,10 +237,30 @@ struct GainLimiter {
         static const double kA1  = -1.935598177861599;
         static const double kA2  =  0.936635076535285;
         static const double kCeil = 31500.0;
+        static const int kWarm = 960;   // 20 ms: 31 of the crossover's time constants
         const double targetG = (double)gainQ12 / 4096.0;
         if (!inited) reset(targetG);
         gainSmooth += (targetG - gainSmooth) * (1.0 / 960.0);
+        if (fabs(targetG - gainSmooth) < 1e-7) gainSmooth = targetG;   // the glide ends on the setting: x1.0 at 0 dB
         const double inL = (double)l, inR = (double)r;
+        double fl, fr;
+        // at 1 and below only scaled, and the crossover rests (2026-12-13; it ran all the time): going above 0 dB it
+        // starts from rest and runs kWarm frames with the gain held at 1, so its state is settled when the gain passes 1
+        if (targetG <= 1.0 && gainSmooth <= 1.0) {
+            if (warm) { ll1 = ll2 = lh1 = lh2 = rl1 = rl2 = rh1 = rh2 = 0.0; warm = 0; }
+            envL *= (1.0 - 1.0 / 1920.0);
+            envH *= (1.0 - 1.0 / 1920.0);
+            if (gainSmooth == 1.0) return;   // x 1: as they are (no float to int: two x87 control word switches each)
+            fl = inL * gainSmooth;   // no all-pass (it turned the highs over, -180 degrees towards 20 kHz)
+            fr = inR * gainSmooth;
+            l = (int)(fl >= 0.0 ? fl + 0.5 : fl - 0.5);
+            r = (int)(fr >= 0.0 ? fr + 0.5 : fr - 0.5);
+            return;
+        }
+        if (warm < kWarm) {
+            ++warm;
+            if (gainSmooth > 1.0) gainSmooth = 1.0;   // held at 1 while the crossover settles
+        }
         const double lLp = kB0L * inL + ll1;
         ll1 = kB1L * inL - kA1 * lLp + ll2;
         ll2 = kB2L * inL - kA2 * lLp;
@@ -243,12 +273,11 @@ struct GainLimiter {
         const double rHp = -(kB0H * inR + rh1);
         rh1 = kB1H * inR + kA1 * rHp + rh2;
         rh2 = kB2H * inR + kA2 * rHp;
-        double fl, fr;
         if (gainSmooth <= 1.0) {
             envL *= (1.0 - 1.0 / 1920.0);
             envH *= (1.0 - 1.0 / 1920.0);
-            fl = (lLp + lHp) * gainSmooth;
-            fr = (rLp + rHp) * gainSmooth;
+            fl = inL * gainSmooth;   // only scaled: no all-pass (it turned the highs over, -180 degrees towards 20 kHz)
+            fr = inR * gainSmooth;
         } else {
             const double g = gainSmooth;
             const double xlL = lLp * g, xlR = rLp * g;
@@ -271,8 +300,8 @@ struct GainLimiter {
             const double mr = softclip(blR + bhR, kCeil, 0.82);
             if (g < 1.25) {
                 const double wet = (g - 1.0) * 4.0;
-                const double dl = softclip((lLp + lHp) * g, kCeil, 0.85);
-                const double dr = softclip((rLp + rHp) * g, kCeil, 0.85);
+                const double dl = softclip(inL * g, kCeil, 0.85);   // dry: the input, as at 0 dB (crossfade in the glide)
+                const double dr = softclip(inR * g, kCeil, 0.85);
                 fl = dl + (ml - dl) * wet;
                 fr = dr + (mr - dr) * wet;
             } else {
@@ -330,7 +359,10 @@ void mixMain(int16_t* o, size_t frames) {
         if (!g_elsewhere) { g = g_s[S_GUIDE].take(gl, gr); s = g_s[S_SYSTEM].take(sl, sr); }
         const bool prompt = !g_elsewhere && (g || s || !g_s[S_GUIDE].waiting || !g_s[S_SYSTEM].waiting);
         if (prompt && g_duck > kDuck) g_duck -= kDuckStep;
-        else if (!prompt && g_duck < 1.0) g_duck += kDuckStep / 10;   // slower back up (0.5 s)
+        else if (!prompt && g_duck < 1.0) {
+            g_duck += kDuckStep / 10;   // slower back up (0.5 s)
+            if (g_duck > 1.0) g_duck = 1.0;   // exactly 1 (2026-12-13), whatever the rounding of the steps
+        }
         if (m) {
             if (g_s[S_MEDIA].cutFlag) {
                 g_s[S_MEDIA].cutFlag = false;
@@ -353,8 +385,14 @@ void mixMain(int16_t* o, size_t frames) {
             g_mTailL = g_mLastL;
             g_mTailR = g_mLastR;
         }
-        int l = (int)(g_mLastL * g_duck) + gl + sl;
-        int r = (int)(g_mLastR * g_duck) + gr + sr;
+        int l, r;
+        if (m && g_mFade == 1.0 && g_duck == 1.0) {
+            l = ml + gl + sl;   // what the line below gives then (x 1.0 + tail x 0.0), without two float to int
+            r = mr + gr + sr;
+        } else {
+            l = (int)(g_mLastL * g_duck) + gl + sl;
+            r = (int)(g_mLastR * g_duck) + gr + sr;
+        }
         g_mainLim.process(l, r, gain);
         clamp(l); clamp(r);
         o[2 * i] = (int16_t)l; o[2 * i + 1] = (int16_t)r;
@@ -397,8 +435,9 @@ void reportConsumed() {
 // music). f3 plays io-amp input input_multich_0, which takes 8 channels, 16-bit, 44.1 kHz: left on channel 0, right on
 // 1, zeros on 2..7, in 4096-byte buffers (256 frames, 5.8 ms; 11 in flight = about 64 ms of reserve as before, 3 if the
 // input refuses 11). Only the first program to open that input is heard: it is opened at the session start and kept
-// open, and nbt_knob asks for f3 only once /fs/ram3/nbt-aa-out-open says so. The mix stays 48 kHz stereo; one linear
-// 48 -> 44.1 kHz step at this output. The car accepted f3 on 2026-11-18 (no OE coding).
+// open, and nbt_knob asks for f3 only once /fs/ram3/nbt-aa-out-open says so. The mix stays 48 kHz stereo (the phone
+// sends music only at 48 kHz); one 48 -> 44.1 kHz conversion at this output (fillMulti). The car accepted f3 on
+// 2026-11-18 (no OE coding).
 // Package size (2026-11-18): 1024-byte packages (5.3 ms) meant ~190 packages a second, and the writer polled
 // GetNotification every millisecond in between: about 1000 wakeups a second per output, competing with the session
 // and the decoder for the CPU (knob input on the Android Auto picture became slow). Now 4096-byte packages (21 ms), and
@@ -518,16 +557,29 @@ void logStats() {
     pthread_mutex_unlock(&g_mx);
 }
 
-// the main output on input_multich_0 (f3): the 48 kHz stereo mix, linearly to 44.1 kHz, as 8 channels (L, R, 6 zeros);
-// the mix is taken 64 frames ahead
-struct Resample { double pos; int pl, pr, cl, cr; int16_t blk[2 * 64]; unsigned n, i; bool started; };
-Resample g_rs = {0, 0, 0, 0, 0, {0}, 0, 0, false};
+// the main output on input_multich_0 (f3): the 48 kHz stereo mix to 44.1 kHz through the polyphase converter
+// (hq_resample.h, 2026-12-13: flat to 20 kHz, images and aliases 100 dB down; until then a straight line between two
+// samples, -5.3 dB at 20 kHz and a 10 kHz tone with an alias at 6.1 kHz 24 dB below it), as 8 channels (L, R, 6 zeros);
+// the mix is taken 64 frames ahead. Linear as before only if the filter's table could not be made.
+struct Resample { double pos; int pl, pr, cl, cr; int16_t blk[2 * 64]; unsigned n, i; bool started; struct hqrs hq; };
+Resample g_rs;
 void rsNext(int& l, int& r) {
     if (g_rs.i >= g_rs.n) { mixMain(g_rs.blk, 64); g_rs.n = 64; g_rs.i = 0; }
     l = g_rs.blk[2 * g_rs.i]; r = g_rs.blk[2 * g_rs.i + 1];
     ++g_rs.i;
 }
+void rsPull(void*, int* l, int* r) { rsNext(*l, *r); }
 void fillMulti(int16_t* o, size_t frames) {
+    if (!hqrs_init(&g_rs.hq, kRate, kMultiRate)) {
+        for (size_t k = 0; k < frames; ++k) {
+            int16_t* f = o + kMultiChannels * k;
+            int l, r;
+            hqrs_pull(&g_rs.hq, rsPull, 0, &l, &r);
+            f[0] = (int16_t)l; f[1] = (int16_t)r;
+            for (unsigned c = 2; c < kMultiChannels; ++c) f[c] = 0;
+        }
+        return;
+    }
     const double step = (double)kRate / kMultiRate;
     if (!g_rs.started) { rsNext(g_rs.pl, g_rs.pr); rsNext(g_rs.cl, g_rs.cr); g_rs.pos = 0; g_rs.started = true; }
     for (size_t k = 0; k < frames; ++k) {
@@ -724,6 +776,11 @@ bool start(const char* endpoint) {
     g_s[S_GUIDE].init("guidance", 48000, 1, 2400, 92000, 48000); // 50 ms / ~1.9 s
     g_s[S_SYSTEM].init("system", 16000, 1, 2400, 92000, 48000);
     g_s[S_MEDIA].channel = 9; g_s[S_GUIDE].channel = 8; g_s[S_SYSTEM].channel = 16;
+    // the filter tables, made now rather than in the first buffer (a few ms each); kept for the life of the program
+    g_hqrs_off = access(HQRS_OFF_FILE, F_OK) == 0;
+    if (g_main.multich && !hqrs_table(kRate, kMultiRate))
+        printf("AA_MEDIA_OUT 48 -> 44.1 kHz by a straight line (%s)\n", g_hqrs_off ? "audio-linear" : "no filter table");
+    hqrs_table(16000, kRate);
     if (const char* a = getenv("NBT_AUX_SOURCE")) if (*a) g_aaSource = (unsigned)strtoul(a, 0, 16);
     g_stop = false;
     if (pthread_create(&g_mainThread, 0, mainWriter, 0)) {
@@ -775,6 +832,7 @@ void onState(uint8_t channel, bool started, uint32_t rate, uint32_t channels) {
         if (rate) t.rate = rate;
         if (channels) t.channels = channels;
         t.havePrev = false; t.pos = 0;
+        if (t.hq.t) hqrs_reset(&t.hq);
     } else if (t.count) {
         t.waiting = false;           // the stream ended: play the rest even if it is shorter than the reserve
     }

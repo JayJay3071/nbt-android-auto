@@ -1,5 +1,7 @@
 # Tacho (6WB) – Navi-Grafik über MOST „HUDTerminal“ (Stand 8.11.2026)
 
+Aktueller Stand je Anzeige (6WB, 6WA, HUD), Optionen und Bereiche, auf Englisch: [CLUSTER-GUIDANCE.md](CLUSTER-GUIDANCE.md).
+
 ## Ergebnis
 - Der 6WB-Kombi ist **kein Display des NBT**. `/etc/system/config/nvkddisplay.conf` kennt nur das LVDS-Panel 1280x480 (CID),
   und auf der Intel-Seite gibt es nur `DisplayManager:0`.
@@ -67,6 +69,11 @@ die Parameter:
 - `219 [inst][c]` ändert die Füllfarbe nicht, vermutlich Linienbreite (NBT nutzt 0x0A/0x0E/0x16).
 - Instanz 0x1F/0x20 ist **perspektivisch** (Straßenebene, oben schmaler). Der obere Bereich (y < ~70) liegt hinter dem
   Horizont und ist unsichtbar.
+  **Korrektur 14.12.2026** (Fotos eines F10 6WB von vorn vermessen, etwa ±5 %): Die Ebene ist nahezu flach,
+  1,10 × 0,99 Anzeigeeinheiten je Ebeneneinheit (Höhen etwa 0,9 der Breiten), und ganz sichtbar (0..220 × 0..157).
+  Der Entfernungsbalken liegt rechts oben darüber (ab x ≈ 193, bis y ≈ 90). Was oben „unsichtbar“ wirkte, waren an
+  der Oberkante abgeschnittene Pfeilspitzen (y < 0). Die Pfeile kommen seitdem aus `cluster_arrows.hpp` und bleiben
+  in x 50..182, y 8..148.
 - Polygone in 0x1D/0x21/0x23 waren nicht zu sehen. Vermutlich Bitmap-/Textflächen bzw. andere Größe.
 - Original (Foto des Nutzers): oben eine flache Zeile mit nächstem Manöver-Symbol, Straßenschild (gelb „45“ =
   Bundesstraße) und Straßenname/Ausfahrt (Text), unten der große Pfeil als **Umriss**. Schilder = Bitmap (RoadIcon,
