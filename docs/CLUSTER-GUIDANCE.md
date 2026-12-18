@@ -40,6 +40,16 @@ cluster's speed limit display cannot be fed from the phone.
 - A Check Control message can take over the head-up display for a few seconds. Afterwards the arrow comes back with
   the next maneuver.
 
+## The song line
+
+With **Show song in cluster / HUD** ticked (iDrive: CarPlay / Android Auto settings, Advanced; off by default) a new
+song's title shows in the line where the street goes, for 5 s, then its artist for 5 s, then the line goes again. Only
+while the phone's music is the car's source and playing, and no route guidance (the phone's or iDrive's) uses the line;
+a song that starts during a route shows once the route is over. A pause, a resume or the same song again show nothing.
+Where: the 6WB's street line, the F15 HUD's top line (`cluster-f15-hud`) and the 6WA HUD's top line (`hud-6wa`); a 6WA
+without a HUD has no such line. It was driven on an M cluster car with a HUD in an earlier fork (biofotis); this
+version is not car-tested. Logic and host test: `cluster_song.hpp`, `test_cluster_song_host.cpp`.
+
 ## 6WA or 6WB: how the plug-in tells
 
 At each start `nbt_cluster` asks the cluster two questions (`src/android_auto/knob/cluster_detect.hpp`) and writes the
