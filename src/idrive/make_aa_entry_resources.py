@@ -75,6 +75,11 @@ GERMAN = {
     61: 'Android Auto hoeren',
     62: 'Einstellungen',
     63: 'Einstellungen',
+    64: 'Telefon durch App belegt',   # native_service: phone_claimed (65: padded)
+    # Install update from phone (Advanced, pages 58 / 59): the row and title, the hint, the question
+    66: 'Update vom Telefon',
+    47: 'Zuerst NBT Updater oeffnen.',
+    48: 'Update vom Telefon installieren?',
     67: 'OPTION druecken fuer',
     68: 'Einstellungen.',
     69: 'Einstellungen.',
@@ -185,6 +190,11 @@ ENGLISH = {
     61: 'Listen to Android Auto',
     62: 'Settings',
     63: 'Settings',
+    64: 'Phone used by another app',   # native_service: phone_claimed (65: padded)
+    # Install update from phone (Advanced, pages 58 / 59): the row and title, the hint, the question
+    66: 'Install update from phone',
+    47: 'Open NBT Updater on the phone first.',
+    48: 'Install the update from the phone?',
     67: 'Press OPTION for',
     68: 'Settings.',
     69: 'Settings.',
@@ -264,6 +274,7 @@ HOLD_STATUS = (2, 3, 4, 5, 6, 7, 8, 9, 46)
 for texts in (GERMAN, ENGLISH):
     for i, base in enumerate(HOLD_STATUS):
         texts[HOLD_FIRST + i] = ' ' * HOLD_PAD + texts[base].strip() if texts[base].strip() else texts[base]
+    texts[65] = ' ' * HOLD_PAD + texts[64]   # phone_claimed's padded copy (aa_entry_plugin.cpp kTxtClaimedPad)
     # the two lines under the status, where the settings are (user 2026-12-04): "Press OPTION for" (67), then
     # "Settings." (79; 68 / 69 kept as aliases); under them what a long BACK does (109 / 110, user 2026-12-06); padded alike
     for i in (67, 68, 69, 79, 109, 110):

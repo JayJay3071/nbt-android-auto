@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.github.nbtandroidauto.updater'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.nbtandroidauto.updater'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            // signed with the debug key unless android/keystore.properties exists (your own release key)
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging {
+        resources { excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF'] }
+    }
+}
+
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    def p = new Properties()
+    keystoreFile.withInputStream { p.load(it) }
+    android.signingConfigs.create('own') {
+        storeFile rootProject.file(p['storeFile'])
+        storePassword p['storePassword']
+        keyAlias p['keyAlias']
+        keyPassword p['keyPassword']
+    }
+    android.buildTypes.release.signingConfig android.signingConfigs.own
+}
+
+dependencies {
+}

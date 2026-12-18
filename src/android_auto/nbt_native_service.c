@@ -49,6 +49,9 @@
 /* "Connect automatically" unticked in iDrive's menu (aa_entry_plugin, 2026-11-27): the package's gate-on, looked at
  * before every connection, so the setting applies without a restart */
 #define GATE_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/gate-on"
+/* Another program needs the phone (a phone updater, a log transfer): it writes its pid into this file and removes it
+ * when done. While that process lives, no session starts, a running one ends and the phone is never reset. */
+#define PHONE_CLAIM_FILE "/fs/ram3/nbt-phone-claim"
 #define CINEMO_LIBRARY_PATH "/opt/mm/lib/cinemo:/opt/mm/lib:/lib:/usr/lib"
 #define SYSTEM_LIBRARY_PATH "/opt/sys/lib:/lib:/usr/lib"
 #define DECODER_LIBRARY_PATH "/proc/boot:/lib:/usr/lib:/opt/sys/lib"
@@ -268,7 +271,7 @@ static Child spawn(char* const args[], const char* input, const char* log)
 /* The private status.txt plus a world-readable copy /fs/ram3/nbt-aa-state ("state=..", "phone=0|1") for the HMI plugin
  * (aa_entry_plugin). Rewritten at least every 2 s while the service runs, so a stale file means "service down".
  * States: waiting_for_phone, several_devices, waiting_for_hmi, connecting, unsupported_device, replug_required,
- *         starting_decoder, running, draining, stopped. */
+ *         starting_decoder, running, draining, stopped, phone_claimed. */
 static int g_phone_present;
 static int g_phone_kind; /* the found phone: 0 none / several, 1 Android, 2 iPhone (or the CarPlay bridge board) */
 static int g_reboot; /* reboot.required: the picture comes back only after a reboot (decoder_ready) */
@@ -318,6 +321,24 @@ static void keep_reported(unsigned session)
 {
     if (ms() - g_last_report >= 2000)
         report(g_last_state, session);
+}
+
+/* PHONE_CLAIM_FILE names a live process. A stale file (its process gone) is removed. */
+static int phone_claimed(void)
+{
+    char text[24] = "";
+    int fd = open(PHONE_CLAIM_FILE, O_RDONLY), pid;
+    ssize_t n;
+    if (fd < 0)
+        return 0;
+    n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = 0;
+    pid = atoi(text);
+    if (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
+        return 1;
+    unlink(PHONE_CLAIM_FILE);
+    return 0;
 }
 
 /* ---- phone detection --------------------------------------------------------------------------------------------- */
@@ -1198,6 +1219,15 @@ int main(int argc, char** argv)
 
     /* ---- one Android Auto session per loop pass ---- */
     while (!stopping && alive(&lease)) {
+        /* first: a phone claimed by another program is not touched at all, not even reset (the counts start again) */
+        if (phone_claimed()) {
+            if (strcmp(g_last_state, "phone_claimed"))
+                printf("[native] the phone is claimed by another program (%s): no session\n", PHONE_CLAIM_FILE);
+            attempts = resets = 0;
+            report("phone_claimed", session);
+            sleep(1);
+            continue;
+        }
         /* Optional HMI gate (file gate.mode in the runtime directory): the phone is only touched after the Android Auto
          * page in the HMI was opened, which creates /fs/ram3/nbt-aa-request (see src/idrive/aa_entry_plugin.cpp). */
         if ((gate || access(GATE_FILE, F_OK) == 0) && access(HMI_REQUEST_FILE, F_OK)) {
@@ -1265,6 +1295,10 @@ int main(int argc, char** argv)
             while (!stopping && alive(&carplay) && alive(&ndec)) {
                 usleep(200000);
                 keep_reported(session);
+                if (phone_claimed()) {
+                    printf("[native] the phone is claimed by another program: CarPlay session %u ends\n", session);
+                    break;
+                }
             }
             report("draining", session);
             end(&carplay);
@@ -1275,7 +1309,7 @@ int main(int argc, char** argv)
                     sleep(2);
                 continue;
             }
-            if (ms() - began >= 60000)
+            if (ms() - began >= 60000 || phone_claimed())   /* a claimed phone is no failure */
                 carplay_failures = 0;
             else if (++carplay_failures >= 3) {
                 printf("[native] nbt_carplay ended early 3 times: the iPhone is left alone until it is unplugged\n");
@@ -1434,6 +1468,10 @@ int main(int argc, char** argv)
                         unlink(RECONNECT_FILE);
                         reconnect = 1;
                         printf("[native] a new DPI for session %u: it ends, the phone connects again\n", session);
+                        break;
+                    }
+                    if (phone_claimed()) {   /* not a failed attempt: the loop's first check clears the counts */
+                        printf("[native] the phone is claimed by another program: session %u ends\n", session);
                         break;
                     }
                 }
