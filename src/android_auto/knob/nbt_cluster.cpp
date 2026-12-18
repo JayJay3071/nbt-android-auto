@@ -23,6 +23,7 @@
 #include "cluster_text.hpp"
 #include "cluster_arrows.hpp"
 #include "cluster_detect.hpp"
+#include "cluster_hud.hpp"
 #include <ctype.h>
 #include <math.h>
 #include <pthread.h>
@@ -84,6 +85,7 @@ const uint8_t kColour = 0x02;                        // white in the palette tes
 const uint8_t kLaneGrey = 0x0e;                      // grey in the palette test (lanes not to take)
 const uint8_t kLaneLine = 0x03;                      // lane outlines
 const uint8_t kLine = 0x06;                          // outline width (219): 0x16 was far too thick (car 2026-11-08)
+const uint8_t kHudLine = 0x04;                       // M cluster HUD arrow outline (car 2026-11-28: 0x0a was too bold)
 const char* const kNav = "/fs/ram3/nbt-aa-native/nav.state";
 const char* const kAaState = "/fs/ram3/nbt-aa-state";
 
@@ -100,6 +102,25 @@ volatile long long g_carMinAt = 0;
 volatile unsigned g_bmwResults = 0;
 
 bool g_probe = false;                                // --bmp: log every HUDTerminal answer
+// ---- M cluster with a windscreen HUD (--m-hud, cluster_hud.hpp) ----------------------------------------------------
+bool g_mhud = false;
+chud::Layout g_mh;                                   // this boot's handles, once g_mhOk
+bool g_mhOk = false;
+int g_mhW = 0, g_mhH = 0;                            // the HUD picture's size (ImageGetSize; 0 x 0 = the 128 surface)
+volatile uint8_t g_textAns[64];                      // the layout probe: each text field's 210 answer (op D ok), 0 = none
+volatile unsigned g_learnPanel = 0, g_learnPic = 0, g_learnBar = 0;   // from iDrive's own drawing (foreign results)
+// the navigation unit (52/00) for the wake route: its address (sender of fkt 243, per boot), its position, its answers
+// to us, and the start message of the last route the driver started in iDrive
+pthread_mutex_t g_navMx = PTHREAD_MUTEX_INITIALIZER;
+unsigned g_navDev = 0;
+uint16_t g_navAnsFkt = 0; uint8_t g_navAnsOp = 0; uint8_t g_navAns[8]; size_t g_navAnsLen = 0;
+std::vector<uint8_t> g_seenStart;
+bool g_seenStartNew = false;
+uint8_t g_navPos[64]; size_t g_navPosLen = 0;
+// ImageGetSize (C04) of one handle, asked by imageSize(): its answer
+volatile unsigned g_sizeFor = 0; volatile int g_sizeW = -1, g_sizeH = -1;
+// the 6WB's road sign area 0x18 (imageSize at the start): 0 = no answer, then no road sign pictures (i8, below)
+int g_iconW = 0, g_iconH = 0;
 void put16(std::vector<uint8_t>& b, int v) { b.push_back((uint8_t)((v >> 8) & 0xff)); b.push_back((uint8_t)(v & 0xff)); }
 void send(uint16_t fkt, const std::vector<uint8_t>& data, uint32_t tx = 4) {
     nbt::most::Msg m;
@@ -120,6 +141,29 @@ volatile unsigned g_benchInst = 0; volatile int g_benchOp = -1; volatile long lo
 void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
     if (m.fblock == 0xE0 && m.src == kKombi && m.fkt == 0x515 && m.op == 0xC && m.len >= 5 && m.data[3] < 24 && m.data[4] < 60) {
         g_carMinAt = nowMs(); g_carMin = m.data[3] * 60 + m.data[4];   // the car's clock, for the arrival time
+    }
+    if (g_mhud && m.fblock == 0x52 && m.inst == 0 && cls != nbt::most::kTxStatus) {   // the nav unit, for the wake route
+        pthread_mutex_lock(&g_navMx);
+        if (m.fkt == 0x243 && m.op == 0xC) {
+            g_navDev = m.src;
+            g_navPosLen = m.len < sizeof(g_navPos) ? m.len : sizeof(g_navPos);
+            memcpy(g_navPos, m.data, g_navPosLen);
+        } else if (m.fkt == 0xC82 && m.op == 0x6 && m.src != g_most.deviceId() && m.len >= 16 && m.len <= 1400) {
+            g_seenStart.assign(m.data, m.data + m.len);
+            g_seenStartNew = true;
+        } else if (m.dst == g_most.deviceId() && (m.fkt == 0xC82 || m.fkt == 0x275 || m.fkt == 0x263)) {
+            g_navAnsFkt = m.fkt; g_navAnsOp = m.op; g_navAnsLen = m.len < 8 ? m.len : 8;
+            memcpy(g_navAns, m.data, g_navAnsLen);
+        }
+        pthread_mutex_unlock(&g_navMx);
+        return;
+    }
+    if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x210 && m.len >= 2 && m.data[0] == 0 && m.data[1] < 64)
+        g_textAns[m.data[1]] = m.op;
+    if (m.fblock == kFb && m.src == kKombi && m.fkt == 0xC04 && m.len >= 2 && g_sizeFor &&
+        (unsigned)((m.data[0] << 8) | m.data[1]) == g_sizeFor && g_sizeW < 0) {
+        if (m.op == 0xD && m.len >= 7) { g_sizeH = (m.data[5] << 8) | m.data[6]; g_sizeW = (m.data[3] << 8) | m.data[4]; }
+        else if (cdetect::c04Answer(m.op) == 0) { g_sizeH = 0; g_sizeW = 0; }   // an error: no size
     }
     if (m.fblock == kFb && m.src == kKombi && m.fkt == 0x000 && m.op == 0xC && !g_probeFktDone) {
         g_probeFktHasC01 = cdetect::listsC01(m.data, m.len) ? 1 : 0;   // a 6WA lists C01 too (cluster_detect.hpp)
@@ -169,6 +213,14 @@ void onMsg(const nbt::most::View& m, nbt::most::MsgClass cls, void*) {
                    m.len > 0 ? m.data[0] : 0, m.len > 1 ? m.data[1] : 0, m.len > 2 ? m.data[2] : 0, m.len > 3 ? m.data[3] : 0, count);
         }
         if (count >= 4) { g_bmwUntil = t + 20000; ++g_bmwResults; }
+        if (g_mhud && m.len >= 2) {   // iDrive's own route draws: its panel (205), picture pair (20E) and bar (227)
+            const unsigned h = (unsigned)((m.data[0] << 8) | m.data[1]);
+            if (m.fkt == 0x205) g_learnPanel = h;
+            else if (m.fkt == 0x20E && m.len >= 4) {
+                const unsigned h2 = (unsigned)((m.data[2] << 8) | m.data[3]);
+                g_learnPic = h < h2 ? h : h2;
+            } else if (m.fkt == 0x227) g_learnBar = h;
+        }
     }
 }
 
@@ -286,6 +338,199 @@ void detectCluster() {
     for (size_t i = 0; i < g_probeFktLen; ++i) printf(" %02X", g_probeFktRaw[i]);
     printf("\n");
 }
+// ImageGetSize (C04) of one handle, waiting up to waitMs: false without an answer; an error answer gives 0 x 0
+bool imageSize(unsigned h, long long waitMs, int& w, int& hh) {
+    g_sizeW = g_sizeH = -1; g_sizeFor = h;
+    std::vector<uint8_t> b; put16(b, h); b.push_back(1);
+    const long long t0 = nowMs();
+    send(0xC04, b);
+    while (g_sizeW < 0 && nowMs() - t0 < waitMs && !g_stop) usleep(15000);
+    g_sizeFor = 0;
+    w = g_sizeW; hh = g_sizeH;
+    return w >= 0;
+}
+
+// ---- M cluster HUD: this boot's handles (cluster_hud.hpp) ------------------------------------------------------------
+const char* const kLayoutFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud.layout";
+// the cluster's answers come late and bunched (car 2026-11-25: four 210 answers in one burst, seconds after the requests)
+void textProbe(const unsigned* hs, unsigned n) {
+    for (unsigned i = 0; i < n; ++i) if (hs[i] && hs[i] < 64) { g_textAns[hs[i]] = 0; text(hs[i], ""); }
+    for (int i = 0; i < 150 && !g_stop; ++i) {
+        bool all = true;
+        for (unsigned k = 0; k < n; ++k) if (hs[k] && hs[k] < 64 && !g_textAns[hs[k]]) all = false;
+        if (all) break;
+        usleep(20000);
+    }
+}
+void useMHud(const chud::Layout& l, const char* how) {
+    g_mh = l; g_mhOk = true;
+    printf("[cluster] HUD layout (%s): panel %02X picture %02X/%02X texts %02X %02X %02X bar %02X\n", how, l.panel, l.picA,
+           l.picB, l.street, l.dist, l.unit, l.bar);
+    if (FILE* f = fopen(kLayoutFile, "w")) {
+        fprintf(f, "%x %x %x %x %x %x\n", l.panel, l.picA, l.street, l.dist, l.unit, l.bar);
+        fclose(f);
+    }
+    // the arrow is scaled to the picture (car 2026-11-27: unscaled it was tiny); 0 x 0 or no answer: 128 x 128
+    if (!imageSize(l.picA, 1500, g_mhW, g_mhH)) g_mhW = g_mhH = 0;
+    printf("[cluster] HUD picture %02X size %dx%d\n", l.picA, g_mhW, g_mhH);
+}
+// the saved layout when its texts answer; else the first text field that answers (cluster_hud.hpp fromFirstText)
+bool resolveMHud(char* how, size_t n) {
+    unsigned v[6];
+    chud::Layout l;
+    if (FILE* f = fopen(kLayoutFile, "r")) {
+        const bool got = fscanf(f, "%x %x %x %x %x %x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6;
+        fclose(f);
+        if (got && chud::fromPicture(v[0], v[1], v[5], l)) {
+            const unsigned t[3] = { l.street, l.dist, l.unit };
+            textProbe(t, 3);
+            if (g_textAns[l.street] == 0xD && g_textAns[l.dist] == 0xD && g_textAns[l.unit] == 0xD) {
+                useMHud(l, "saved");
+                snprintf(how, n, "HUD %02X/%02X (saved)", l.picA, l.picB);
+                return true;
+            }
+        }
+    }
+    unsigned all[chud::kMaxHandle - 1], t0 = 0;
+    for (unsigned h = 1; h < chud::kMaxHandle; ++h) all[h - 1] = h;
+    textProbe(all, chud::kMaxHandle - 1);
+    for (unsigned h = 1; h < chud::kMaxHandle && !t0; ++h) if (g_textAns[h] == 0xD) t0 = h;
+    char seen[200] = ""; size_t o = 0;
+    for (unsigned h = 1; h < chud::kMaxHandle && o + 8 < sizeof(seen); ++h)
+        if (g_textAns[h]) o += snprintf(seen + o, sizeof(seen) - o, " %02X:%X", h, g_textAns[h]);
+    printf("[cluster] HUD layout probe, text answers (handle:op, D ok, 9 error):%s\n", o ? seen : " none");
+    if (!chud::fromFirstText(t0, l) || g_textAns[l.unit] != 0xD) {
+        snprintf(how, n, "no HUD layout yet (first text field %02X)", t0);
+        return false;
+    }
+    useMHud(l, "probed");
+    snprintf(how, n, "HUD %02X/%02X (probed)", l.picA, l.picB);
+    return true;
+}
+// iDrive's own route drew: its panel and picture, the texts at their offsets (car 2026-11-30: not iDrive's 0E 0F 11)
+bool adoptLearned() {
+    chud::Layout l;
+    if (!chud::fromPicture(g_learnPanel, g_learnPic, g_learnBar, l)) return false;
+    if (g_mhOk && g_mh.panel == l.panel && g_mh.picA == l.picA) return false;
+    useMHud(l, "learned from iDrive");
+    return true;
+}
+
+// ---- M cluster HUD: the wake route (cluster_hud.hpp) -----------------------------------------------------------------
+// After a boot the handles only exist once an iDrive route ran. Start one on the nav unit with the start message of the
+// driver's last iDrive route (52/00 fkt C82, learned into hud-wake.hex: it holds that route's destination, so it never
+// leaves the car), its destination moved to ~1 km north of the car, wait for the layout, then stop it as iDrive does
+// (fkt 275 [id], 263 [id][guidance]); the handles stay. Car 2026-11-29/30, fresh boot: accepted, layout within 2 s.
+// hud-wake-off: never; hud-wake-fixed: the saved destination as it is.
+const char* const kWakeFile = "/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake.hex";
+bool navCall(uint16_t fkt, const std::vector<uint8_t>& data, uint8_t* ans, size_t& ansLen) {
+    pthread_mutex_lock(&g_navMx);
+    const unsigned dev = g_navDev;
+    g_navAnsFkt = 0;
+    pthread_mutex_unlock(&g_navMx);
+    nbt::most::Msg m;
+    m.txType = 0; m.varTag = 2; m.varVal = 0;       // as iDrive sends it
+    m.dst = (uint16_t)dev; m.src = 0; m.fblock = 0x52; m.inst = 0; m.fkt = fkt; m.opType = 6; m.hdrTag = 0xFFFFu;
+    m.data = data;
+    g_most.send(m);
+    for (int i = 0; i < 100 && !g_stop; ++i) {
+        usleep(50000);
+        pthread_mutex_lock(&g_navMx);
+        const bool got = g_navAnsFkt == fkt;
+        const uint8_t op = g_navAnsOp;
+        if (got) { ansLen = g_navAnsLen; memcpy(ans, g_navAns, ansLen); }
+        pthread_mutex_unlock(&g_navMx);
+        if (got) return op == 0xD;
+    }
+    ansLen = 0;
+    return false;
+}
+// a route the driver started in iDrive: keep its start message for the wake route (main loop, not the DSI thread)
+void hudLearnSave() {
+    std::vector<uint8_t> p;
+    pthread_mutex_lock(&g_navMx);
+    if (g_seenStartNew) { p = g_seenStart; g_seenStartNew = false; }
+    pthread_mutex_unlock(&g_navMx);
+    if (p.empty()) return;
+    const std::string tmp = std::string(kWakeFile) + ".tmp";
+    FILE* f = fopen(tmp.c_str(), "w");
+    if (!f) return;
+    for (size_t i = 0; i < p.size(); ++i) fprintf(f, "%02x", p[i]);
+    fprintf(f, "\n");
+    fclose(f);
+    chmod(tmp.c_str(), 0600);
+    rename(tmp.c_str(), kWakeFile);
+    printf("[hudwake] learned the start of an iDrive route (%u bytes)\n", (unsigned)p.size());
+}
+bool hudWake() {
+    if (!access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake-off", F_OK)) { printf("[hudwake] off (hud-wake-off)\n"); return false; }
+    // only while the cluster answers (the probe just before): a route started while the car falls asleep may still run
+    // when the head unit powers off, and iDrive then offers to resume it at the next start (car 2026-11-30)
+    bool awake = false;
+    for (unsigned h = 1; h < chud::kMaxHandle && !awake; ++h) awake = g_textAns[h] != 0;
+    if (!awake) { printf("[hudwake] the cluster does not answer (car asleep?): no route\n"); return false; }
+    std::vector<uint8_t> start;
+    if (FILE* f = fopen(kWakeFile, "r")) {
+        unsigned b;
+        while (fscanf(f, "%2x", &b) == 1) start.push_back((uint8_t)b);
+        fclose(f);
+    }
+    if (start.size() < 16) {
+        printf("[hudwake] no route learned yet: start any route in iDrive once, it is kept for next time\n");
+        return false;
+    }
+    for (int i = 0; i < 1200 && !g_stop; ++i) {   // the nav unit sends its position about once a second once it runs
+        pthread_mutex_lock(&g_navMx); const bool known = g_navDev != 0; pthread_mutex_unlock(&g_navMx);
+        if (known) break;
+        usleep(100000);
+    }
+    pthread_mutex_lock(&g_navMx);
+    const unsigned dev = g_navDev;
+    uint8_t pos[64]; const size_t posLen = g_navPosLen; memcpy(pos, g_navPos, posLen);
+    pthread_mutex_unlock(&g_navMx);
+    if (!dev) { printf("[hudwake] nav unit not seen in 120 s (52/00 fkt 243)\n"); return false; }
+    uint8_t ans[8]; size_t n = 0;
+    bool ok = false;
+    int32_t dLon = 0, dLat = 0, cLon = 0, cLat = 0;
+    size_t at = 0;
+    if (access("/var/opt/hmi/data/rw/NbtAndroidAutoRT/hud-wake-fixed", F_OK) && chud::findDest(start, dLon, dLat)) {
+        if (chud::findCar(pos, posLen, dLon, dLat, cLon, cLat, at)) {
+            unsigned moved = 0;
+            const std::vector<uint8_t> nearby = chud::relocate(start, dLon, dLat, cLon, chud::northOf(cLat), moved);
+            const double km = sqrt(pow((cLat - dLat) * chud::kSemiDeg * 111.0, 2) + pow((cLon - dLon) * chud::kSemiDeg * 69.0, 2));
+            ok = navCall(0xC82, nearby, ans, n) && n >= 4;
+            printf("[hudwake] route ~1 km from the car (position at byte %u of fkt 243, %u pairs moved, the saved route "
+                   "was ~%.0f km away): %s\n", (unsigned)at, moved, km, ok ? "accepted" : "refused, the saved route instead");
+        } else printf("[hudwake] car position not found in fkt 243 (%u bytes), the saved route instead\n", (unsigned)posLen);
+    }
+    if (!ok) ok = navCall(0xC82, start, ans, n) && n >= 4;
+    if (!ok) {
+        printf("[hudwake] start route to nav %04X: %s (%u bytes)\n", dev, n ? "error" : "no answer", (unsigned)n);
+        return false;
+    }
+    const uint8_t guidance[2] = { ans[2], ans[3] };
+    printf("[hudwake] route started on nav %04X (guidance %02X%02X), waiting for the HUD layout\n", dev, guidance[0], guidance[1]);
+    bool found = false;
+    char how[120] = "";
+    for (int i = 0; i < 5 && !g_stop && !found; ++i) {   // found at the first check on the car: keep the route short
+        sleep(2);
+        found = adoptLearned() || g_mhOk || resolveMHud(how, sizeof(how));
+    }
+    printf("[hudwake] layout %s%s\n", found ? "found " : "NOT found after 10 s", how);
+    std::vector<uint8_t> id(start.begin(), start.begin() + 2), stop(id);
+    stop.push_back(guidance[0]); stop.push_back(guidance[1]);
+    const bool s1 = navCall(0x275, id, ans, n);
+    const bool s2 = navCall(0x263, stop, ans, n);
+    printf("[hudwake] route stopped: 275 %s, 263 %s\n", s1 ? "ok" : "FAILED", s2 ? "ok" : "FAILED");
+    return found;
+}
+// everything of ours in the M cluster HUD
+void hideMHud() {
+    clearInst(g_mh.picA); clearInst(g_mh.picB);
+    text(g_mh.street, ""); text(g_mh.dist, ""); text(g_mh.unit, "");
+    visible(g_mh.bar, false); visible(g_mh.panel, false);
+}
+
 // ---- lane row at the bottom of the plane: one small filled arrow per lane, the lane(s) to take bright ----------------
 struct Lane { int shape; bool take; };
 std::vector<Lane> parseLanes(const std::string& s) {      // "4h,1o,1o"
@@ -393,6 +638,12 @@ bool aaRunning() {
     if (!f) return false;
     char buf[160]; size_t n = fread(buf, 1, sizeof(buf) - 1, f); fclose(f); buf[n] = 0;
     return strstr(buf, "state=running") != 0;
+}
+// native_service rewrites the state at least every 2 s: an older file means it is gone, whatever it says (2026-12-10:
+// a stale "running" kept the layout probing and the wake route going after the ignition was off)
+bool sessionFresh() {
+    struct stat st;
+    return stat(kAaState, &st) == 0 && time(0) - st.st_mtime <= 5 && aaRunning();
 }
 std::string unitText(int u) {
     switch (u) { case 1: return "m"; case 2: case 3: return "km"; case 4: case 5: return "mi"; case 6: return "ft"; case 7: return "yd"; default: return ""; }
@@ -539,6 +790,27 @@ std::vector<uint32_t> topLine(const std::string& sh, int limit) {
     std::vector<uint32_t> px = sh.empty() ? std::vector<uint32_t>(kIconW * kIconH, kClear) : shield(sh[0] == 'A', sh.substr(1));
     if (limit > 0) speedSign(px, sh.empty() ? 23 : 80, limit);
     return px;
+}
+// The road sign area's measured size (i8, user 2026-12-08: the signs came out pixelated, the arrows fine): the picture
+// has to match the area exactly, so the 305 x 44 drawing is scaled by the height ratio (aspect kept, anchored left, the
+// rest clear). The usual 305 x 44 goes unchanged.
+std::vector<uint32_t> fitIcon(const std::vector<uint32_t>& src, int w, int h) {
+    if (w <= 0 || h <= 0 || (w == kIconW && h == kIconH)) return src;
+    std::vector<uint32_t> out(w * h, kClear);
+    const double s = (double)kIconH / h;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const double sx = (x + 0.5) * s - 0.5, sy = (y + 0.5) * s - 0.5;
+            const int x0 = (int)floor(sx), y0 = (int)floor(sy);
+            if (x0 < 0 || y0 < 0 || x0 + 1 >= kIconW || y0 + 1 >= kIconH) continue;
+            const double fx = sx - x0, fy = sy - y0;
+            const uint32_t a = src[y0 * kIconW + x0], b = src[y0 * kIconW + x0 + 1];
+            const uint32_t c = src[(y0 + 1) * kIconW + x0], d = src[(y0 + 1) * kIconW + x0 + 1];
+            if (!(a >> 24) && !(b >> 24) && !(c >> 24) && !(d >> 24)) continue;
+            const uint32_t k = 0xFF000000;   // clear counts as the black background, as in blendPx
+            out[y * w + x] = mixArgb(mixArgb(a ? a : k, b ? b : k, fx), mixArgb(c ? c : k, d ? d : k, fx), fy);
+        }
+    return out;
 }// ImageAddBitmap, layout found on the car 2026-11-08 (ResultAck [inst][bitmapId][p5]; a wrong 4th byte = ErrorAck 06 04):
 //   [inst u16][x u16][y u16][file type 1][1][0][bitmap id][RLE32 data]   on transmission type 0 (tx 4 gets no answer)
 uint8_t g_bmpId = 0;
@@ -734,7 +1006,7 @@ void mapDemo(long seconds, unsigned a) {
 int main(int argc, char** argv) {
     long seconds = 0;
     bool demo = false, frames = false, doBench = false, doBench2 = false, doMapDemo = false; unsigned mapInst = 0x21;
-    int forceCluster = 0;   // 0 auto, 1 = 6WA, 2 = 6WB, 3 = F15 HUD
+    int forceCluster = 0;   // 0 auto, 1 = 6WA, 2 = 6WB, 3 = F15 HUD, 4 = M cluster HUD
     int bmpVariant = -1; unsigned bmpInst = 0x18; std::string bmpRoad = "A66";
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) seconds = atol(argv[++i]);
@@ -748,6 +1020,7 @@ int main(int argc, char** argv) {
             g_hud = true;
         }
         else if (!strcmp(argv[i], "--f15-hud")) forceCluster = 3;
+        else if (!strcmp(argv[i], "--m-hud")) forceCluster = 4;   // M cluster: the windscreen HUD (cluster_hud.hpp)
         else if (!strcmp(argv[i], "--frames")) frames = true;   // test frames in the drawing areas 0x1D, 0x21, 0x23
         else if (!strcmp(argv[i], "--bench")) doBench = true;
         else if (!strcmp(argv[i], "--bench2")) doBench2 = true;
@@ -757,7 +1030,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--bmp") && i + 3 < argc) {   // --bmp VARIANT INST(hex) ROAD   e.g. --bmp 1 18 A66
             bmpVariant = atoi(argv[++i]); bmpInst = (unsigned)strtoul(argv[++i], 0, 16); bmpRoad = argv[++i];
         }
-        else { fprintf(stderr, "usage: %s [--6wa | --6wb | --f15-hud] [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
+        else { fprintf(stderr, "usage: %s [--6wa | --6wb | --f15-hud | --m-hud] [--seconds N] | --bmp VARIANT INST ROAD\n", argv[0]); return 2; }
     }
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGTERM, onSignal); signal(SIGINT, onSignal); signal(SIGPIPE, SIG_IGN);
@@ -768,6 +1041,7 @@ int main(int argc, char** argv) {
     if (forceCluster == 1) { g_6wa = true; printf("[cluster] forced 6WA\n"); }
     else if (forceCluster == 2) { g_6wa = false; printf("[cluster] forced 6WB\n"); }
     else if (forceCluster == 3) { g_6wa = true; printf("[cluster] forced F15 HUD\n"); }
+    else if (forceCluster == 4) { g_mhud = true; g_6wa = false; printf("[cluster] M cluster HUD (--m-hud)\n"); }
     else detectCluster();
     const ClusterLayout& layout = forceCluster == 3 ? kF15Hud : k6wa;
     if (forceCluster == 3) g_hud = false;
@@ -812,6 +1086,21 @@ int main(int argc, char** argv) {
         printf("[bmp] done\n"); fflush(stdout); _exit(0);
     }
 
+    // M cluster HUD: this boot's handles, else the wake route (cluster_hud.hpp); again every 20 s while a session runs
+    long long nextResolve = nowMs() + 20000, nextWake = nowMs() + 600000;
+    unsigned mhFront = 0, mhBack = 0;   // the HUD picture pair: shown / drawn into next
+    chud::Held mhHeld;
+    if (g_mhud) {
+        char how[120];
+        const bool ok = resolveMHud(how, sizeof(how));
+        printf("[cluster] HUD layout: %s%s\n", how, ok ? "" : " (again in 20 s)");
+        if (!ok && !demo) hudWake();
+    } else if (!g_6wa) {
+        // the road sign area's size (i8, fitIcon); no answer: no road sign pictures
+        if (!imageSize(kIconA, 3000, g_iconW, g_iconH)) g_iconW = g_iconH = 0;
+        printf("[cluster] road sign area %02X: %dx%d%s\n", kIconA, g_iconW, g_iconH,
+               g_iconW <= 0 ? " (no size: no road sign pictures)" : g_iconW == kIconW && g_iconH == kIconH ? "" : " (pictures scaled to it)");
+    }
     const long long t0 = nowMs();
     bool shown = false, barShown = false;
     unsigned cur6waBuf = layout.drawB;   // 6WA: next draw goes into the other buffer, then 20E swaps to it
@@ -840,11 +1129,28 @@ int main(int argc, char** argv) {
         } else haveNav = readNav(n);
         const bool fresh = haveNav && time(0) - n.mtime < 15;   // the phone updates the position about every second while it guides
         const bool bmw = t < g_bmwUntil;
+        if (g_mhud) {
+            hudLearnSave();
+            if (bmw && adoptLearned()) shown = false;
+            // car 2026-11-26: after the car slept the handles appear only once an iDrive route ran, so keep looking while
+            // a session runs (and only then: probing 47 handles every 20 s and the wake route keep MOST busy, 2026-12-05)
+            if (!g_mhOk && t >= nextResolve && (demo || sessionFresh())) {
+                char how[120];
+                const bool ok = resolveMHud(how, sizeof(how));
+                printf("[cluster] HUD layout: %s\n", how);
+                if (!ok && !demo && nowMs() >= nextWake) { nextWake = nowMs() + 600000; hudWake(); }
+                nextResolve = nowMs() + 20000;
+            }
+        }
         if (g_bmwResults != lastBmw) { if (!bmw || shown) printf("[cluster] iDrive navigation draws: yielding\n"); lastBmw = g_bmwResults; }
-        const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning());
+        const bool want = !bmw && fresh && (n.status == 1 || n.status == 3) && (demo || aaRunning()) && (!g_mhud || g_mhOk);
         if (want && !shown) {
-            printf("[cluster] show (%s navigation active)\n", g_6wa ? "6WA" : "6WB");
-            if (g_6wa) {
+            printf("[cluster] show (%s navigation active)\n", g_mhud ? "M cluster HUD" : g_6wa ? "6WA" : "6WB");
+            if (g_mhud) {
+                clearInst(g_mh.picA); clearInst(g_mh.picB);
+                visible(g_mh.panel, true); visible(g_mh.street, true); visible(g_mh.dist, true); visible(g_mh.unit, true);
+                mhFront = g_mh.picB; mhBack = g_mh.picA;
+            } else if (g_6wa) {
                 clearInst(layout.drawA); clearInst(layout.drawB);
                 if (g_hud) {
                     clearInst(k6waHudA); clearInst(k6waHudB);
@@ -865,7 +1171,41 @@ int main(int argc, char** argv) {
         if (want && shown) {
             const int big = n.type;                       // the current step, always (bar = its distance)
             const long long ang = n.hasAngle ? n.angle : -999;
-            if (g_6wa) {
+            if (g_mhud) {
+                if (big != drawn || ang != drawnAngle || n.exits != drawnExits) {
+                    // like iDrive: into the hidden picture, swap (20E), then 205 [panel][01], without which the HUD
+                    // shows no arrow (car 2026-11-30); after it the texts are shown and sent again (the distance went)
+                    printf("[cluster] HUD arrow: type %d (%lld m, picture %02X)\n", big, n.dist, mhBack);
+                    const unsigned buf = mhBack;
+                    g_inst = buf; g_item = 0x80;
+                    clearInst(buf); colour(buf, kColour); lineWidth(buf, kHudLine);
+                    drawManeuver(chud::styleMHud(g_mhW, g_mhH), big, n.hasAngle, n.angle, n.exits);
+                    swapInst(mhFront, buf);
+                    { std::vector<uint8_t> b; put16(b, g_mh.panel); b.push_back(1); send(0x205, b); }
+                    visible(g_mh.street, true); visible(g_mh.unit, true);
+                    shownStreet = shownDist = shownUnit = "\x01";
+                    mhBack = mhFront; mhFront = buf;
+                    clearInst(mhBack);
+                    g_inst = kDraw;
+                    drawn = big; drawnAngle = ang; drawnExits = n.exits;
+                }
+                // the distance with its unit in the unit field, the distance field empty (cluster_hud.hpp unitField)
+                char step[32]; snprintf(step, sizeof(step), "%d|%d|", n.type, n.unit);
+                const std::string dist = mhHeld.apply(step + n.road, chud::distance(n.distText, n.dist, n.unit));
+                const std::string unit = chud::unitField(dist, unitText(n.unit));
+                const std::string street = ctext::street(chud::beforeSlash(n.road), 24);   // the HUD: ~24 characters
+                if (street != shownStreet) { streetText(g_mh.street, street); shownStreet = street; }
+                if (shownDist != "") { text(g_mh.dist, ""); shownDist = ""; }
+                if (unit != shownUnit) {
+                    if (unit.empty() && shownUnit != "\x01") printf("[cluster] HUD distance blank (phone: '%s', %lld m)\n", n.distText.c_str(), n.dist);
+                    text(g_mh.unit, unit); shownUnit = unit;
+                }
+                const int v = carrow::barValue(n.dist);   // the same countdown as the 6WB's bar
+                if (v >= 0) {
+                    if (lastBar < 0 || abs(v - lastBar) >= 4 || (v == 0 && lastBar != 0)) { bar(v, g_mh.bar); lastBar = v; }
+                    if (!barShown) { visible(g_mh.bar, true); barShown = true; }
+                } else if (barShown) { visible(g_mh.bar, false); barShown = false; lastBar = -1; }
+            } else if (g_6wa) {
                 const bool changed = big != drawn || ang != drawnAngle || n.exits != drawnExits;
                 const bool due = g_hud && t - lastRefresh >= k6waRefreshMs;   // the re-send after a Check Control (above)
                 if (due) {
@@ -946,14 +1286,18 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < dist.size(); ++i) if (dist[i] == ',') dist[i] = '.';
                 if (dist.size() > 5) dist = dist.substr(0, 5);
                 std::string unit = unitText(n.unit);
-                // road shield (A = blue, B = yellow) in both RoadIcon areas when the step's road carries a number
-                std::string sh = roadShield(n.road);
-                if (sh.empty()) sh = roadShield(n.road2);
+                // road shield (A = blue, B = yellow) in both RoadIcon areas when the step's road carries a number. Only
+                // when the cluster gave the area's size, fitted to it (i8 2026-12-08: no size answer, the picture came
+                // out as coloured noise over the arrow); else the number stays in the street text
+                const bool pics = g_iconW > 0 && g_iconH > 0;
+                std::string sh = pics ? roadShield(n.road) : "";
+                if (pics && sh.empty()) sh = roadShield(n.road2);
                 // speed limit: Android Auto sends none; only the demo has one so far (sign drawn into the same picture)
-                char key[32]; snprintf(key, sizeof(key), "%s|%d", sh.c_str(), n.speedLimit);
+                const int limit = pics ? n.speedLimit : 0;
+                char key[32]; snprintf(key, sizeof(key), "%s|%d", sh.c_str(), limit);
                 if (key != shownShield) {
-                    if (!sh.empty() || n.speedLimit > 0) {
-                        std::vector<uint8_t> rle = rle32(topLine(sh, n.speedLimit));
+                    if (!sh.empty() || limit > 0) {
+                        std::vector<uint8_t> rle = rle32(fitIcon(topLine(sh, limit), g_iconW, g_iconH));
                         printf("[cluster] top-line picture %s (%u bytes)\n", key, (unsigned)rle.size());
                         addBitmap(kIconA, rle); addBitmap(kIconB, rle);
                         visible(kIconA, true); visible(kIconB, true);
@@ -975,7 +1319,8 @@ int main(int argc, char** argv) {
         if (!want && shown) {
             if (!bmw) {
                 printf("[cluster] hide\n");
-                if (g_6wa) {
+                if (g_mhud) hideMHud();
+                else if (g_6wa) {
                     hide6wa(layout, barShown);
                     if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); hideHudTexts(); }
                     visible(layout.area, false);
@@ -999,7 +1344,8 @@ int main(int argc, char** argv) {
         usleep(250000);
     }
     if (shown && !(nowMs() < g_bmwUntil)) {
-        if (g_6wa) {
+        if (g_mhud) hideMHud();
+        else if (g_6wa) {
             hide6wa(layout, barShown);
             if (g_hud) { clearInst(k6waHudA); clearInst(k6waHudB); hideHudTexts(); }
             visible(layout.area, false);
