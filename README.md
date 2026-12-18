@@ -225,6 +225,7 @@ How to get there:
 | Resume playback when connected | When the phone connects, the car switches to its sound and starts playing. | On |
 | Hold voice button for Siri / Android assistant | Holding the voice button on the steering wheel starts Siri or Google Assistant. Off: it stays BMW voice control. | On |
 | Show volume changes in CarPlay / Android Auto | Shows the volume on the picture when you change it. | On |
+| Show song in cluster / HUD | A new song's title, then its artist, for 5 s each in the navigation line of the instrument cluster (or the windscreen HUD on cars that show that line there), while no route guidance uses it and the phone's music is playing. 6WB cluster, F15 HUD and 6WA with HUD; not on a 6WA without HUD. | Off |
 | Always mute audio when announcing navigation | Off: the music gets quieter during a navigation prompt. On: the music is muted during the prompt. | Off |
 | Use large Trip / Vehicle overlay | A bigger trip box. | Off |
 | Use entire display width for CarPlay / Android Auto \* | Off: a narrower picture that leaves room for iDrive's split screen. | On |
