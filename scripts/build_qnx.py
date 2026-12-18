@@ -431,6 +431,12 @@ def compile_all(b, work, out, hmi_libs):
                 (b.cc("-Wall", "-Wextra", "nbt_fifo_http.c", "-lsocket", "-o", o("fifo_http")), a),  # no -O
                 (b.cc("-Wall", "-Wextra", "accessory_window.c", "-o", o("accessory_window")), a)])
 
+    b.section("nbt_phone, nbt_phone_usb (Advanced > Install update from phone)")
+    phone = a / "phone"
+    b.must_all([(b.cc("-O2", "-Wall", "-Wextra", "nbt_phone.c", "-o", o("nbt_phone")), phone),
+                (b.cc("-O2", "-Wall", "-Wextra", "nbt_phone_usb.c", "phone_update.c", "-lusbdi", "-o", o("nbt_phone_usb")),
+                 phone)])
+
     b.section("nbt_knob, nbt_hwvideo, nbt_cluster (MOST/DSI)")
     knob = a / "knob"
     ref = ["ref/dsi_client.cpp", "ref/most/client.cpp"]

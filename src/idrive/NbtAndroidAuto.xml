@@ -127,6 +127,12 @@
            press BACK -->
       <hmiAction id="80" target="33"/>
       <hmiAction id="81" target="34"/>
+      <!-- "Install update from phone" (Advanced, biofotis 2026-12-18): page 58 asks, Yes leads to page 59, whose focus
+           starts nbt_phone (the NBT Updater app sends a release over USB, into the slot not running); No: the plugin
+           has nbt_knob press BACK -->
+      <hmiAction id="1137" target="58"/>
+      <hmiAction id="1141" target="59"/>
+      <raAction id="1142"/>
       <raAction id="734"/>
       <!-- About (Settings, page 52, user 2026-12-06): "Reboot and use slot B" (or A: the slot not in use) asks on page 53,
            Yes leads to page 34 as Reboot's does, No: the plugin has nbt_knob press BACK -->
@@ -222,6 +228,14 @@
       <raDataModel id="1100"/>
       <raDataModel id="1101"/>
       <textIdModel id="1103" textId="163" preinst="false"/>
+      <!-- Install update from phone (pages 58 / 59): the title, the hint and the question; nbt_phone's progress on three
+           lines (plugin, every 500 ms) -->
+      <textIdModel id="1138" textId="66" preinst="false"/>
+      <textIdModel id="1139" textId="47" preinst="false"/>
+      <textIdModel id="1140" textId="48" preinst="false"/>
+      <raDataModel id="1143"/>
+      <raDataModel id="1144"/>
+      <raDataModel id="1145"/>
       <raBoolModel id="789"/>
       <raBoolModel id="1116"/>
       <raBoolModel id="1131"/>
@@ -361,6 +375,7 @@
                its text by the value (plugin); right above Reset and Reboot (user 2026-12-08) -->
           <gauge action="1105" id="1104" model="1107" textModel="1106"/>
           <button id="826" action="716" model="753" text="Reset"/>
+          <button id="1136" action="1137" model="1138" text="Install update from phone"/>
           <button id="86" action="80" model="82" text="Reboot"/>
         </components>
       </hmiState>
@@ -464,6 +479,23 @@
           <label id="1096" model="1100" text="Space used: 0.0 MB of 20 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1097" model="1101" text="Storage: 0 MB free of 0 MB"><properties><property id="1" value="false"/><property id="2" value="false"/><property id="3" value="false"/></properties></label>
           <label id="1102" model="1103" text="* Applies after a reboot"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+        </components>
+      </hmiState>
+      <!-- Install update from phone: grey hint and question as page 33's, Yes leads to page 59 -->
+      <hmiState id="58" parentId="42" textModel="1138" text="Install update from phone">
+        <components>
+          <label id="1146" model="1139" text="Open NBT Updater on the phone first."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1147" model="1140" text="Install the update from the phone?"><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <button id="1148" action="1141" model="755" text="Yes"/>
+          <button id="1149" action="1142" model="756" text="No"/>
+        </components>
+      </hmiState>
+      <!-- nothing selectable: reaching it starts nbt_phone; models 1143..1145 show its progress, grey -->
+      <hmiState id="59" parentId="58" textModel="1138" text="Install update from phone">
+        <components>
+          <label id="1150" model="1143" text="Starting ..."><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1151" model="1144" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
+          <label id="1152" model="1145" text=""><properties><property id="1" value="false"/><property id="2" value="false"/></properties></label>
         </components>
       </hmiState>
       <hmiState id="33" parentId="42" textModel="82" text="Reboot">

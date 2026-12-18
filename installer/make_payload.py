@@ -8,7 +8,7 @@ texts, boot.sh and the programs) are in slot/ and have the target {slot}/<name>,
 NbtAndroidAutoRT/slot-a or slot-b; plugin/ holds only the loader libNbtAndroidAuto.so and the manifest, the files of
 Plugins/NbtAndroidAuto; rt/ the files shared by both slots (CarPlay's car icon). Rebuild libNbtAndroidAuto.so in the QNX VM after any change to src/idrive/aa_entry_plugin.cpp first.
 --built takes the programs and plugin files from a scripts/build_all.py run instead of the developer's build folders,
-plus nbt_reset (Advanced > Reboot);
+plus nbt_reset (Advanced > Reboot) and nbt_phone / nbt_phone_usb (Advanced > Install update from phone);
 the PEM files (public NBT-AAD head-unit identity) then come from --pem-dir (default: slot/ of an existing payload, rt/
 before the slots, e.g. unpacked from a release ZIP).
 """
@@ -82,6 +82,9 @@ def built_files(built, pem_dir):
     result.append((programs / 'nbt_reset', 'slot/nbt_reset', SLOT + '/nbt_reset', '700'))
     # read-only test tool for the parking screen analysis (docs/PARKING-RETURN.md)
     result.append((programs / 'nbt_hmi_peek', 'slot/nbt_hmi_peek', SLOT + '/nbt_hmi_peek', '700'))
+    # Advanced > Install update from phone (src/android_auto/phone): the NBT Updater app brings a release over USB
+    result.append((programs / 'nbt_phone', 'slot/nbt_phone', SLOT + '/nbt_phone', '700'))
+    result.append((programs / 'nbt_phone_usb', 'slot/nbt_phone_usb', SLOT + '/nbt_phone_usb', '700'))
     return result
 
 

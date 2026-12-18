@@ -1,0 +1,38 @@
+# The NBT Updater phone app (android/, Advanced > Install update from phone): built on every change to it as an
+# artifact, and attached to every published release as NbtUpdater.apk. No secrets: the app is signed with the
+# runner's throwaway debug key (scripts/build-apk.sh), so a newer build may need the old app uninstalled first.
+name: android app
+
+on:
+  push:
+    paths: ['android/**', 'scripts/build-apk.sh', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'scripts/build-apk.sh', '.github/workflows/android.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # the release asset
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: NBT Updater
+        run: sh scripts/build-apk.sh
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: NbtUpdater
+          path: build/NbtUpdater.apk
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" build/NbtUpdater.apk --clobber

@@ -76,6 +76,10 @@ GERMAN = {
     62: 'Einstellungen',
     63: 'Einstellungen',
     64: 'Telefon durch App belegt',   # native_service: phone_claimed (65: padded)
+    # Install update from phone (Advanced, pages 58 / 59): the row and title, the hint, the question
+    66: 'Update vom Telefon',
+    47: 'Zuerst NBT Updater oeffnen.',
+    48: 'Update vom Telefon installieren?',
     67: 'OPTION druecken fuer',
     68: 'Einstellungen.',
     69: 'Einstellungen.',
@@ -187,6 +191,10 @@ ENGLISH = {
     62: 'Settings',
     63: 'Settings',
     64: 'Phone used by another app',   # native_service: phone_claimed (65: padded)
+    # Install update from phone (Advanced, pages 58 / 59): the row and title, the hint, the question
+    66: 'Install update from phone',
+    47: 'Open NBT Updater on the phone first.',
+    48: 'Install the update from the phone?',
     67: 'Press OPTION for',
     68: 'Settings.',
     69: 'Settings.',
