@@ -13,6 +13,8 @@ in [CLUSTER-LISTS.md](CLUSTER-LISTS.md).
 | **Head-up display with a 6WA**, F10 / F31 | The arrow. With iDrive's "HUD navigation" setting on it is in the HUD, off in the cluster, like BMW's own navigation | `hud-6wa` (below) | F31, F10 |
 | **Head-up display with a 6WA**, F15 / F11 | Only every second arrow, no texts: this HUD takes the arrow from other buffers | Not in a release yet: [#10](https://github.com/valinet/nbt-aacp/pull/10) is being tested | - |
 | **Head-up display with a 6WB** | Nothing yet | - | - |
+| **M cluster with a head-up display**, F10 M5 (the M cluster shows no guidance itself) | Arrow, street, distance with its unit, the bar, all in the HUD | `cluster-m-hud` (below) | F10 M5, in an earlier fork (biofotis); this version not yet |
+| **i8** cluster | As the 6WB. Road signs only when the cluster tells the size of their area, and scaled to it | On by itself (`cluster-6wb` if the log says 6WA) | i8, in an earlier fork |
 
 Being tested, not in a release: distance, unit and street in the 6WA's HUD
 ([#53](https://github.com/valinet/nbt-aacp/pull/53)).
@@ -63,8 +65,36 @@ remove it with `rm`, then restart the head unit.
 | `cluster-6wb` | The cluster is a 6WB, don't ask |
 | `cluster-off` | No turn-by-turn in the cluster or the HUD (the cluster's call and track lists stay) |
 | `cluster-f15-hud` | F15 with a head-up display: the HUD's layout of that car (arrow, distance, bar, street) |
+| `cluster-m-hud` | M cluster with a head-up display (F10 M5): the HUD's handles are found at each start (below) |
+| `hud-wake-off` | With `cluster-m-hud`: never start the short wake route |
+| `hud-wake-fixed` | With `cluster-m-hud`: the wake route goes to the saved destination as it is, not next to the car |
 | `cluster.noeta` | No arrival time and distance to the destination in the cluster's on-board computer |
 | `hud-6wa` | 6WA with a head-up display: the arrow is also drawn into the HUD. One line `0.63,60,51` in the file (scale, centre x, centre y) sizes and moves it; empty means those values |
+
+## M cluster with a head-up display
+
+An M cluster (F10 M5) shows no guidance itself: what is drawn on the cluster's drawing terminal appears in the
+windscreen HUD instead. Its handles are not fixed: they exist only once an iDrive route ran in that cluster power cycle,
+and they differ per boot (picture pair 04/05 or 06/07, text fields from 0C, bar 13). So `nbt_cluster --m-hud`:
+
+- takes them from iDrive's own drawing when an iDrive route runs, else from the last start (`hud.layout` in the package
+  folder, checked first), else from the first text field that answers. The texts sit at fixed places above the
+  picture: street +8, distance +9, unit +12, bar +15;
+- when there are none yet, starts a short iDrive route itself (the **wake route**) and stops it again once they are
+  there (about 2 s on the car). It uses the start message of the last route the driver started in iDrive, saved in
+  `hud-wake.hex` in the package folder, with the destination moved to about 1 km north of the car. That file holds that
+  route's destination, never leaves the car (not in the diagnostic logs) and goes with an uninstall. Until a route
+  was started in iDrive once there is nothing to send: the HUD then works once an iDrive route has run;
+- looks again every 20 s, and tries the wake route at most every 10 min, only while a phone session runs (the head unit
+  stayed awake with the car off when it kept asking);
+- draws like iDrive: into the hidden picture of the pair, swaps them, then `205 [panel][01]`, without which the arrow
+  stays invisible;
+- puts the distance and its unit together into the unit field, which shows about 5 characters ("77 yd"; "4.6 mi" stayed
+  empty, so it becomes "4.6mi", then "4mi", then the number alone), rounds m / ft / yd as the phone's screen does, and
+  keeps a step's last distance while the phone sends none. The street gets about 24 characters, cut at " / ".
+
+`CreateInstance` (fkt 200) is no way around the wake route: a picture under the factory panel 01 draws, but a frame of
+our own cannot be drawn on and its text fields are refused, so the factory panel has to exist first.
 
 ## Reporting a problem
 
@@ -83,5 +113,9 @@ All of it is the cluster's own drawing terminal on MOST: device 0x0101, FBlock 0
 | 6WA | Buffers 0x05 / 0x06 swapped with fkt 20E, filled, box x 48..124, y 37..107 | Distance 0x03, unit 0x04 | Area 0x01 |
 | 6WA HUD, F10 / F31 | Buffers 0x07 / 0x08, the 6WA arrow scaled 0.63 around 60,51 | Street 0x0C (21 characters), distance 0x10, unit 0x0D (#53) | Area 0x01 gates the HUD too |
 | 6WA HUD, F15 / F11 | Buffers 0x04 / 0x05, filled polygons only | Street 0x0C, distance 0x10, unit 0x0D, in UTF-16 | Bar 0x13 (#10; reports in discussions 55 and 56) |
+| M cluster HUD, F10 M5 | Picture pair P / P+1 per boot (04/05, 06/07), swapped with 20E, then 205 [01][01]; outlines, line width 4, 0.63 of the picture | Street P+8, distance P+9 (left empty: digits only), distance and unit P+12 | Panel 0x01, bar P+15; layout, texts and wake route in `cluster_hud.hpp`, host test `test_cluster_hud_host.cpp` |
 
-The F15 / F11 row is from two owners' reports and one owner's test of #10, not from a release.
+The F15 / F11 row is from two owners' reports and one owner's test of #10, not from a release. The M cluster row is from
+an earlier fork, driven on an F10 M5 from 2026-11-25 to 2026-12-05. On the 6WB, `nbt_cluster` asks the road sign area's
+size at its start: an i8 gave none, and a picture sent anyway came out as coloured noise over the arrow, so then there
+are no road sign pictures; a size other than 305 x 44 gets the picture scaled to it.
