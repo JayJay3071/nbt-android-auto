@@ -157,6 +157,11 @@ The phone's playing / paused state comes from the session: a small NBT-AAD core 
 - **Reconnect:** after each failed attempt the service resets the phone's USB connection; "Reconnect" is asked for
   only after 3 resets. Not when the device left by itself after the session (gone, normal mode or another address):
   a wireless Android Auto adapter does that while it connects the phone (2026-11-24, [WIRELESS.md](WIRELESS.md)).
+- **Phone claimed by another program (not car-tested):** a program that needs the phone itself (a phone updater, a log
+  transfer over USB) writes its pid to `/fs/ram3/nbt-phone-claim` and removes the file when it is done. While that
+  process lives, native_service starts no session, ends a running one (Android Auto or CarPlay) and never resets the
+  phone; a session ended this way is not a failed attempt. Its state is `phone_claimed`, the page says "Phone used by
+  another app". A file whose process is gone is removed.
 - **Phone certificate:** any certificate from the phone is accepted, logged in the session log (2026-11-24: a
   wireless adapter sends one that expired in 2022).
 - **Wireless CarPlay (2026-11-24):** a Radxa ZERO 3W on the USB port (1d6b:0104) starts `nbt_carplay --wireless`;
