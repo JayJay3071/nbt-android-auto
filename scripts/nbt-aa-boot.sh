@@ -19,6 +19,14 @@ V=`sed 1q $S/version 2>/dev/null`
 echo "version ${V:-unknown} (${S##*/})"
 # first (2026-12-06): disabled starts nothing, not even the shim's link for natp below
 if test -e $P/disabled; then echo 'disabled'; exit 0; fi
+# A Car Panel phone transfer owns USB; its supervisor releases the claim when it ends or crashes.
+if test -r /fs/ram3/nbt-phone-claim; then
+  read phone_pid < /fs/ram3/nbt-phone-claim
+  case "$phone_pid" in
+    ''|*[!0-9]*|0|1) ;;
+    *) if kill -0 "$phone_pid" 2>/dev/null; then echo 'Car Panel phone transfer in progress'; exit 0; fi ;;
+  esac
+fi
 # Restart guard (JayJay3071 2026-12-07, reworked 2026-12-10; GitHub #82: a head unit that restarted about 6 s after
 # every CarPlay session start, every 40 s with the iPhone plugged in while it started, so nobody got a command in by
 # SSH in between). Before the hands-free library link below: a head unit in such a loop must not get that either.

@@ -55,13 +55,64 @@
 #define CINEMO_LIBRARY_PATH "/opt/mm/lib/cinemo:/opt/mm/lib:/lib:/usr/lib"
 #define SYSTEM_LIBRARY_PATH "/opt/sys/lib:/lib:/usr/lib"
 #define DECODER_LIBRARY_PATH "/proc/boot:/lib:/usr/lib:/opt/sys/lib"
+#ifndef CAR_PHONE_CLAIM
+#define CAR_PHONE_CLAIM "/fs/ram3/nbt-phone-claim"
+#define CAR_PHONE_READY "/fs/ram3/nbt-aa-phone-ready"
+#define CAR_PHONE_YIELDED "/fs/ram3/nbt-aa-phone-yielded"
+#endif
+#ifndef PHONE_WINDOW_PATHS
+#define PHONE_WINDOW_PATHS "/opt/mm/bin/aoap-switch", "/fs/sda0/opt/mm/bin/aoap-switch", \
+                           "/opt/mm/bin/devc-serusb-aoap", "/fs/sda0/opt/mm/bin/devc-serusb-aoap"
+#endif
 
 static volatile sig_atomic_t stopping;
+static volatile sig_atomic_t phone_yield, resume_cancelled;
 
 static void stopped(int signal_number)
 {
     (void)signal_number;
+    resume_cancelled = 1;
     stopping = 1;
+}
+
+static void yield_phone(int signal_number)
+{
+    (void)signal_number;
+    phone_yield = 1;
+    stopping = 1;
+}
+
+static int car_phone_running(void)
+{
+    FILE* f = fopen(CAR_PHONE_CLAIM, "r");
+    int pid = 0;
+    if (f) {
+        if (fscanf(f, "%d", &pid) != 1)
+            pid = 0;
+        fclose(f);
+    }
+    return pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
+}
+
+static int write_phone_pid(const char* path)
+{
+    FILE* f = fopen(path, "w");
+    int ok;
+    if (!f)
+        return 0;
+    ok = fprintf(f, "%d\n", (int)getpid()) > 0;
+    return fclose(f) == 0 && ok;
+}
+
+static void wait_car_phone(void)
+{
+    if (car_phone_running() && write_phone_pid(CAR_PHONE_YIELDED))
+        printf("[native] USB released to Car Panel; waiting for transfer\n");
+    else if (car_phone_running())
+        printf("[native] could not acknowledge the Car Panel USB handoff\n");
+    while (!resume_cancelled && car_phone_running())
+        sleep(1);
+    unlink(CAR_PHONE_YIELDED);
 }
 
 static long long ms(void)
@@ -69,6 +120,38 @@ static long long ms(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int phone_window_released(void)
+{
+    static const char* const paths[] = {PHONE_WINDOW_PATHS};
+    unsigned i;
+    for (i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        int fd = open(paths[i], O_RDONLY);
+        if (fd >= 0)
+            close(fd);
+        else if (errno == EACCES)
+            return 0;
+        else if (errno != ENOENT) {
+            perror("[native] could not check the Car Panel USB window");
+            return -1;
+        }
+    }
+    return 1;
+}
+
+static int wait_phone_window(void)
+{
+    long long limit = ms() + 5000;
+    int released;
+    do {
+        released = phone_window_released();
+        if (released != 0)
+            return released > 0;
+        usleep(100000);
+    } while (!resume_cancelled && ms() < limit);
+    fprintf(stderr, "[native] Car Panel USB window still active; not restarting\n");
+    return 0;
 }
 
 /* ---- child processes ------------------------------------------------------------------------------------------- */
@@ -883,6 +966,7 @@ int main(int argc, char** argv)
     }
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
+    signal(SIGUSR1, yield_phone);
     signal(SIGPIPE, SIG_IGN);
     /* one instance only. The lock holds our pid: it is removed only at the end below, so a native_service that is killed
      * or crashes leaves it, and boot.sh tells such a lock from a running service by the pid (2026-12-13) */
@@ -896,6 +980,14 @@ int main(int argc, char** argv)
         }
     }
     close(lock);
+    unlink(CAR_PHONE_READY);
+    unlink(CAR_PHONE_YIELDED);
+    if (car_phone_running()) {
+        printf("[native] Car Panel phone transfer in progress: not taking USB\n");
+        goto done;
+    }
+    if (!write_phone_pid(CAR_PHONE_READY))
+        printf("[native] could not advertise the Car Panel USB handoff\n");
     /* annexb.fifo stays while a kept nbt_decoder waits on it */
     if ((mkfifo("annexb.fifo", 0600) && errno != EEXIST) || (mkfifo("raw.fifo", 0600) && errno != EEXIST))
         goto done;
@@ -1568,8 +1660,28 @@ done:
         unlink("http.ready");
     }
     unlink("raw.fifo");
-    unlink("service.lock");
     report("stopped", session);
     unlink(HMI_STATE_FILE);
+    unlink(CAR_PHONE_READY);
+    if (phone_yield && !resume_cancelled) {
+        wait_car_phone();
+        if (!resume_cancelled && !wait_phone_window()) {
+            unlink("service.lock");
+            return 1;
+        }
+        if (unlink("service.lock") != 0 && errno != ENOENT) {
+            perror("[native] could not release service.lock");
+            return 1;
+        }
+        if (!resume_cancelled) {
+            printf("[native] resuming after Car Panel phone transfer\n");
+            execl("./native_service", "native_service", (char*)0);
+            perror("[native] could not resume native_service");
+            return 1;
+        }
+    } else {
+        unlink(CAR_PHONE_YIELDED);
+        unlink("service.lock");
+    }
     return 0;
 }
