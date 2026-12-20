@@ -99,7 +99,8 @@ Parts of this project are taken from or based on NBT-AAD by nanaisu,
 
 - `src/android_auto/knob/ref/` (MOST/DSI client, CCS controller decoding)
 - `src/android_auto/aa_cryptor.hpp`, `src/android_auto/aa_cryptor_mbedtls.cpp`
-- `src/android_auto/accessory_window.c`, `src/android_auto/oneplus_aoa.c`, `src/android_auto/tls_usb_probe.cpp`
+- `src/android_auto/accessory_window.c`, `src/android_auto/oneplus_aoa.c`, `src/android_auto/tls_usb_probe.cpp`,
+  `src/android_auto/phone/nbt_phone_usb.c`
 - the Android Auto protocol core (`aa_session`, `sdr_builder`, `audio_acks`, `crash_handler`), which is built from the
   upstream repository at commit `41975f2` plus `scripts/aa_session_overlay.py` and [patches/](patches/) (both are
   modifications of NBT-AAD under the same license) and is contained in the `oneplus_native` binary
@@ -175,6 +176,7 @@ below:
 - the installer `installer/nbt_aa_installer.py` (this project's version: restart through the gateway, versions in
   the log, restart guard)
 - `src/android_auto/knob/nbt_cluster.cpp` (the navigation in the instrument cluster, with roundabouts and lanes)
+- `src/android_auto/phone/nbt_phone.c` (Install update from phone)
 - the sound path of the versions 2026.11.24.2 to 2026.11.28 (the phone as a Bluetooth music device with title and
   cover), kept in source but not built or installed any more: `src/android_auto/nbt_a2i_play.c`, `nbt_aa_wms.c`,
   `nbt_ipod_tap.c`, `nbt_aa_ipod.c`, `nbt_bt_inject.c`, `h264_sps_timing.hpp`, `test_fifo_http.c`,

@@ -18,6 +18,8 @@
 //   - MENU / MEDIA / NAV / COM / MAP / OPTION leave the page the iDrive way: the picture hides, the session keeps running
 //     in the background; the entry brings it back at once.
 //   - "Reboot" (Advanced; page 33 asks, Yes leads to the inert page 34, No back to 42): reboots the head unit with nbt_reset
+//   - "Install update from phone" (Advanced; page 58 asks, Yes leads to the inert page 59, No back to 42): nbt_phone
+//     takes a release from the NBT Updater app over USB into the slot not running (src/android_auto/phone)
 //     (UDS 11 01 to the head unit's own diagnostic server).
 //   - "Logging" (Advanced, page 56, user 2026-12-07): persistent logging on / off and, in grey, what it has kept (below).
 // Hold states 13..20 are nested (see "hold states" below). Loop guard: at most 10 hold events per minute.
@@ -142,8 +144,10 @@ const unsigned kHoldStatusModel=761, kHoldPadFirst=70;
 const unsigned kStatusLabel=41, kStepLabel=1084, kStepModel1=1086, kStepModel2=1087, kStepWidth=30, kHoldPad=30;
 const char* const kStepFile="/fs/ram3/nbt-aa-step";
 const unsigned kHoldPadOf[]={2,3,4,5,6,7,8,9,46};
+const unsigned kTxtClaimed=64, kTxtClaimedPad=65;   // "Phone used by another app": its padded copy is not at 70..
 unsigned holdText(unsigned text) {
     for(unsigned i=0;i<sizeof(kHoldPadOf)/sizeof(kHoldPadOf[0]);++i)if(kHoldPadOf[i]==text)return kHoldPadFirst+i;
+    if(text==kTxtClaimed)return kTxtClaimedPad;
     return text;
 }
 // --- the pages (user 2026-12-04; the menu page 10 of 2026-11-27 and the status page 14 are gone; no menu entry since
@@ -560,6 +564,7 @@ static unsigned statusText(const char* buf, bool* running) {
     if(strstr(buf,"state=running")){*running=true;return kTxtRunning;}
     if(strstr(buf,"state=connecting")||strstr(buf,"state=starting_decoder")||strstr(buf,"state=draining")) return kTxtStarting;
     if(strstr(buf,"state=replug_required")) return kTxtReplug;
+    if(strstr(buf,"state=phone_claimed")) return kTxtClaimed;   // native_service: another program has the phone
     if(strstr(buf,"state=unsupported_device")) return kTxtUnsupported;
     if(strstr(buf,"state=several_devices")) return kTxtSeveral;
     if(strstr(buf,"state=waiting_for_hmi")) return phone?kTxtStarting:kTxtNoPhone;   // request just written
@@ -1337,6 +1342,13 @@ public:
         e->backAdvanced.go(300);
         return true;
     }
+    // "Install update from phone" (page 58): No = back to page 42 (Yes is the XML's hmiAction to page 59)
+    static bool phoneNo(void* self,const bmw::Parcel&) {
+        Entry* e=static_cast<Entry*>(self);
+        plog("phone update: no",0);
+        e->backAdvanced.go(300);
+        return true;
+    }
     // "Reboot and use slot B / A" (page 53): No = back to About
     static bool slotNo(void* self,const bmw::Parcel&) {
         Entry* e=static_cast<Entry*>(self);
@@ -1864,6 +1876,90 @@ bool sysGoFocus(void*,const bmw::Parcel& p) {
     unlink(kSysRc);
     if(!sysRunReset()){plog("system restart: could not start nbt_reset",0);sysShow(kTxtSysNoGateway);g_sysLastRun=-100000;return true;}
     g_sysPoll.start();
+    return true;
+}
+
+// --- "Install update from phone" (Advanced; page 58 asks, Yes leads to the inert page 59, No back to page 42) ----------
+// When page 59 gets the focus, nbt_phone from the running slot (src/android_auto/phone/nbt_phone.c) switches the phone
+// to the NBT Updater app (android/), which sends the release it downloaded, into the slot not running (phone_update.c).
+// The guards of Reboot's (the HMI may restore page 59 after a reboot): not in the first 30 s after boot, only when page
+// 58 got the focus less than 2 minutes before; nbt_phone itself refuses a second run. Page 59 shows its progress, the
+// last line of /fs/ram3/nbt-phone.log, on three lines (English only), every 500 ms until it ends (its exit code in
+// /fs/ram3/nbt-phone.rc, written when the phone was unplugged).
+const unsigned kPhoneAskState=58, kPhoneGoState=59, kPhoneNo=1142, kPhoneLineModel=1143, kPhoneLines=3, kPhoneWidth=30;
+const char* const kPhoneStatus="/fs/ram3/nbt-phone.log";
+const char* const kPhoneRun="/fs/ram3/nbt-phone-run.log";
+const char* const kPhoneRc="/fs/ram3/nbt-phone.rc";
+long g_phoneAsk=-100000;
+// text on page 59's lines: words up to kPhoneWidth characters per line
+void phoneShow(const char* text) {
+    if(!g_sysApp)return;
+    const char* p=text;
+    for(unsigned i=0;i<kPhoneLines;++i){
+        char line[64];
+        while(*p==' ')++p;
+        size_t len=strlen(p),cut=len;
+        if(len>kPhoneWidth&&i+1<kPhoneLines){
+            cut=kPhoneWidth;
+            while(cut>0&&p[cut]!=' ')--cut;
+            if(cut==0)cut=kPhoneWidth;
+        }
+        snprintf(line,sizeof(line),"%.*s",(int)(cut<sizeof(line)-1?cut:sizeof(line)-1),p);
+        g_sysApp->updateModel(kPhoneLineModel+i,line);
+        p+=cut<len?cut:len;
+    }
+}
+// the last line of a small file ("" when there is none)
+void lastLine(const char* path,char* out,size_t size) {
+    char buf[512],cur[200];size_t n=0;
+    out[0]=0;cur[0]=0;
+    int fd=open(path,O_RDONLY);
+    if(fd<0)return;
+    ssize_t got;
+    while((got=read(fd,buf,sizeof(buf)))>0)
+        for(ssize_t i=0;i<got;++i){
+            if(buf[i]=='\n'){cur[n]=0;if(n)snprintf(out,size,"%s",cur);n=0;}
+            else if(n+1<sizeof(cur))cur[n++]=buf[i];
+        }
+    close(fd);
+    cur[n]=0;
+    if(n)snprintf(out,size,"%s",cur);
+}
+class PhonePoll : public bmw::Runnable {
+public:
+    bool active; char shown[200];
+    PhonePoll():active(false) { shown[0]=0; }
+    void start() { if(!active&&g_sysApp){active=true;shown[0]=0;g_sysApp->post(this,500);} }
+    void run() {
+        active=false;
+        if(!g_sysApp)return;
+        char now[200];lastLine(kPhoneStatus,now,sizeof(now));
+        if(now[0]&&strcmp(now,shown)){snprintf(shown,sizeof(shown),"%s",now);phoneShow(now);}
+        if(access(kPhoneRc,F_OK)==0){plog("phone update: nbt_phone ended",0);return;}
+        active=true;g_sysApp->post(this,500);
+    }
+};
+PhonePoll g_phonePoll;
+bool phoneAskFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    if(focused){g_phoneAsk=mono_s();plog("phone update page focus",1);}
+    return true;
+}
+bool phoneGoFocus(void*,const bmw::Parcel& p) {
+    bool focused=false;p.readBool(focused);
+    if(!focused)return true;
+    const long t=mono_s();
+    if(t<kSysBootGuard){plog("phone update ignored: less than 30 s after boot",0);phoneShow("Not yet: 30 s after boot");return true;}
+    if(t-g_phoneAsk>kSysAskWindow){plog("phone update ignored: page 58 not opened just before",0);phoneShow("Open the page again");return true;}
+    g_phoneAsk=-100000;   // one run per Yes
+    if(g_phonePoll.active){plog("phone update ignored: already running",0);return true;}
+    plog("phone update requested, running nbt_phone",0);
+    phoneShow("Starting ...");
+    unlink(kPhoneRc);unlink(kPhoneStatus);
+    if(!runSlotProgram("nbt_phone","update",kPhoneRun,kPhoneRc)){
+        plog("phone update: could not start nbt_phone",0);phoneShow("nbt_phone could not be started");return true;
+    }
+    g_phonePoll.start();
     return true;
 }
 
@@ -3127,6 +3223,12 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     app->addHandler(kSysGoState,kFocus,onSysGo);
     bmw::ActionDelegate onSlotAsk={&g_sysHandlerObject,&slotAskFocus};
     app->addHandler(kSlotAskState,kFocus,onSlotAsk);
+    bmw::ActionDelegate onPhoneAsk={&g_sysHandlerObject,&phoneAskFocus};
+    bmw::ActionDelegate onPhoneGo={&g_sysHandlerObject,&phoneGoFocus};
+    app->addHandler(kPhoneAskState,kFocus,onPhoneAsk);
+    app->addHandler(kPhoneGoState,kFocus,onPhoneGo);
+    bmw::ActionDelegate onPhoneNo={&entry,&Entry::phoneNo};
+    app->addHandler(kPhoneNo,onPhoneNo);
     created=true;
     touch(kHidden);   // nothing is shown before the page is opened
     unlink(kShowRequest);                       // a request left from before this HMI start

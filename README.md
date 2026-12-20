@@ -163,6 +163,14 @@ What owners reported, as of 2026-12-12. Add yours in [Compatibility Reports](../
 
 **Updating:** run the new release's installer the same way. Your settings stay.
 
+**Updating from the phone, no laptop** (once this version is installed): install **NBT Updater** on an Android
+phone (`NbtUpdater.apk` from [Releases](../../releases)) and tap **Download latest** at home. In the car: Settings →
+**Advanced** → **Install update from phone** → **Yes**, then plug the phone in. The app opens by itself and sends the
+release; iDrive shows the progress. It goes into the slot that isn't running, like the installer's default. When it
+says *Installed*, unplug the phone and choose **Reboot**. The version before stays in the other slot (Settings →
+About to go back). Android only, and only releases from this repository: the app downloads them from GitHub and
+checks them against the release's `SHA256SUMS.txt`.
+
 **Removing:** click **Uninstall**, then restart the head unit.
 
 ## Usage
@@ -240,6 +248,7 @@ How to get there:
 | Hide CarPlay / Android Auto picture (debug) | For developers: hides the picture while everything else keeps running. | Off |
 | Android Auto DPI | Size of Android Auto's text and icons, 100 to 200. Changing it reconnects the phone. | 150 |
 | Reset | Puts every option back to its default (asks first). | |
+| Install update from phone | Installs the release the NBT Updater app downloaded, over the USB cable, into the slot not running (asks first; see [Install](#install)). | |
 | Reboot | Restarts the NBT (asks first). | |
 
 </details>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the identity nbt_phone_usb sends in its switch-update mode (src/android_auto/phone/nbt_phone_usb.c) -->
+<resources>
+    <usb-accessory manufacturer="nbt-android-auto" model="NbtUpdater" />
+</resources>

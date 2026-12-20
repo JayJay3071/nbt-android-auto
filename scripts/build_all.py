@@ -63,7 +63,7 @@ PROGRAMS = {"oneplus_native": "slot", "native_service": "slot", "decode_runner":
             "accessory_window": "slot", "nbt_knob": "slot", "nbt_hwvideo": "slot", "nbt_cluster": "slot",
             "libNbtAndroidAuto.so": "plugin", "libNbtAndroidAutoMain.so": "slot", "nbt_reset": "slot", "nbt_key": "test",
             "nbt_a2i_beep": "test", "nbt_decoder": "slot", "nbt_carplay_probe": "test",
-            "nbt_carplay": "slot", "libnbt_a2i_shim.so": "slot"}
+            "nbt_carplay": "slot", "libnbt_a2i_shim.so": "slot", "nbt_phone": "slot", "nbt_phone_usb": "slot"}
 
 
 def git(*args, cwd=None):

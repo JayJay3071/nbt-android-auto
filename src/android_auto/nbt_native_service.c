@@ -49,16 +49,70 @@
 /* "Connect automatically" unticked in iDrive's menu (aa_entry_plugin, 2026-11-27): the package's gate-on, looked at
  * before every connection, so the setting applies without a restart */
 #define GATE_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/gate-on"
+/* Another program needs the phone (a phone updater, a log transfer): it writes its pid into this file and removes it
+ * when done. While that process lives, no session starts, a running one ends and the phone is never reset. */
+#define PHONE_CLAIM_FILE "/fs/ram3/nbt-phone-claim"
 #define CINEMO_LIBRARY_PATH "/opt/mm/lib/cinemo:/opt/mm/lib:/lib:/usr/lib"
 #define SYSTEM_LIBRARY_PATH "/opt/sys/lib:/lib:/usr/lib"
 #define DECODER_LIBRARY_PATH "/proc/boot:/lib:/usr/lib:/opt/sys/lib"
+#ifndef CAR_PHONE_CLAIM
+#define CAR_PHONE_CLAIM "/fs/ram3/nbt-phone-claim"
+#define CAR_PHONE_READY "/fs/ram3/nbt-aa-phone-ready"
+#define CAR_PHONE_YIELDED "/fs/ram3/nbt-aa-phone-yielded"
+#endif
+#ifndef PHONE_WINDOW_PATHS
+#define PHONE_WINDOW_PATHS "/opt/mm/bin/aoap-switch", "/fs/sda0/opt/mm/bin/aoap-switch", \
+                           "/opt/mm/bin/devc-serusb-aoap", "/fs/sda0/opt/mm/bin/devc-serusb-aoap"
+#endif
 
 static volatile sig_atomic_t stopping;
+static volatile sig_atomic_t phone_yield, resume_cancelled;
 
 static void stopped(int signal_number)
 {
     (void)signal_number;
+    resume_cancelled = 1;
     stopping = 1;
+}
+
+static void yield_phone(int signal_number)
+{
+    (void)signal_number;
+    phone_yield = 1;
+    stopping = 1;
+}
+
+static int car_phone_running(void)
+{
+    FILE* f = fopen(CAR_PHONE_CLAIM, "r");
+    int pid = 0;
+    if (f) {
+        if (fscanf(f, "%d", &pid) != 1)
+            pid = 0;
+        fclose(f);
+    }
+    return pid > 1 && (kill(pid, 0) == 0 || errno == EPERM);
+}
+
+static int write_phone_pid(const char* path)
+{
+    FILE* f = fopen(path, "w");
+    int ok;
+    if (!f)
+        return 0;
+    ok = fprintf(f, "%d\n", (int)getpid()) > 0;
+    return fclose(f) == 0 && ok;
+}
+
+static void wait_car_phone(void)
+{
+    if (car_phone_running() && write_phone_pid(CAR_PHONE_YIELDED))
+        printf("[native] USB released to Car Panel; waiting for transfer\n");
+    else if (car_phone_running())
+        printf("[native] could not acknowledge the Car Panel USB handoff\n");
+    while (!resume_cancelled && car_phone_running())
+        sleep(1);
+    unlink(CAR_PHONE_YIELDED);
 }
 
 static long long ms(void)
@@ -66,6 +120,38 @@ static long long ms(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static int phone_window_released(void)
+{
+    static const char* const paths[] = {PHONE_WINDOW_PATHS};
+    unsigned i;
+    for (i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        int fd = open(paths[i], O_RDONLY);
+        if (fd >= 0)
+            close(fd);
+        else if (errno == EACCES)
+            return 0;
+        else if (errno != ENOENT) {
+            perror("[native] could not check the Car Panel USB window");
+            return -1;
+        }
+    }
+    return 1;
+}
+
+static int wait_phone_window(void)
+{
+    long long limit = ms() + 5000;
+    int released;
+    do {
+        released = phone_window_released();
+        if (released != 0)
+            return released > 0;
+        usleep(100000);
+    } while (!resume_cancelled && ms() < limit);
+    fprintf(stderr, "[native] Car Panel USB window still active; not restarting\n");
+    return 0;
 }
 
 /* ---- child processes ------------------------------------------------------------------------------------------- */
@@ -268,7 +354,7 @@ static Child spawn(char* const args[], const char* input, const char* log)
 /* The private status.txt plus a world-readable copy /fs/ram3/nbt-aa-state ("state=..", "phone=0|1") for the HMI plugin
  * (aa_entry_plugin). Rewritten at least every 2 s while the service runs, so a stale file means "service down".
  * States: waiting_for_phone, several_devices, waiting_for_hmi, connecting, unsupported_device, replug_required,
- *         starting_decoder, running, draining, stopped. */
+ *         starting_decoder, running, draining, stopped, phone_claimed. */
 static int g_phone_present;
 static int g_phone_kind; /* the found phone: 0 none / several, 1 Android, 2 iPhone (or the CarPlay bridge board) */
 static int g_reboot; /* reboot.required: the picture comes back only after a reboot (decoder_ready) */
@@ -318,6 +404,24 @@ static void keep_reported(unsigned session)
 {
     if (ms() - g_last_report >= 2000)
         report(g_last_state, session);
+}
+
+/* PHONE_CLAIM_FILE names a live process. A stale file (its process gone) is removed. */
+static int phone_claimed(void)
+{
+    char text[24] = "";
+    int fd = open(PHONE_CLAIM_FILE, O_RDONLY), pid;
+    ssize_t n;
+    if (fd < 0)
+        return 0;
+    n = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    text[n > 0 ? n : 0] = 0;
+    pid = atoi(text);
+    if (pid > 0 && (kill(pid, 0) == 0 || errno == EPERM))
+        return 1;
+    unlink(PHONE_CLAIM_FILE);
+    return 0;
 }
 
 /* ---- phone detection --------------------------------------------------------------------------------------------- */
@@ -862,6 +966,7 @@ int main(int argc, char** argv)
     }
     signal(SIGTERM, stopped);
     signal(SIGINT, stopped);
+    signal(SIGUSR1, yield_phone);
     signal(SIGPIPE, SIG_IGN);
     /* one instance only. The lock holds our pid: it is removed only at the end below, so a native_service that is killed
      * or crashes leaves it, and boot.sh tells such a lock from a running service by the pid (2026-12-13) */
@@ -875,6 +980,14 @@ int main(int argc, char** argv)
         }
     }
     close(lock);
+    unlink(CAR_PHONE_READY);
+    unlink(CAR_PHONE_YIELDED);
+    if (car_phone_running()) {
+        printf("[native] Car Panel phone transfer in progress: not taking USB\n");
+        goto done;
+    }
+    if (!write_phone_pid(CAR_PHONE_READY))
+        printf("[native] could not advertise the Car Panel USB handoff\n");
     /* annexb.fifo stays while a kept nbt_decoder waits on it */
     if ((mkfifo("annexb.fifo", 0600) && errno != EEXIST) || (mkfifo("raw.fifo", 0600) && errno != EEXIST))
         goto done;
@@ -1198,6 +1311,15 @@ int main(int argc, char** argv)
 
     /* ---- one Android Auto session per loop pass ---- */
     while (!stopping && alive(&lease)) {
+        /* first: a phone claimed by another program is not touched at all, not even reset (the counts start again) */
+        if (phone_claimed()) {
+            if (strcmp(g_last_state, "phone_claimed"))
+                printf("[native] the phone is claimed by another program (%s): no session\n", PHONE_CLAIM_FILE);
+            attempts = resets = 0;
+            report("phone_claimed", session);
+            sleep(1);
+            continue;
+        }
         /* Optional HMI gate (file gate.mode in the runtime directory): the phone is only touched after the Android Auto
          * page in the HMI was opened, which creates /fs/ram3/nbt-aa-request (see src/idrive/aa_entry_plugin.cpp). */
         if ((gate || access(GATE_FILE, F_OK) == 0) && access(HMI_REQUEST_FILE, F_OK)) {
@@ -1265,6 +1387,10 @@ int main(int argc, char** argv)
             while (!stopping && alive(&carplay) && alive(&ndec)) {
                 usleep(200000);
                 keep_reported(session);
+                if (phone_claimed()) {
+                    printf("[native] the phone is claimed by another program: CarPlay session %u ends\n", session);
+                    break;
+                }
             }
             report("draining", session);
             end(&carplay);
@@ -1275,7 +1401,7 @@ int main(int argc, char** argv)
                     sleep(2);
                 continue;
             }
-            if (ms() - began >= 60000)
+            if (ms() - began >= 60000 || phone_claimed())   /* a claimed phone is no failure */
                 carplay_failures = 0;
             else if (++carplay_failures >= 3) {
                 printf("[native] nbt_carplay ended early 3 times: the iPhone is left alone until it is unplugged\n");
@@ -1436,6 +1562,10 @@ int main(int argc, char** argv)
                         printf("[native] a new DPI for session %u: it ends, the phone connects again\n", session);
                         break;
                     }
+                    if (phone_claimed()) {   /* not a failed attempt: the loop's first check clears the counts */
+                        printf("[native] the phone is claimed by another program: session %u ends\n", session);
+                        break;
+                    }
                 }
                 /* a session that ran for a minute was a good one: its end is not a failed attempt (review 2026-11-09:
                  * the counter was only reset by unplugging, so the third normal session end of a drive showed
@@ -1530,8 +1660,28 @@ done:
         unlink("http.ready");
     }
     unlink("raw.fifo");
-    unlink("service.lock");
     report("stopped", session);
     unlink(HMI_STATE_FILE);
+    unlink(CAR_PHONE_READY);
+    if (phone_yield && !resume_cancelled) {
+        wait_car_phone();
+        if (!resume_cancelled && !wait_phone_window()) {
+            unlink("service.lock");
+            return 1;
+        }
+        if (unlink("service.lock") != 0 && errno != ENOENT) {
+            perror("[native] could not release service.lock");
+            return 1;
+        }
+        if (!resume_cancelled) {
+            printf("[native] resuming after Car Panel phone transfer\n");
+            execl("./native_service", "native_service", (char*)0);
+            perror("[native] could not resume native_service");
+            return 1;
+        }
+    } else {
+        unlink(CAR_PHONE_YIELDED);
+        unlink("service.lock");
+    }
     return 0;
 }
