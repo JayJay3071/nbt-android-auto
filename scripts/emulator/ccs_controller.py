@@ -87,7 +87,8 @@ def _hold_controls(app):
         return app._send_action("press:" + name, source)
 
     def up(name, source):
-        if name not in held:
+        # A press ignored while the other input holds this key must not release it.
+        if held.get(name) != ("keyboard" if source == "focus_lost" else source):
             return "break"
         del held[name]
         return app._send_action("release:" + name, source)
